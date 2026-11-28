@@ -10,5 +10,5 @@ import { Button } from '@/components/ui/button';
 export default function CashFlow() {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
-  return <div><PageHeader title={ui("Cash Flow & History")} subtitle={ui("Track cash collected, spent and transferred across SOEICAM.")} actions={<Button variant="outline" asChild><Link to="/accounting">{ui("Accounting")}</Link></Button>} /><CashFlowStatement /></div>;
+  return <div><PageHeader title={ui("Cash Flow")} actions={<Button variant="outline" asChild><Link to="/accounting">{ui("Accounting")}</Link></Button>} /><CashFlowStatement /></div>;
 }

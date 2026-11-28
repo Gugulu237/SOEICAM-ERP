@@ -21,7 +21,7 @@ function ledger() {
     }
     return j;
   };
-  const run = (from = '2026-10-01', to = '2026-10-31') => buildCashFlow({ accounts, journals, cashLines: lines.filter(l => ['cash', 'bank', 'reserve', 'transit'].includes(l.account_id)), periodLines: lines, from, to });
+  const run = (from = '2026-10-01', to = '2026-10-31', evidence = {}) => buildCashFlow({ accounts, journals, cashLines: lines.filter(l => ['cash', 'bank', 'reserve', 'transit'].includes(l.account_id)), periodLines: lines, from, to, ...evidence });
   return { accounts, journals, lines, add, run };
 }
 
@@ -53,6 +53,40 @@ test('transfer with a fee reports only the fee as an external payment', () => {
   const r = l.run(); assert.equal(r.internal_transfers, 98); assert.equal(r.outflow, 2); assert.equal(r.inflow, 0); assert.equal(r.closing, 98);
 });
 
+test('fixed asset costs group register-linked and direct purchases while preserving other uses of cash', () => {
+  const l = ledger();
+  l.accounts.push(
+    {id:'durable', account_number:'X-80', name:'Long-term holdings', account_type:'asset', normal_balance:'debit', subtype:'fixed_asset', cash_flow_category:'investing', is_posting:false, balance:0},
+    {id:'fixtures', parent_id:'durable', account_number:'X-80-1', name:'Zone A', account_type:'asset', normal_balance:'debit', is_posting:false, balance:0},
+    {id:'rack', parent_id:'fixtures', account_number:'X-81', name:'Châssis A', account_type:'asset', normal_balance:'debit', balance:0},
+    {id:'oven', account_number:'X-82', name:'Module B', account_type:'asset', normal_balance:'debit', balance:0},
+    {id:'suspense', account_number:'X-83', name:'Holding account', account_type:'asset', normal_balance:'debit', balance:0}
+  );
+  l.add('begin', '2026-09-29', [['bank', 2000, 0], ['capital', 0, 2000]]);
+  l.add('rack-and-delivery', '2026-10-02', [['rack', 110.75, 0], ['fuel', 6.60, 0], ['bank', 0, 117.35]], {source_module:'manual'});
+  l.add('oven-purchase', '2026-10-03', [['oven', 213.40, 0], ['bank', 0, 213.40]]);
+  l.add('equipment-purchase', '2026-10-04', [['machine', 80, 0], ['bank', 0, 80]], {source_module:'assets', source_document_type:'FixedAsset'});
+  l.add('label-only', '2026-10-05', [['suspense', 13, 0], ['bank', 0, 13]], {description:'Purchase of an oven'});
+  l.add('unpaid-acquisition', '2026-10-06', [['rack', 95, 0], ['payable', 0, 95]]);
+  l.add('wear', '2026-10-06', [['depreciation', 15, 0], ['accum', 0, 15]]);
+  l.add('reserve-transfer', '2026-10-07', [['reserve', 60, 0], ['bank', 0, 60]]);
+  const r = l.run(undefined, undefined, {fixedAssetAccountIds:['oven']});
+  const investing = r.activities.find(activity => activity.key === 'investing');
+  assert.deepEqual(investing.operations.map(op => [op.label,op.inflow,op.outflow,op.net]), [
+    ['Fixed asset purchases', 0, 404.15, -404.15],
+  ]);
+  assert.equal(r.activities.find(activity => activity.key === 'operating').outflow, 6.60);
+  assert.equal(r.activities.find(activity => activity.key === 'unclassified').outflow, 13);
+  assert.deepEqual(r.history.filter(h => h.review).map(h => h.id), ['label-only']);
+  assert.deepEqual(r.history.filter(h => h.allocations.some(a => a.activity === 'investing')).map(h => h.id), [
+    'rack-and-delivery', 'oven-purchase', 'equipment-purchase',
+  ]);
+  assert.equal(r.opening, 2000);
+  assert.equal(r.internal_transfers, 60);
+  assert.equal(r.closing, 1576.25);
+  assert.equal(r.reconciliation_difference, 0);
+});
+
 test('supplier advances and their refunds stay in supplier cash flows instead of customer collections', () => {
   const l = ledger();
   l.accounts.push({ id: 'advance', account_number: '1501', name: 'Prepaid purchases / Supplier receivables', account_type: 'asset', normal_balance: 'debit', balance: 0 });
@@ -65,6 +99,31 @@ test('supplier advances and their refunds stay in supplier cash flows instead of
   assert.equal(r.closing, 750); assert.equal(r.reconciliation_difference, 0);
   assert.equal(classifyCashAccount({account_type:'asset',name:'Avances et créances fournisseurs'}).label, supplier.label);
   assert.equal(classifyCashAccount({account_type:'asset',name:'Customer receivables'}).label, 'Sales and customer collections / refunds');
+});
+
+test('a part-cash asset acquisition and its later reversal follow the paid amount and reporting dates', () => {
+  const l = ledger();
+  l.accounts.find(a => a.id === 'machine').subtype = 'fixed_asset';
+  l.add('begin', '2026-09-29', [['bank', 300, 0], ['capital', 0, 300]]);
+  l.add('asset-bill', '2026-10-01', [['machine', 235, 0], ['payable', 0, 235]],
+    {source_module:'assets', source_document_type:'FixedAsset'});
+  const paid = l.add('part-cash', '2026-10-03', [['machine', 160, 0], ['payable', 0, 109.75], ['bank', 0, 50.25]]);
+  paid.status = 'reversed';
+  paid.reversed_by_journal = 'refund';
+  l.add('operating-bill', '2026-10-04', [['payable', 28.75, 0], ['bank', 0, 28.75]],
+    {description:'Packaging for machine delivery'});
+  l.add('refund', '2026-11-02', [['bank', 50.25, 0], ['payable', 109.75, 0], ['machine', 0, 160]], {reversal_of:'part-cash'});
+  const october = l.run('2026-10-01', '2026-10-31');
+  const november = l.run('2026-11-01', '2026-11-30');
+  const invest = report => report.activities.find(activity => activity.key === 'investing').operations;
+  assert.deepEqual(invest(october).map(op => [op.label, op.inflow, op.outflow]), [['Fixed asset purchases', 0, 50.25]]);
+  assert.deepEqual(invest(november).map(op => [op.label, op.inflow, op.outflow]), [['Fixed asset purchases', 50.25, 0]]);
+  assert.equal(october.activities.find(activity => activity.key === 'operating').outflow, 28.75);
+  assert.deepEqual(october.history.map(h => h.id), ['part-cash', 'operating-bill']);
+  assert.equal(october.closing, 221);
+  assert.equal(november.opening, october.closing);
+  assert.equal(november.closing, 271.25);
+  assert.equal(november.reconciliation_difference, 0);
 });
 
 test('new-company cash imports reconcile in the CSV account rows while noncash opening stock stays outside cash flow', () => {
@@ -92,6 +151,26 @@ test('dated reversals retain the original movement and reverse the same source c
 test('ambiguous compound journals retain gross cash and request review even when net is zero', () => {
   const l = ledger(); l.add('mixed', '2026-10-01', [['cash', 100, 0], ['bank', 0, 100], ['loan', 100, 0], ['sales', 0, 100]]);
   const r = l.run(); assert.equal(r.inflow, 100); assert.equal(r.outflow, 100); assert.equal(r.internal_transfers, 0); assert.equal(r.activities[3].inflow, 100); assert.match(r.history[0].review, /Compound/);
+});
+
+test('an unidentified capital and operating split is reviewable, and a bad account tree never implies investing', () => {
+  const l = ledger();
+  l.accounts.find(a => a.id === 'machine').subtype = 'fixed_asset';
+  l.accounts.push(
+    {id:'loop-a', parent_id:'loop-b', account_number:'P1', name:'Unmapped A', account_type:'asset', normal_balance:'debit', balance:0},
+    {id:'loop-b', parent_id:'loop-a', account_number:'P2', name:'Unmapped B', account_type:'asset', normal_balance:'debit', balance:0},
+    {id:'detached', parent_id:'absent', account_number:'P3', name:'Unmapped C', account_type:'asset', normal_balance:'debit', balance:0}
+  );
+  l.add('begin', '2026-09-30', [['cash', 500, 0], ['capital', 0, 500]]);
+  l.add('unclear', '2026-10-01', [['machine', 140, 0], ['fuel', 40, 0], ['payable', 0, 80], ['cash', 0, 100]]);
+  l.add('unclear-asset-document', '2026-10-01', [['machine', 25, 0], ['fuel', 15, 0], ['payable', 0, 10], ['cash', 0, 30]],
+    {source_module:'assets', source_document_type:'FixedAsset'});
+  l.add('broken', '2026-10-02', [['loop-a', 7, 0], ['detached', 3, 0], ['cash', 0, 10]]);
+  const report = l.run();
+  assert.equal(report.activities.find(activity => activity.key === 'investing').outflow, 0);
+  assert.equal(report.activities.find(activity => activity.key === 'unclassified').outflow, 140);
+  assert.ok(report.history.every(entry => entry.review));
+  assert.equal(report.closing, 360);
 });
 
 test('configured account activity wins and unposted opening balances remain visible discrepancies', () => {

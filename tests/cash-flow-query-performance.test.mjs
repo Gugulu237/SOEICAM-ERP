@@ -73,3 +73,32 @@ test('bad historical cash dates still fail and an empty cash register avoids hea
   const empty = await ledgerFixture(), report = await empty.run();
   assert.equal(report.history.length, 0); assert.equal(empty.counts.queries, 0);
 });
+
+test('register evidence is limited to period counterpart accounts and includes retired assets and later pages', async () => {
+  const env = await ledgerFixture();
+  const fixed = { account_type: 'asset', normal_balance: 'debit', is_posting: true };
+  for (let index = 0; index < 102; index++) {
+    const id = 'fixture-cost-' + index;
+    env.rows.Account.push({ ...fixed, id, name: 'Unmapped ledger ' + index, account_number: 'Z' + index });
+    env.add('purchase-' + index, '2026-10-02', [[id, 17, 0], ['cash', 0, 17]]);
+  }
+  // An unrelated historical cost or a matching description alone cannot qualify a cash flow.
+  env.rows.Account.push({ ...fixed, id: 'unused', name: 'Unmapped ledger', account_number: 'OUT' });
+  env.add('future-purchase', '2026-11-02', [['unused', 42, 0], ['cash', 0, 42]]);
+  env.rows.FixedAsset.push({ id: 'unrelated', asset_account_id: 'unused' });
+  for (let index = 0; index < 201; index++) {
+    env.rows.FixedAsset.push({ id: 'fixture-retired-' + index, asset_account_id: 'fixture-cost-0', status: 'disposed', acquisition_cost: 10 });
+  }
+  env.rows.FixedAsset.push({ id: 'linked', asset_account_id: 'fixture-cost-99', status: 'active', acquisition_cost: 17 },
+    { id: 'linked-other-chunk', asset_account_id: 'fixture-cost-101', status: 'fully_depreciated', acquisition_cost: 17 },
+    { id: 'empty-register-draft', asset_account_id: 'fixture-cost-3', acquisition_cost: 0 });
+  const lookups = [], read = env.entities.FixedAsset.filter;
+  env.entities.FixedAsset.filter = (...args) => { lookups.push(args[0].asset_account_id.$in); return read(...args); };
+
+  const result = await env.run(), investing = result.activities.find(row => row.key === 'investing');
+  assert.equal(investing.outflow, 51);
+  assert.equal(result.closing, -17 * 102);
+  assert.equal(result.history.length, 102);
+  assert.equal(lookups.length, 3, 'two account batches and a second page for the first batch');
+  assert.ok(lookups.every(ids => ids.length <= 100 && !ids.includes('unused') && !ids.includes('cash')));
+});
