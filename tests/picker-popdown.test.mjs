@@ -18,5 +18,11 @@ test('compact picker anchors to its row without a modal overlay and preserves ou
  r.content.onInteractOutside(interaction(outside));r.content.onCloseAutoFocus({preventDefault:()=>prevented++});assert.equal(restored,0);r.content.onEscapeKeyDown();r.content.onCloseAutoFocus({preventDefault:()=>prevented++});assert.equal(restored,1);
  let stopped=0;r.inner.onKeyDown({stopPropagation:()=>stopped++});assert.equal(stopped,1);
  r.beforeRender();module.exports.render({...props,compact:true,focusSelector:'[data-stock-quickview-close]'});assert.match(r.content.style.width,/17rem/);assert.match(r.content.style.maxHeight,/16rem, 40dvh/);r.content.onOpenAutoFocus({preventDefault(){}});assert.equal(focusSelector,'[data-stock-quickview-close]');assert.equal(first,2);
+ // Radix can dispatch close autofocus after the branch menu has already opened.
+ let branchOpen=false;
+ r.beforeRender();module.exports.render({...props,shouldRestoreFocus:()=>!branchOpen});
+ const delayedClose=r.content.onCloseAutoFocus;
+ branchOpen=true;delayedClose({preventDefault(){}});assert.equal(restored,1);
+ branchOpen=false;delayedClose({preventDefault(){}});assert.equal(restored,2);
  }finally{r.cleanup();delete globalThis.__popdown;}
 });
