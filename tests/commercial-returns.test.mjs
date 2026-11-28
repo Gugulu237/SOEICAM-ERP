@@ -137,3 +137,13 @@ test('outlet stock subtracts expired collections and adds only movement-confirme
   assert.equal(outletStockSnapshot(location, date, { ...supply, movements: [collect, replaced] }).products[0].display_quantity, 10);
   assert.equal(outletStockSnapshot(location, date, { ...supply, expiredReturns: [{ ...record, location_id: 'other' }], movements: [collect] }).products[0].display_quantity, 10);
 });
+
+test('a collection slip already posted by Accounting cannot also be submitted as a field exchange',async()=>{
+ const handler=await fieldHandler(),{client,tables}=fixture();globalThis.__dailySupplyClient=client;
+ try {
+  tables.SpoilageRecord.push({id:'expiry',record_type:'outlet_expiry_receipt',status:'written_off',outlet_expiry_reference_key:'ex-1',point_key:'customer:customer-a'});
+  const before=structuredClone(tables),response=await handler(request(collection({receiptReference:' EX-1 '})));
+  assert.equal(response.status,409);assert.match((await response.json()).error,/already recorded as an outlet expiry collection/);
+  assert.deepEqual(tables,before);
+ }finally{delete globalThis.__dailySupplyClient;}
+});

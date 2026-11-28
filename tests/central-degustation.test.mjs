@@ -29,6 +29,48 @@ async function setup(db){
 }
 const state=async s=>Object.fromEntries(await Promise.all(['StockBalance','StockMovement','AuditLog','JournalEntry','JournalLine','Account','PostingRule','CompanySettings','Invoice','SalesOrder','CashCollection','TreasuryTransaction','Customer'].map(async name=>[name,await s[name].list()])));
 
+test('accounting-only tasting books issued lots to marketing with no recipient or note and returns the same receipt on retry',async()=>{
+ const f=await setup(),s=f.s;
+ await s.Employee.update('cashier',{role:'warehouse_manager',assigned_role:'accountant',allowed_modules:['accounting']});
+ f.client.auth.assertModule=module=>{if(module!=='accounting')throw Object.assign(Error('Module denied'),{status:403});};
+ const body={action:'recordCentralDegustation',accountingEntry:true,requestKey:crypto.randomUUID(),lines:[{product_id:'product-a',quantity:3}]};
+ await s.StockBalance.update(f.stock.id,{quantity:2,total_value:310,unit_cost:155});
+ await s.StockBalance.create({product_id:'product-a',warehouse_id:f.warehouse.id,quantity:4,total_value:1000,unit_cost:250,lot_number:'NEW',expiry_date:'2099-02-01',qc_status:'approved'});
+ await s.StockBalance.create({product_id:'product-a',warehouse_id:f.warehouse.id,quantity:50,total_value:10000,unit_cost:200,lot_number:'EXPIRED',expiry_date:'2001-01-01',qc_status:'approved'});
+ await s.StockBalance.create({product_id:'product-a',warehouse_id:f.warehouse.id,quantity:15,total_value:0,unit_cost:0,lot_number:'RECOVERY',inventory_recovery_disposition:'reuse_review',qc_status:'approved'});
+ const draft=await s.Product.create({name:'Unfinished setup',inventory_type:'assembly',configuration_status:'draft'});
+ await s.StockBalance.create({product_id:draft.id,warehouse_id:f.warehouse.id,quantity:10,total_value:400,unit_cost:40,qc_status:'approved'});
+ const workspace=await f.run({action:'centralDegustationWorkspace',accountingEntry:true});
+ assert.deepEqual(workspace.products.map(p=>[p.id,p.available]),[['product-a',6]]);
+ assert.equal(workspace.employeeId,'cashier');assert.equal(workspace.products[0].selling_price,undefined);
+ for(const key of ['history','previously_expensed','employees','customers'])assert.equal(workspace[key],undefined);
+ const before=await state(s);
+ await assert.rejects(f.run({...body,lines:[{product_id:'product-a',quantity:1.5}]}),/whole quantities/);
+ assert.deepEqual(await state(s),before);
+ const result=await f.run(body),record=result.record;
+ assert.equal(record.cost,560);assert.equal(record.customer_id,'');assert.equal(record.recorded_by,user.id);assert.ok(record.journal_id);
+ const lines=await s.JournalLine.filter({journal_id:record.journal_id});
+ assert.equal(lines.length,2);assert.equal(lines.find(l=>l.account_id==='expense').debit,560);assert.equal(lines.find(l=>l.account_id===f.inventory).credit,560);
+ for(const name of ['Invoice','CashCollection','TreasuryTransaction','Customer'])assert.deepEqual(await s[name].list(),before[name]);
+ const after=await state(s);assert.deepEqual(await f.run(body),{record,reused:true});assert.deepEqual(await state(s),after);
+ await assert.rejects(f.run({...body,lines:[{product_id:'product-a',quantity:2}]}),/different details/);
+ await assert.rejects(f.run({...body,requestKey:crypto.randomUUID(),lines:[{product_id:'product-a',quantity:4}]}),/available company stock/);
+ assert.deepEqual(await state(s),after);
+});
+
+test('accounting scope cannot use sales allocations, impersonate staff, or grant company or ledger access to other roles',async()=>{
+ const f=await setup(),workspace={action:'centralDegustationWorkspace',accountingEntry:true};
+ await assert.rejects(f.run(workspace));
+ await f.s.Employee.update('cashier',{role:'warehouse_manager',assigned_role:'supply_chain_manager'});
+ await assert.rejects(f.run(workspace));
+ await f.s.Employee.update('cashier',{assigned_role:'accountant',allowed_modules:['accounting']});
+ for(const data of [{employeeId:'other'},{customerId:'customer-a'},{source:'previously_expensed'},{legacyDispatchId:'old'},{action:'centralDegustationHistory'}])
+  await assert.rejects(f.run({...workspace,...data}),/only company-stock giveaways/);
+ const gmWorkspace=await f.run(workspace,gm);assert.equal(gmWorkspace.employeeId,gm.id);
+ await f.s.Employee.update('cashier',{status:'suspended'});
+ await assert.rejects(f.run(workspace));assert.equal((await f.s.JournalEntry.list()).length,0);
+});
+
 test('central giveaway deducts company inventory at actual carrying value, expenses once and never creates COGS, sales or cash',async()=>{
  const f=await setup(),before=await state(f.s),result=await f.run();
  assert.equal(result.record.employee_id,'cashier');assert.equal(result.record.recorded_by,user.id);assert.equal(result.record.cost,undefined);

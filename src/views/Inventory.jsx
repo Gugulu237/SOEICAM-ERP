@@ -22,6 +22,7 @@ import { ITEM_FILTERS, inventoryWorkspaceState, matchesItemFilter, inventoryItem
 import { finishedStockOutsideColdRoom } from '@/lib/finished-product-storage';
 import { inventoryLowStock } from '@/lib/stock-alerts';
 import { isAssemblyInventoryType } from '@/lib/item-types';
+import {canRecordAccountantStock} from '@/lib/accountant-stock-access';
 import { canAdjustInventory } from '@/lib/inventory-adjustment-access';
 const StockOnHand=lazy(()=>import("@/components/inventory/StockOnHand"));
 import GroupedItems from "@/components/inventory/GroupedItems";
@@ -63,6 +64,7 @@ export default function Inventory() {
   const [centralizedInventory,setCentralizedInventory]=useState(()=>user?.centralized_inventory||null);
   useEffect(()=>{if(user?.centralized_inventory)setCentralizedInventory(user.centralized_inventory);},[user?.centralized_inventory]);
   const canIssueStock = canIssueDeliveryStock(role) && hasModule('distribution') && !centralizedInventory?.enabled;
+  const canReturn=canRecordAccountantStock(principalRole||role,employee,allowedModules);
   const canAdjustStock = canAdjustInventory(principalRole||role,employee,allowedModules);
   const canManageWarehouses = WAREHOUSE_MANAGERS.includes(role);
   const [removedProducts,setRemovedProducts]=useState([]);
@@ -171,16 +173,16 @@ if(!authLoading && workspace.section==='adjustments' && canAdjustStock){const qu
 
   useEffect(() => {
     if (workspace.section !== 'recovery') return;
-    if (role === 'admin' || role === 'cashier') navigate('/accounting/recovery', { replace: true });
+    if (canReturn || role === 'admin' || role === 'cashier') navigate('/accounting/recovery', { replace: true });
     else {
       if (['warehouse_manager','production_manager'].includes(role)) setShowRecoveryReceipt(true);
       setParams(previous => { previous.set('section','items'); previous.delete('tab'); return previous; }, { replace: true });
     }
-  }, [workspace.section, role, navigate, setParams]);
+  }, [workspace.section, role, canReturn, navigate, setParams]);
   const sectionTitle = {items:'Items & pricing',stock:'Stock on Hand',movements:'Movements',alerts:'Stock alerts',adjustments:'Stock counts & adjustments',locations:'Storage locations',counts:'Production count requests'}[workspace.section];
   const menu = [
     {key:'alerts',label:'Stock alerts',icon:Bell,open:()=>changeWorkspace({section:'alerts'})},
-    ...(['admin','cashier'].includes(role)?[{key:'recovery',label:'Expiry & packaging recovery',icon:RotateCcw,open:()=>navigate('/accounting/recovery')}]:canMoveStock?[{key:'recovery',label:'Recovered packaging',icon:RotateCcw,open:()=>setShowRecoveryReceipt(true)}]:[]),
+    ...(canReturn||['admin','cashier'].includes(role)?[{key:'recovery',label:canReturn?'Expired returns & dégustations':'Expiry & packaging recovery',icon:RotateCcw,open:()=>navigate('/accounting/recovery')}]:canMoveStock?[{key:'recovery',label:'Recovered packaging',icon:RotateCcw,open:()=>setShowRecoveryReceipt(true)}]:[]),
     {key:'stock',label:'Stock on Hand',icon:Warehouse,open:()=>changeWorkspace({section:'stock'})},
     {key:'items',label:'Items & pricing',icon:Package,open:()=>changeWorkspace({section:'items'})},
     ...(canReceive?[{key:'receiving',label:'Receive inventory',icon:PackageCheck,open:()=>navigate('/purchases?section=receiving')}]:[]),

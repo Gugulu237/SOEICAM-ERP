@@ -22,15 +22,31 @@ const compiled=await build({stdin:{contents:"import React from 'react';import {r
 }}]});
 const module={exports:{}};new Function('require','module','exports',compiled.outputFiles[0].text)(require,module,module.exports);
 function workspace(employeeId='agent-a',overrides={}){return {date:'2026-11-09',employeeId,employee:{id:employeeId,full_name:employeeId==='agent-a'?'Profile A':employeeId==='agent-b'?'Profile B':'Profile C'},canChooseEmployee:false,employees:[{id:'agent-a',full_name:'Profile A'},{id:'agent-b',full_name:'Profile B'},{id:'agent-c',full_name:'Profile C'}],products:[{id:'yogurt',name:'Company yogurt',unit:'ea',available:10}],customers:[{id:'customer-a',business_name:'Customer A'}],previously_expensed:[],...overrides};}
-function fixture(){
+function fixture(formProps={}){
   const runtime=hookRuntime();runtime.calls=[];runtime.saved=[];runtime.closed=0;runtime.fieldsets=[];runtime.latest=workspace();runtime.request=async body=>{runtime.calls.push(structuredClone(body));return body.action==='centralDegustationWorkspace'?runtime.latest:{record:{id:'recorded-giveaway'}};};globalThis.__centralDGA=runtime;
-  const draw=()=>{runtime.beforeRender();runtime.fieldsets=[];runtime.catalog=null;return module.exports.render({onClose:()=>runtime.closed++,onSaved:value=>runtime.saved.push(value)});},settle=async()=>{for(let i=0;i<3;i++){draw();await runtime.flush();}return draw();};
+  const draw=()=>{runtime.beforeRender();runtime.fieldsets=[];runtime.catalog=null;return module.exports.render({...formProps,onClose:()=>runtime.closed++,onSaved:value=>runtime.saved.push(value)});},settle=async()=>{for(let i=0;i<3;i++){draw();await runtime.flush();}return draw();};
   return {runtime,draw,settle,close(){runtime.cleanup();delete globalThis.__centralDGA;}};
 }
 const button=(runtime,label)=>runtime.buttons.find(row=>row.label===label);
 const control=(runtime,label)=>runtime.controls.find(row=>row['aria-label']===label);
 function quantity(f,value,productId='yogurt'){const catalog=f.runtime.catalog;catalog.onQuantityChange(catalog.products.find(product=>product.id===productId),value);return f.draw();}
 function reason(f,value){control(f.runtime,'Dégustation reason / reference').onChange({target:{value}});return f.draw();}
+
+test('accounting issues selected quantities directly without requiring a recipient, employee, or note',async()=>{
+  const f=fixture({accountingEntry:true});try{
+    const html=await f.settle();assert.match(html,/Products to issue/);assert.match(html,/Profile A/);assert.match(html,/2026-11-09/);
+    assert.doesNotMatch(html,/Recipient \(optional\)|Choose an employee|reason \/ reference|Refresh stock/);
+    assert.deepEqual(f.runtime.calls,[{action:'centralDegustationWorkspace',accountingEntry:true}]);
+    assert.equal(button(f.runtime,'Confirm Dégustation').disabled,true);
+    assert.equal(f.runtime.catalog.wholeStockCounts,true);
+    quantity(f,1.5);assert.equal(button(f.runtime,'Confirm Dégustation').disabled,true);
+    assert.match(quantity(f,3),/Company yogurt<\/span><strong>3 ea/);assert.equal(button(f.runtime,'Confirm Dégustation').disabled,false);
+    await button(f.runtime,'Confirm Dégustation').onClick();
+    const record=f.runtime.calls.at(-1);
+    assert.deepEqual(record,{action:'recordCentralDegustation',requestKey:record.requestKey,accountingEntry:true,date:'2026-11-09',reason:'',lines:[{product_id:'yogurt',quantity:3}]});
+    assert.equal(f.runtime.saved.length,1);
+  }finally{f.close();}
+});
 
 test('a profile records actual company-stock giveaways with product quantities and a reason, without requiring a customer',async()=>{
   const f=fixture();try{

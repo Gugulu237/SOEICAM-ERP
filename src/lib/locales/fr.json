@@ -1,4 +1,9 @@
 {
+  "Enter a whole quantity from 1 to {0}.": "Saisissez une quantité entière de 1 à {0}.",
+  "Enter whole quantities for individually counted finished goods.": "Indiquez des quantités entières pour les produits finis comptés à l’unité.",
+  "Accounting can record only company-stock giveaways under your own profile.": "En comptabilité, vous pouvez uniquement enregistrer sous votre propre profil des dégustations prélevées sur le stock de l’entreprise.",
+  "Enter a text note for the giveaway.": "Saisissez une note en texte pour cette dégustation.",
+  "Use at most 1000 characters for the giveaway note.": "La note de dégustation ne doit pas dépasser 1 000 caractères.",
   "Ingredients and packaging are available for production immediately after saving a quantity adjustment. Recorded expiry dates are preserved.": "Les ingrédients et emballages sont disponibles pour la production dès l’enregistrement d’un ajustement de quantité. Les dates de péremption enregistrées sont conservées.",
   "Reconcile the original cash invoice journal before receiving this deposit.": "Vérifiez l’écriture comptable d’origine de la facture au comptant avant d’enregistrer cet encaissement.",
   "Payment cannot precede the invoice customer correction.": "La date d’encaissement doit être égale ou postérieure à la date de correction du client sur la facture.",

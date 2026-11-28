@@ -21,6 +21,7 @@ import AccountingPanelBoundary from '@/components/accounting/AccountingPanelBoun
 import JournalRegister from "@/components/accounting/JournalRegister";
 import PaymentRegister from "@/components/accounting/PaymentRegister";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
+import {canRecordAccountantStock} from '@/lib/accountant-stock-access';
 import ManagementAccounting from '@/components/accounting/ManagementAccounting';
 import {canAdjustInventory} from '@/lib/inventory-adjustment-access';
 
@@ -32,6 +33,7 @@ export default function Accounting() {
   const [params,setParams]=useSearchParams();
   const tab=['accounts','journals','payments','periods','rules'].includes(params.get('tab'))?params.get('tab'):'accounts';
   const { role,principalRole,employee,allowedModules } = useCurrentUser();
+  const canReturn=canRecordAccountantStock(principalRole||role,employee,allowedModules);
   const canAdjust=canAdjustInventory(principalRole||role,employee,allowedModules);
 
   if(role==='cashier')return <Navigate to="/cashier" replace/>;
@@ -50,6 +52,7 @@ export default function Accounting() {
         title={ui(phone?({accounts:"Chart of Accounts",journals:"Journal Entries",payments:"Payments",periods:"Periods",rules:"Posting Rules"})[tab]:"Accounting")}
         subtitle={ui("Accounts, transactions and financial reporting")}
         actions={<div className="flex flex-wrap gap-2">
+          {canReturn&&<Button variant="outline" onClick={()=>navigate('/accounting/recovery')}>{ui('Expired returns & dégustations')}</Button>}
           {canAdjust&&<Button variant="outline" onClick={()=>navigate('/accounting/inventory?view=adjustments')}><ClipboardCheck size={16} className="mr-1"/>{ui('Quantity adjustments')}</Button>}
           {['admin','cashier'].includes(role) && <Button variant="outline" onClick={()=>navigate("/accounting/payments/new")}><Plus size={16} className="mr-1"/>{ui("Confirm Customer Receipt")}</Button>}
           {role==='admin'&&<Button variant="outline" onClick={()=>navigate('/accounting/opening-position')}>{ui('Opening balances')}</Button>}

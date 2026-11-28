@@ -140,3 +140,11 @@ test('real API transaction rolls back both correction journals, repaired caches 
   failed=false;response=await call();assert.equal(response.status,200,JSON.stringify(await response.clone().json()));const result=await response.json();assert.equal(result.total_value,4.03);assert.equal(result.rounding_cogs_change,0.01);assert.ok(result.journal_id);assert.ok(result.rounding_journal_id);const committed=await snapshot(f.s);assert.equal((await(await call()).json()).reused,true);assert.deepEqual(await snapshot(f.s),committed);assert.equal((await f.s.JournalEntry.filter({source_document_type:'DegustationRoundingCorrection'})).length,1);assert.equal((await f.s.JournalEntry.filter({source_document_type:'DegustationAppropriation'})).length,1);
  }finally{delete globalThis.__roundingContext;delete globalThis.__roundingStores;delete globalThis.__roundingTx;await db.close();}
 });
+
+test('a retrospective COGS rounding change cannot reprice an issue already allocated to an outlet expiry receipt',async()=>{
+ const f=await historicalFixture(),preview=await f.preview(),issue=preview.legacy_rounding.lots.find(row=>row.cogs_adjustment).issue_movement_ids[0];
+ await f.s.SpoilageRecord.create({record_type:'outlet_expiry_receipt',status:'written_off',product_id:'product-a',receipt_reference:'LOSS-81',cost_allocations:[{movement_id:issue,quantity:1,value:2}]});
+ const before=await snapshot(f.s);
+ await assert.rejects(f.preview(),/Reconcile outlet expiry receipt LOSS-81/);
+ assert.deepEqual(await snapshot(f.s),before);
+});

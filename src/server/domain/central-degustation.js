@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {requireStaff,stockIssue,postJournal,today,round3,appropriatedDegustation} from './field-ops.js';
 import {principalRole} from './roles.js';
+import {requireAccountantStock} from './accountant-stock-access.js';
 import {readRecords} from './commercial-workspace.js';
 import {salesStockSource,salesSourceProducts} from './sales-stock-source.js';
 import {centralizedInventoryPolicy,assertCentralInventory,centralEmployeeCustomers,assertCentralCustomer} from './centralized-inventory-policy.js';
@@ -8,6 +9,8 @@ import {degustationExpenseAccount,recordDegustation} from './degustation.js';
 import {degustationQuantity,degustationHistory} from './degustation-stock.js';
 import {finishedProduct} from './commercial-rules.js';
 import {stockUnit} from '../../lib/item-units.js';
+import {finishedStockForSale} from '../../lib/sales-stock.js';
+import {wholeStockUnit} from '../../lib/product-quantity.js';
 import {validPostingRuleAccount} from '../../lib/posting-rule-types.js';
 import {journalCents,journalDate,checkedJournalLines,journalPayload} from './journal-validation.js';
 
@@ -18,7 +21,7 @@ const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof v
 const digest=value=>createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
 const same=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
 const denied=message=>Object.assign(Error(message),{status:403});
-const invalid=()=>Error('Reconcile the recorded Dégustation stock and accounting evidence before continuing.');
+const invalid=()=>Object.assign(Error('Reconcile the recorded Dégustation stock and accounting evidence before continuing.'),{status:409});
 const pick=(row,keys)=>Object.fromEntries(keys.split(' ').filter(key=>Object.hasOwn(row,key)).map(key=>[key,row[key]]));
 const stockProof=row=>pick(row,'id product_id product_name quantity source_warehouse_id destination_warehouse_id movement_type document_type document_id movement_date status lot_number expiry_date production_order_id batch_number unit_cost total_value employee_id employee_name recorded_by customer_id customer_name journal_id journal_number dispatch_id degustation_already_expensed degustation_appropriation_id degustation_appropriation_quantity degustation_appropriation_value degustation_appropriation_expense_account_id degustation_appropriation_inventory_account_id central_degustation_id central_degustation_policy central_degustation_source central_degustation_activation_id');
 const ordered=rows=>rows.map(stockProof).sort((a,b)=>a.id.localeCompare(b.id));
@@ -27,6 +30,12 @@ const active=row=>row&&row.status==='active'&&!row.employee_removed_at&&allowed.
 async function byIds(store,key,ids){const unique=[...new Set(ids)].filter(Boolean),rows=[];for(let offset=0;offset<unique.length;offset+=100)rows.push(...await readRecords(store,{[key]:{$in:unique.slice(offset,offset+100)}}));return rows;}
 
 async function actor(client,user,body){
+ if(body.accountingEntry===true){
+  const {employee,role}=await requireAccountantStock(client,user);
+  const self=employee?.user_id===user.id?employee:{id:user.id,full_name:user.full_name||'General Manager'};
+  if(body.action==='centralDegustationHistory'||body.employeeId||body.customerId||body.legacyDispatchId||body.source&&body.source!=='company')throw denied('Accounting can record only company-stock giveaways under your own profile.');
+  return {self,employee:self,manager:role==='admin',accountingEntry:true,allEmployees:false};
+ }
  const {employee}=await requireStaff(client,user,allowed,'central Dégustation');
  const role=principalRole(user,employee),manager=role==='admin';
  if(!user?.id||!allowed.includes(role)||!manager&&(!active(employee)||employee.user_id!==user.id))throw Error('An active authorized staff profile is required for Dégustation.');
@@ -39,6 +48,19 @@ async function actor(client,user,body){
  if(manager&&body.employeeId&&body.employeeId!==self.id)target=await client.asServiceRole.entities.Employee.get(body.employeeId);
  if(body.allEmployees!==true&&!active(target))throw Error('Choose an active employee recording the Dégustation.');
  return {self,employee:target,manager,allEmployees:body.allEmployees===true};
+}
+
+// A giveaway uses only unreserved finished goods. Omit sales prices, issued
+// loads, customer lists and history from the accountant's product picker.
+async function accountingProducts(svc,source,date){
+ const s=svc.entities;
+ const [products,balances]=await Promise.all([
+  readRecords(s.Product,{inventory_type:{$in:['assembly','finished_product']},is_active:{$ne:false}}),
+  readRecords(s.StockBalance,{warehouse_id:{$in:source.stock_warehouse_ids}}),
+ ]);
+ const eligible=products.filter(p=>p.configuration_status!=='draft'),ids=new Set(eligible.map(p=>p.id));
+ const lots=balances.filter(b=>ids.has(b.product_id)&&!b.inventory_recovery_disposition&&!appropriatedDegustation(b));
+ return finishedStockForSale(eligible,lots,source.stock_warehouse_ids,date).map(p=>({...pick(p,'id name sku size flavor product_family category inventory_type image_url available'),unit:stockUnit(p)}));
 }
 
 async function customers(s,context,user){
@@ -84,6 +106,8 @@ function publicRecord(proof,costs){
  return {id:proof.id,reference:proof.reference,date:proof.date,source:proof.source,employee_id:proof.employee_id,employee_name:proof.employee_name,customer_id:proof.customer_id,customer_name:proof.customer_name,recorded_by:proof.recorded_by,recorded_at:proof.recorded_at,notes:proof.reason,lines:proof.lines.map(row=>pick(row,'product_id product_name quantity')),...(costs?{cost:proof.cost,journal_id:proof.journal?.id||'',journal_number:proof.journal?.journal_number||''}:{})};
 }
 
+export {verifyEvent as verifyCentralDegustationEvent};
+
 // Batch the same protected evidence for personal and principal-GM history.
 // Aggregate history never loads live stock catalogues or changes its writers.
 async function history(s,context,body){
@@ -122,6 +146,10 @@ export async function centralDegustationAction(client,user,body){
  const context=await actor(client,user,body),svc=client.asServiceRole,s=svc.entities;
  if(body.action!=='recordCentralDegustation'){
   const mode=await centralizedInventoryPolicy(s);if(!mode)throw Error('Centralized inventory is not enabled.');
+  if(context.accountingEntry){
+   const date=today(),source=await salesStockSource(svc,{sourceType:'company'},date);
+   return {date,employeeId:context.employee.id,employee:pick(context.employee,'id full_name'),products:await accountingProducts(svc,source,date)};
+  }
   if(body.action==='centralDegustationHistory'){const records=await history(s,context,body);return {records,costs_visible:context.manager,employee:context.allEmployees?null:pick(context.employee,'id full_name'),employeeId:context.allEmployees?'':context.employee.id,allEmployees:context.allEmployees,canChooseEmployee:context.manager,...historyChoices(records,context.allEmployees?context.self:context.employee)};}
   const [source,choices,previous,records]=await Promise.all([salesStockSource(svc,{sourceType:'company'},today()),customers(s,context,user),legacyAllocations(s,context.employee),history(s,context,body)]);
   const staff=context.manager?(await readRecords(s.Employee,{status:'active'})).filter(active):[context.employee];
@@ -129,13 +157,15 @@ export async function centralDegustationAction(client,user,body){
   return {date:today(),policy:mode.policy,employee:pick(context.employee,'id full_name'),employeeId:context.employee.id,canChooseEmployee:context.manager,employees:staff.map(row=>pick(row,'id full_name')),products:await salesSourceProducts(svc,source,today()),customers:choices,previously_expensed:previous,history:records,costs_visible:context.manager};
  }
  if(typeof body.requestKey!=='string'||!/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(body.requestKey))throw Error('Reopen the Dégustation form for a valid request reference.');
+ if(context.accountingEntry&&body.reason!=null&&typeof body.reason!=='string')throw Error('Enter a text note for the giveaway.');
  const date=journalDate(body.date||today()),reason=String(body.reason||'').trim(),source=body.source||'company',customerId=body.customerId||'',legacyDispatchId=body.legacyDispatchId||'';
  if(!['company','previously_expensed'].includes(source)||typeof customerId!=='string'||typeof legacyDispatchId!=='string'||source==='company'&&legacyDispatchId)throw Error('Choose a valid Dégustation stock source.');
- if(reason.length<3||reason.length>1000)throw Error('Enter a Dégustation reason of 3 to 1000 characters.');
+ if(!context.accountingEntry&&reason.length<3||reason.length>1000)throw Error(context.accountingEntry?'Use at most 1000 characters for the giveaway note.':'Enter a Dégustation reason of 3 to 1000 characters.');
  if(!Array.isArray(body.lines)||!body.lines.length||body.lines.length>50||new Set(body.lines.map(row=>row?.product_id)).size!==body.lines.length)throw Error('Choose 1 to 50 distinct products for Dégustation.');
  const lines=body.lines.map(row=>{const quantity=degustationQuantity(row?.quantity);if(!quantity||typeof row?.product_id!=='string'||!row.product_id)throw Error('Choose a product and positive Dégustation quantity.');return {product_id:row.product_id,quantity};}).sort((a,b)=>a.product_id.localeCompare(b.product_id));
  const input={date,source,customerId,legacyDispatchId,reason,employeeId:context.employee.id,lines},fingerprint=digest(input),id='CDG-'+createHash('sha256').update(user.id+':'+body.requestKey).digest('hex'),previous=await s.AuditLog.get(id);
- if(previous){const proof=await verifyEvent(s,previous);if(proof.fingerprint!==fingerprint||proof.recorded_by!==user.id)throw Error('This Dégustation reference was already recorded with different details.');return {record:publicRecord(proof,context.manager),reused:true};}
+ const maySeeCost=context.manager||context.accountingEntry;
+ if(previous){const proof=await verifyEvent(s,previous);if(proof.fingerprint!==fingerprint||proof.recorded_by!==user.id)throw Error('This Dégustation reference was already recorded with different details.');return {record:publicRecord(proof,maySeeCost),reused:true};}
  const mode=await assertCentralInventory(s,date);if(date!==today())throw Error('Record Dégustation on the current business date.');
  if((await readRecords(s.AccountingPeriod)).some(row=>row.start_date<=date&&date<=row.end_date&&['closed','locked'].includes(row.status)))throw Error('The accounting period is closed or locked.');
  let customer=null;
@@ -151,10 +181,11 @@ export async function centralDegustationAction(client,user,body){
   movements=await readRecords(s.StockMovement,{document_type:'Degustation',document_id:legacyId});
   if(movements.some(row=>row.degustation_already_expensed!==true||cents(row.total_value)!==0||row.journal_id))throw invalid();
  }else{
-  const stock=await salesStockSource(svc,{sourceType:'company'},date),catalog=await salesSourceProducts(svc,stock,date),products=await readRecords(s.Product,{id:{$in:lines.map(row=>row.product_id)}}),checked=[];
+  const stock=await salesStockSource(svc,{sourceType:'company'},date),catalog=await (context.accountingEntry?accountingProducts(svc,stock,date):salesSourceProducts(svc,stock,date)),products=await readRecords(s.Product,{id:{$in:lines.map(row=>row.product_id)}}),checked=[];
   const needsDefault=products.some(product=>!product.inventory_account_id),rules=needsDefault?await readRecords(s.PostingRule,{rule_key:'finished_goods_inventory',is_active:true}):[];
   if(needsDefault&&rules.length!==1)throw Error('Configure one active finished-goods inventory posting rule.');
   const accounts=new Map((await byIds(s.Account,'id',products.map(product=>product.inventory_account_id||rules[0]?.account_id))).map(account=>[account.id,account]));
+  if(context.accountingEntry&&lines.some(row=>{const item=catalog.find(p=>p.id===row.product_id);return item&&wholeStockUnit(item.unit)&&!Number.isInteger(row.quantity);}))throw Error('Enter whole quantities for individually counted finished goods.');
   for(const row of lines){const product=products.find(p=>p.id===row.product_id),item=catalog.find(p=>p.id===row.product_id);if(!product||!finishedProduct(product)||product.is_active===false||product.item_removed_at||product.configuration_status==='draft'||!item||row.quantity>item.available)throw Error('Review the Dégustation quantities against available company stock.');const inventory=accounts.get(product.inventory_account_id||rules[0]?.account_id);if(!validPostingRuleAccount(inventory,'finished_goods_inventory'))throw Error('Review the finished-goods inventory account before recording Dégustation.');checked.push({...row,product,inventory});}
   const sourceLots=await readRecords(s.StockBalance,{warehouse_id:{$in:stock.stock_warehouse_ids},product_id:{$in:lines.map(row=>row.product_id)}});
   for(const row of checked){let available=0;for(const lot of sourceLots.filter(lot=>lot.product_id===row.product_id&&Number(lot.quantity)>0&&(lot.qc_status||'approved')==='approved'&&(!lot.expiry_date||lot.expiry_date>=date)&&!appropriatedDegustation(lot))){available=round3(available+degustationQuantity(lot.quantity));cents(lot.total_value);if(!Number.isFinite(Number(lot.unit_cost||0))||Number(lot.unit_cost||0)<0)throw invalid();}if(row.quantity>available)throw Error('Review the Dégustation quantities against available company stock.');}
@@ -169,5 +200,5 @@ export async function centralDegustationAction(client,user,body){
  const journalLines=journal?await readRecords(s.JournalLine,{journal_id:journal.id}):[],proof={id,policy:CENTRAL_DEGUSTATION_POLICY,activation_id:mode.activation_id,fingerprint,reference,date,source,employee_id:context.employee.id,employee_name:context.employee.full_name,customer_id:customerId,customer_name:customer?.business_name||'',recorded_by:user.id,recorded_at:recordedAt,reason,lines:lines.map(row=>({...row,product_name:movements.find(m=>m.product_id===row.product_id)?.product_name||''})),cost:movements.reduce((n,row)=>n+cents(row.total_value),0)/100,journal:journal?pick(journal,'id journal_number entry_date description source_module source_document_type source_document_id status total_debit total_credit posting_payload posted_by'):null,journal_lines:journalLines.map(row=>pick(row,'id journal_id account_id debit credit description party_type party_id status')).sort((a,b)=>a.id.localeCompare(b.id)),movements:ordered(movements)};
  const event=await s.AuditLog.create({id,user_id:user.id,user_name:user.full_name||'',action:'record_central_degustation',module:'inventory',entity_type:'StockMovement',entity_id:id,description:reference+' / '+context.employee.full_name,reason,audit_source:'server_verified',central_degustation_record:proof,central_degustation_checksum:digest(proof),central_degustation_employee_id:context.employee.id,central_degustation_date:date});
  await verifyEvent(s,event);
- return {record:publicRecord(proof,context.manager),reused:false};
+ return {record:publicRecord(proof,maySeeCost),reused:false};
 }

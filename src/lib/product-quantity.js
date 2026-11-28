@@ -1,7 +1,10 @@
-export function validProductQuantity(value, maximum) {
+const countedUnits = new Set(['ea','each','unit','units','piece','pieces','box','pack','cup','bottle','pot','pots','bouteille','bouteilles','unité','unités']);
+export const wholeStockUnit = unit => countedUnits.has(String(unit || 'ea').trim().toLowerCase());
+
+export function validProductQuantity(value, maximum, wholeOnly=false) {
   if(value==null || !['string','number'].includes(typeof value) || String(value).trim()==='')return false;
   const quantity=Number(value),limit=Number(maximum);
-  return Number.isFinite(quantity)&&Number.isFinite(limit)&&quantity>0&&quantity<=limit&&Math.round(quantity*1000)/1000===quantity;
+  return Number.isFinite(quantity)&&Number.isFinite(limit)&&quantity>0&&quantity<=limit&&(wholeOnly?Number.isInteger(quantity):Math.round(quantity*1000)/1000===quantity);
 }
 
 // Sale and replacement lines share the same physical stock.

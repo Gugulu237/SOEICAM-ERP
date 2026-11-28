@@ -14,10 +14,10 @@ import { normalizeProductText, productPresentation } from '@/lib/product-images'
 import { formatXAF } from '@/lib/formatters';
 import PickerPopdown from '@/components/ui/picker-popdown';
 import ProductQuantityBar from './ProductQuantityBar';
-import {validProductQuantity} from '@/lib/product-quantity';
+import {validProductQuantity,wholeStockUnit} from '@/lib/product-quantity';
 import { isAssemblyInventoryType } from '@/lib/item-types';
 
-export default function ProductCatalog({ products, onSelect, lines = [], selling = false, selecting = false, disabled = false, emptyMessage = ui("No products yet."), actions = undefined, renderDetails = undefined, hidePrice = false, onQuantityChange, quantityLabel, quantityLimit, hideAvailability = false }) {
+export default function ProductCatalog({ products, onSelect, lines = [], selling = false, selecting = false, disabled = false, emptyMessage = ui("No products yet."), actions = undefined, renderDetails = undefined, hidePrice = false, onQuantityChange, quantityLabel, quantityLimit, wholeStockCounts = false, hideAvailability = false }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const picking = selling || selecting || !!onQuantityChange;
@@ -91,7 +91,7 @@ export default function ProductCatalog({ products, onSelect, lines = [], selling
           </article>;
         })}
       </div>}
-      {active&&onQuantityChange&&<PickerPopdown anchorRef={anchor} onOpenChange={open=>{if(!open)closeQuantity();}} label={ui('Enter quantity for {0}',active.name)}><ProductQuantityBar product={active} value={draft} onChange={setDraft} maximum={limit(active)} label={quantityLabel} existing={lines.some(line=>line.product_id===active.id)} disabled={disabled} showAvailability={!hideAvailability} onConfirm={quantity=>{if(disabled||!validProductQuantity(quantity,limit(active)))return;onQuantityChange(active,quantity);closeQuantity();}} onCancel={closeQuantity} onRemove={()=>{if(!disabled){onQuantityChange(active,null);closeQuantity();}}}/></PickerPopdown>}
+      {active&&onQuantityChange&&<PickerPopdown anchorRef={anchor} onOpenChange={open=>{if(!open)closeQuantity();}} label={ui('Enter quantity for {0}',active.name)}><ProductQuantityBar product={active} value={draft} onChange={setDraft} maximum={limit(active)} wholeOnly={wholeStockCounts&&wholeStockUnit(active.unit)} label={quantityLabel} existing={lines.some(line=>line.product_id===active.id)} disabled={disabled} showAvailability={!hideAvailability} onConfirm={quantity=>{if(disabled||!validProductQuantity(quantity,limit(active),wholeStockCounts&&wholeStockUnit(active.unit)))return;onQuantityChange(active,quantity);closeQuantity();}} onCancel={closeQuantity} onRemove={()=>{if(!disabled){onQuantityChange(active,null);closeQuantity();}}}/></PickerPopdown>}
     </div>
   );
 }

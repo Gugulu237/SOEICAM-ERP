@@ -1,6 +1,7 @@
 import React,{useEffect,useMemo,useState} from 'react';
 import {Gift,RotateCcw,Info,RefreshCw,ArrowLeft} from 'lucide-react';
 import {ui,uiMessage,getLocale} from '@/lib/i18n';
+import {canRecordAccountantStock} from '@/lib/accountant-stock-access';
 import {businessDate} from '@/lib/business-date';
 import {formatXAF,formatDate,formatQuantity} from '@/lib/formatters';
 import {invokeFieldOps,errorMessage} from '@/lib/field-ops';
@@ -13,7 +14,7 @@ import {Input} from '@/components/ui/input';
 import CentralDegustationForm from '@/components/distribution/CentralDegustationForm';
 
 export default function PromotionExchangeHistory({readOnly=false,onBack}){
- const today=businessDate(),navigate=useNavigate(),{user,employee,role,principalRole,loading:authLoading}=useCurrentUser();
+ const today=businessDate(),navigate=useNavigate(),{user,employee,role,principalRole,allowedModules,loading:authLoading}=useCurrentUser();
  const manager=(principalRole||role)==='admin';
  const [month,setMonth]=useState(today.slice(0,7)),[employeeId,setEmployeeId]=useState(''),[customerId,setCustomerId]=useState(''),[kind,setKind]=useState('all'),[result,setResult]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[reload,setReload]=useState(0),[giving,setGiving]=useState(false);
  const validMonth=/^\d{4}-(0[1-9]|1[0-2])$/.test(month)&&month<=today.slice(0,7),from=(validMonth?month:today.slice(0,7))+'-01',last=new Date(Date.UTC(Number(from.slice(0,4)),Number(from.slice(5,7)),0)).toISOString().slice(0,10),to=last>today?today:last;
@@ -43,6 +44,7 @@ export default function PromotionExchangeHistory({readOnly=false,onBack}){
  return <section data-sleek-promotion-history className="space-y-4 pb-24">
   <header className="flex items-center gap-3"><Button variant="outline" size="icon" className="h-12 w-12 shrink-0 rounded-xl" aria-label={ui('Back')} onClick={()=>onBack?onBack():navigate('/sales?tab=all')}><ArrowLeft size={20}/></Button><div className="min-w-0"><h1 className="text-xl font-bold leading-tight">{ui('Dégustations & exchanges')}</h1><p className="mt-1 text-xs text-muted-foreground">{new Intl.DateTimeFormat(getLocale(),{month:'long',year:'numeric'}).format(new Date(from+'T12:00:00Z'))}</p></div></header>
   <div className="flex items-start gap-2 rounded-lg border border-l-4 border-l-primary bg-secondary px-3 py-2 text-xs font-semibold text-primary"><Info size={16} className="shrink-0"/>{ui('Dégustation costs are recorded as marketing expense.')}</div>
+  {!readOnly&&canRecordAccountantStock(principalRole||role,employee,allowedModules)&&<Button variant="outline" onClick={()=>navigate('/accounting/recovery')}>{ui('Collect expired products')}</Button>}
   <div className="grid grid-cols-2 gap-4 rounded-xl border bg-secondary p-4">{[['degustation','Dégustation cost'],['exchange','Replacement cost']].map(([key,label])=><div key={key}><p className="text-xs text-muted-foreground">{ui(costs?label:key==='degustation'?'Dégustation':'Exchanges')}</p><strong className="mt-1 block text-lg tabular-nums">{loading||error||!data?'—':costs?total(key)==null?'—':formatXAF(total(key)):filtered.filter(row=>row.kind===key).length}</strong></div>)}</div>
   <nav aria-label={ui('History types')} className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1">{[['all','All'],['degustation','Dégustation'],['exchange','Exchanges']].map(([key,label])=><button type="button" key={key} aria-pressed={kind===key} onClick={()=>setKind(key)} className={'min-h-11 rounded-lg text-xs font-semibold '+(kind===key?'border bg-white':'text-muted-foreground')}>{ui(label)} · {!data||error?'—':scoped.filter(row=>key==='all'||row.kind===key).length}</button>)}</nav>
   <div className="grid grid-cols-2 gap-2"><label className="text-xs text-muted-foreground">{ui('Period')}<Input type="month" aria-label={ui('Period')} value={month} max={today.slice(0,7)} onChange={e=>{if(e.target.value){setMonth(e.target.value);setEmployeeId('');setCustomerId('');}}} className="mt-1 h-12"/></label><label className="text-xs text-muted-foreground">{ui('Customer')}<select aria-label={ui('Customer')} value={customerId} onChange={e=>setCustomerId(e.target.value)} className="mt-1 h-12 w-full rounded-xl border bg-white px-2 text-sm"><option value="">{ui('All customers')}</option>{choices.customers.map(customer=><option key={customer.id} value={customer.id}>{customer.business_name||ui('Customer')}</option>)}</select></label></div>

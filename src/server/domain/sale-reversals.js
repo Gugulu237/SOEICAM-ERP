@@ -3,6 +3,7 @@ import {principalRole} from './roles.js';
 import {requireStaff,postJournal,getRuleAccount,getAccountByNumber,round2,round3,today} from './field-ops.js';
 import {readRecords} from './commercial-workspace.js';
 import {checkedJournalLines} from './journal-validation.js';
+import {assertNoOutletExpiryAllocation} from './outlet-expiry-dependencies.js';
 import {postedInvoiceStatuses} from '../../lib/company-sales.js';
 import {resolveAccountConsolidations} from '../../lib/account-consolidation.js';
 import {canReadManagementAccounting} from '../../lib/management-access.js';
@@ -79,6 +80,8 @@ async function plan(ctx){
     readRecords(s.Payment,{party_id:source.customer_id,payment_type:'customer_payment',status:{$in:['awaiting_cashier','pending_approval','approved']}}),
     readRecords(s.Warehouse),readRecords(s.StockMovement,{document_type:field?'FieldSale':'SalesOrder',document_id:source.id,status:'approved'})
   ]);
+  const expiryReceipts=await readRecords(s.SpoilageRecord,{record_type:'outlet_expiry_receipt',status:'written_off',product_id:{$in:[...new Set(lines.map(row=>row.product_id))]}});
+  assertNoOutletExpiryAllocation(expiryReceipts,{journalId:journal.id,sourceId:source.id,sourceType:field?'FieldSale':'SalesOrder'});
   if(!customer||!Number.isFinite(Number(customer.balance||0)))throw Error('The billing customer or balance needs reconciliation.');
   if(invoice&&pending.some(p=>(p.receipt_allocations||[]).some(a=>a.invoice_id===invoice.id)))throw Error('Complete or reject the pending receipt for this invoice before reversing the sale. Cash already handed over must be approved first.');
   const total=round2(record.total),due=round2(field?field.amount_due:invoice.payment_type==='cash'?0:invoice.balance),paid=round2(total-due);

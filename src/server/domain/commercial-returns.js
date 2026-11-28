@@ -10,6 +10,8 @@ import { nonSaleInventoryExpenseAccount } from './non-sale-inventory-expense.js'
 import { driverReturnRun, driverReturnWorkspace, assertDriverReturnCustomer } from './driver-returns.js';
 import {planAutomaticExchangePackaging,recoverSaleExchangePackaging,receiveTransferredExchangePackaging} from './exchange-packaging.js';
 
+import {assertNotAccountantReceipt} from './outlet-expiry-dependencies.js';
+
 const kind = 'field_expired_return';
 const requestKind = 'field_expired_request';
 const pick = (row, keys) => Object.fromEntries(keys.map(key => [key, row[key]]));
@@ -99,6 +101,7 @@ export async function postSaleReplacements(svc, user, sale, replacements, suppli
   if(central)location={id:point?.id||null,name:point?.name||customer.business_name};
   else if(sale.source_order_id){const branch=sale.location_id?await stores.Customer.get(sale.location_id):null;location=branch?.parent_id===customer.id&&branch.is_active!==false?{id:branch.id,name:branch.business_name}:sale.location_id?await customerLocation(stores,customer,sale.location_id):{id:null,name:customer.business_name};}
   else location=await customerLocation(stores,customer,sale.location_id);
+  await assertNotAccountantReceipt(stores,customer,location.id,sale.receipt_reference);
   let bin;
   if(central)bin=await centralReturnBin(stores,context.stock_warehouse_id);
   else if(vehicle)bin=await returnBin(stores,vehicle);
@@ -173,6 +176,7 @@ async function reviewReturn(base44, user, body) {
   if (context.vehicle_id !== request.vehicle_id || context.driver_id !== request.driver_id) throw Error('The requested delivery team changed; reject and report the correct run');
   if (request.replace_now) await assertRunSupplyStock(svc, context, [{ product_id: request.product_id, quantity: request.quantity }], date);
   let record;
+  if (request.request_type !== 'replacement') await assertNotAccountantReceipt(stores,customer,request.location_id,request.receipt_reference);
   if (request.request_type === 'replacement') {
     record = await stores.SpoilageRecord.get(request.return_id);
     if (!record || record.record_type !== kind || record.commercial_id !== request.commercial_id || record.status !== 'reported'
@@ -268,6 +272,7 @@ export async function commercialReturnAction(base44, user, body) {
     }
   }
   if (!customer || customer.is_active === false) throw Error('Choose an active registered customer');
+  if (!replacement) await assertNotAccountantReceipt(stores,customer,location?.id,reference);
   if (driver) await assertDriverReturnCustomer(stores, driver.run, customer.id);
   if (!finishedProduct(product)) throw Error('Customer expired returns accept only finished products');
   if (replacement || body.replaceNow) await assertRunSupplyStock(svc, context, [{ product_id: product.id, quantity }], date);
