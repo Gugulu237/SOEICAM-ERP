@@ -35,7 +35,7 @@ function reason(f,value){control(f.runtime,'Dégustation reason / reference').on
 test('accounting issues selected quantities directly without requiring a recipient, employee, or note',async()=>{
   const f=fixture({accountingEntry:true});try{
     const html=await f.settle();assert.match(html,/Products to issue/);assert.match(html,/Profile A/);assert.match(html,/2026-11-09/);
-    assert.doesNotMatch(html,/Recipient \(optional\)|Choose an employee|reason \/ reference|Refresh stock/);
+    assert.match(html,/Recipient \(optional\)/);assert.doesNotMatch(html,/Choose an employee|reason \/ reference|Refresh stock/);
     assert.deepEqual(f.runtime.calls,[{action:'centralDegustationWorkspace',accountingEntry:true}]);
     assert.equal(button(f.runtime,'Confirm Dégustation').disabled,true);
     assert.equal(f.runtime.catalog.wholeStockCounts,true);
@@ -43,8 +43,19 @@ test('accounting issues selected quantities directly without requiring a recipie
     assert.match(quantity(f,3),/Company yogurt<\/span><strong>3 ea/);assert.equal(button(f.runtime,'Confirm Dégustation').disabled,false);
     await button(f.runtime,'Confirm Dégustation').onClick();
     const record=f.runtime.calls.at(-1);
-    assert.deepEqual(record,{action:'recordCentralDegustation',requestKey:record.requestKey,accountingEntry:true,date:'2026-11-09',reason:'',lines:[{product_id:'yogurt',quantity:3}]});
+    assert.deepEqual(record,{action:'recordCentralDegustation',requestKey:record.requestKey,accountingEntry:true,customerId:'',date:'2026-11-09',reason:'',lines:[{product_id:'yogurt',quantity:3}]});
     assert.equal(f.runtime.saved.length,1);
+  }finally{f.close();}
+});
+
+test('accounting can select the customer receiving a company tasting',async()=>{
+  const f=fixture({accountingEntry:true});try{
+    const html=await f.settle();assert.match(html,/Customer A/);
+    control(f.runtime,'Recipient (optional)').onChange({target:{value:'customer-a'}});f.draw();
+    quantity(f,2);await button(f.runtime,'Confirm Dégustation').onClick();
+    const record=f.runtime.calls.at(-1);
+    assert.equal(record.customerId,'customer-a');assert.equal(record.accountingEntry,true);
+    assert.equal(record.employeeId,undefined);assert.equal(f.runtime.saved.length,1);
   }finally{f.close();}
 });
 

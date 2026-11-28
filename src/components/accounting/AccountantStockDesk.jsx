@@ -3,6 +3,7 @@ import React,{useState} from 'react';
 import {ArrowRight,Gift,PackageCheck,CheckCircle2} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {useLocaleRender} from '@/lib/localization';
+import {ui} from '@/lib/i18n';
 import {Link} from '@/lib/router';
 import {formatAccountingXAF} from '@/lib/formatters';
 import OutletExpiryReceiptForm from '@/components/inventory/OutletExpiryReceiptForm';
@@ -16,9 +17,9 @@ export default function AccountantStockDesk(){
     setReceipt({kind:form,record});if(form==='tasting')setForm(null);setVersion(n=>n+1);
   }
   const tasks=[
-    {id:'return',Icon:PackageCheck,title:t('Collect expired products','Collecter des produits périmés'),
+    {id:'return',Icon:PackageCheck,title:ui('Collect Returns'),
       detail:t('Select the sales point, count the expired products and record reusable cups or bottles.','Choisissez le point de vente, comptez les produits périmés et saisissez les pots ou bouteilles réutilisables.')},
-    {id:'tasting',Icon:Gift,title:t('Issue a dégustation','Sortir des produits en dégustation'),
+    {id:'tasting',Icon:Gift,title:ui('Issue Degustation'),
       detail:t('Choose the finished products given away. Their production cost is charged to marketing.','Choisissez les produits finis offerts. Leur coût de production est imputé au marketing.')},
   ];
   const value=receipt?.record,loss=value?.expired_loss;

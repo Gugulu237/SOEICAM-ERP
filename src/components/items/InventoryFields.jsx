@@ -8,9 +8,10 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { purchaseEnabled, supportsPurchasing } from '@/lib/supplier-catalogue';
 import AssemblyProfitability from './AssemblyProfitability';
+import FinishedGoodsMargin from './FinishedGoodsMargin';
 import ItemAccountSelect from './ItemAccountSelect';
 
-export default function InventoryFields({ form, set, accounts, suppliers, isAssembly = false, estimatedCost = 0, quantityOnHand = 0, purchaseUnit = form.unit_of_measure }) {
+export default function InventoryFields({ form, set, accounts, suppliers, isAssembly = false, isEdit = false, margin, estimatedCost = 0, quantityOnHand = 0, purchaseUnit = form.unit_of_measure }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   return <div className="space-y-5">
@@ -25,7 +26,8 @@ export default function InventoryFields({ form, set, accounts, suppliers, isAsse
       </section>
       {isAssembly && <section className="space-y-4 rounded-xl border border-slate-200 p-4"><h2 className="text-sm font-semibold text-slate-900">{ui("Sales information")}</h2>
         <label className="block space-y-1.5 text-sm font-medium">{ui("Sales price (XAF / U/M)")}<Input type="number" min="0" step="0.01" value={form.selling_price} onChange={event => set('selling_price', event.target.value)} /></label>
-        <AssemblyProfitability cost={estimatedCost} sellingPrice={form.selling_price}/>
+        {isEdit ? <FinishedGoodsMargin value={margin} sellingPrice={form.selling_price} showMarkup/>
+          : <AssemblyProfitability cost={estimatedCost} sellingPrice={form.selling_price}/>}
         <ItemAccountSelect label={ui("Income Account")} value={form.revenue_account_id} onChange={value => set('revenue_account_id', value)} accounts={accounts} types={['revenue', 'other_income']} />
         <p className="text-xs leading-5 text-slate-500">{ui("Sales revenue is posted to the selected income account.")}</p>
       </section>}

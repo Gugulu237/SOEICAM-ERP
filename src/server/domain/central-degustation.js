@@ -33,7 +33,7 @@ async function actor(client,user,body){
  if(body.accountingEntry===true){
   const {employee,role}=await requireAccountantStock(client,user);
   const self=employee?.user_id===user.id?employee:{id:user.id,full_name:user.full_name||'General Manager'};
-  if(body.action==='centralDegustationHistory'||body.employeeId||body.customerId||body.legacyDispatchId||body.source&&body.source!=='company')throw denied('Accounting can record only company-stock giveaways under your own profile.');
+  if(body.action==='centralDegustationHistory'||body.employeeId||(body.customerId&&body.action!=='recordCentralDegustation')||body.legacyDispatchId||body.source&&body.source!=='company')throw denied('Accounting can record only company-stock giveaways under your own profile.');
   return {self,employee:self,manager:role==='admin',accountingEntry:true,allEmployees:false};
  }
  const {employee}=await requireStaff(client,user,allowed,'central Dégustation');
@@ -51,7 +51,7 @@ async function actor(client,user,body){
 }
 
 // A giveaway uses only unreserved finished goods. Omit sales prices, issued
-// loads, customer lists and history from the accountant's product picker.
+// loads and history from the accountant's product picker.
 async function accountingProducts(svc,source,date){
  const s=svc.entities;
  const [products,balances]=await Promise.all([
@@ -98,7 +98,7 @@ async function verifyEvent(s,event,prefetched){
  const journal=prefetched?prefetched.journal:await s.JournalEntry.get(proof.journal.id),lines=prefetched?.journalLines??await readRecords(s.JournalLine,{journal_id:proof.journal.id});
  if(!journal||!same(pick(journal,'id journal_number entry_date description source_module source_document_type source_document_id status total_debit total_credit posting_payload posted_by'),proof.journal)||!same(lines.map(row=>pick(row,'id journal_id account_id debit credit description party_type party_id status')).sort((a,b)=>a.id.localeCompare(b.id)),proof.journal_lines))throw invalid();
  const checked=checkedJournalLines(lines);
- if(journal.status!=='posted'||journal.source_module!=='degustation'||journal.source_document_type!=='CentralDegustation'||journal.source_document_id!==event.id||journal.entry_date!==proof.date||journal.posted_by!==proof.recorded_by||cents(journal.total_debit)!==value||cents(journal.total_credit)!==value||cents(checked.debit)!==value||lines.some(row=>row.status!=='posted')||moves.some(row=>row.journal_id!==journal.id)||journal.posting_payload!==journalPayload({entryDate:journal.entry_date,description:journal.description,sourceModule:journal.source_module,sourceDocumentType:journal.source_document_type,lines:checked.lines}))throw invalid();
+ if(journal.status!=='posted'||journal.reversed_by_journal||journal.source_module!=='degustation'||journal.source_document_type!=='CentralDegustation'||journal.source_document_id!==event.id||journal.entry_date!==proof.date||journal.posted_by!==proof.recorded_by||cents(journal.total_debit)!==value||cents(journal.total_credit)!==value||cents(checked.debit)!==value||lines.some(row=>row.status!=='posted')||moves.some(row=>row.journal_id!==journal.id)||journal.posting_payload!==journalPayload({entryDate:journal.entry_date,description:journal.description,sourceModule:journal.source_module,sourceDocumentType:journal.source_document_type,lines:checked.lines}))throw invalid();
  return proof;
 }
 
@@ -106,11 +106,12 @@ function publicRecord(proof,costs){
  return {id:proof.id,reference:proof.reference,date:proof.date,source:proof.source,employee_id:proof.employee_id,employee_name:proof.employee_name,customer_id:proof.customer_id,customer_name:proof.customer_name,recorded_by:proof.recorded_by,recorded_at:proof.recorded_at,notes:proof.reason,lines:proof.lines.map(row=>pick(row,'product_id product_name quantity')),...(costs?{cost:proof.cost,journal_id:proof.journal?.id||'',journal_number:proof.journal?.journal_number||''}:{})};
 }
 
-export {verifyEvent as verifyCentralDegustationEvent};
+export {verifyEvent as verifyCentralDegustationEvent, history as readDegustationHistory};
 
 // Batch the same protected evidence for personal and principal-GM history.
 // Aggregate history never loads live stock catalogues or changes its writers.
 async function history(s,context,body){
+ const costsVisible=context.costsVisible??context.manager;
  const from=journalDate(body.from||today().slice(0,8)+'01'),to=journalDate(body.to||today());if(from>to)throw Error('Choose a valid Dégustation reporting period.');
  if(context.allEmployees&&(Date.parse(to+'T12:00:00Z')-Date.parse(from+'T12:00:00Z'))/86400000+1>366)throw Error('Choose at most 366 days for all employees’ Dégustation history.');
  const events=await readRecords(s.AuditLog,{action:'record_central_degustation',module:'inventory',...(context.allEmployees?{}:{central_degustation_employee_id:context.employee.id}),central_degustation_date:{$gte:from,$lte:to}}),records=[];
@@ -118,15 +119,15 @@ async function history(s,context,body){
  const journalLines=await byIds(s.JournalLine,'journal_id',journals.map(row=>row.id)),byJournal=new Map(journals.map(row=>[row.id,row])),byEvent=new Map(),byLines=new Map();
  for(const movement of movements){if(!byEvent.has(movement.central_degustation_id))byEvent.set(movement.central_degustation_id,[]);byEvent.get(movement.central_degustation_id).push(movement);}
  for(const line of journalLines){if(!byLines.has(line.journal_id))byLines.set(line.journal_id,[]);byLines.get(line.journal_id).push(line);}
- for(const event of events){const proof=event.central_degustation_record;if(!proof||proof.date<from||proof.date>to||typeof proof.employee_id!=='string'||!proof.employee_id||!context.allEmployees&&proof.employee_id!==context.employee.id)throw invalid();records.push(publicRecord(await verifyEvent(s,event,{movements:byEvent.get(event.id)||[],journal:byJournal.get(proof.journal?.id),journalLines:byLines.get(proof.journal?.id)||[]}),context.manager));}
+ for(const event of events){const proof=event.central_degustation_record;if(!proof||proof.date<from||proof.date>to||typeof proof.employee_id!=='string'||!proof.employee_id||!context.allEmployees&&proof.employee_id!==context.employee.id)throw invalid();records.push(publicRecord(await verifyEvent(s,event,{movements:byEvent.get(event.id)||[],journal:byJournal.get(proof.journal?.id),journalLines:byLines.get(proof.journal?.id)||[]}),costsVisible));}
  const old=await readRecords(s.StockMovement,{document_type:'Degustation',...(context.allEmployees?{}:{employee_id:context.employee.id}),status:'approved',movement_date:{$gte:from,$lte:to}}),legacyGroups=new Map();
  for(const movement of old.filter(row=>!row.central_degustation_id)){
   // Historical document references may be reused by different employees.
   // Rows with no saved employee id cannot be combined or attributed to the GM.
-  const employeeId=typeof movement.employee_id==='string'?movement.employee_id:'',key=JSON.stringify([employeeId,employeeId?'':movement.id]);
+  const employeeId=typeof movement.employee_id==='string'?movement.employee_id:'',key=JSON.stringify([employeeId,movement.movement_date,movement.customer_id||'',employeeId?'':movement.id]);
   if(!legacyGroups.has(key))legacyGroups.set(key,{employeeId,movements:[]});legacyGroups.get(key).movements.push(movement);
  }
- for(const {employeeId,movements:legacy} of legacyGroups.values())for(const row of degustationHistory(legacy,{costs:context.manager}))records.push({...row,...(context.allEmployees?{id:employeeId?'legacy:employee:'+encodeURIComponent(employeeId)+':'+encodeURIComponent(row.id||legacy[0].id):'legacy:unattributed:'+encodeURIComponent(legacy[0].id),source_document_id:row.id||'',...(!employeeId?{employee_attribution_missing:true}:{})}:{}),source:'issued',employee_id:employeeId});
+ for(const {employeeId,movements:legacy} of legacyGroups.values())for(const row of degustationHistory(legacy,{costs:costsVisible}))records.push({...row,...(context.allEmployees?{id:employeeId?'legacy:employee:'+encodeURIComponent(employeeId)+':'+encodeURIComponent(row.id||legacy[0].id):'legacy:unattributed:'+encodeURIComponent(legacy[0].id),source_document_id:row.id||'',...(!employeeId?{employee_attribution_missing:true}:{})}:{}),source:'issued',employee_id:employeeId});
  return records.sort((a,b)=>String(b.recorded_at||b.date).localeCompare(String(a.recorded_at||a.date)));
 }
 
@@ -148,7 +149,9 @@ export async function centralDegustationAction(client,user,body){
   const mode=await centralizedInventoryPolicy(s);if(!mode)throw Error('Centralized inventory is not enabled.');
   if(context.accountingEntry){
    const date=today(),source=await salesStockSource(svc,{sourceType:'company'},date);
-   return {date,employeeId:context.employee.id,employee:pick(context.employee,'id full_name'),products:await accountingProducts(svc,source,date)};
+   const [products,recipients]=await Promise.all([accountingProducts(svc,source,date),customers(s,context,user)]);
+   recipients.sort((a,b)=>String(a.business_name||'').localeCompare(String(b.business_name||''),'fr'));
+   return {date,employeeId:context.employee.id,employee:pick(context.employee,'id full_name'),products,customers:recipients};
   }
   if(body.action==='centralDegustationHistory'){const records=await history(s,context,body);return {records,costs_visible:context.manager,employee:context.allEmployees?null:pick(context.employee,'id full_name'),employeeId:context.allEmployees?'':context.employee.id,allEmployees:context.allEmployees,canChooseEmployee:context.manager,...historyChoices(records,context.allEmployees?context.self:context.employee)};}
   const [source,choices,previous,records]=await Promise.all([salesStockSource(svc,{sourceType:'company'},today()),customers(s,context,user),legacyAllocations(s,context.employee),history(s,context,body)]);
@@ -158,7 +161,7 @@ export async function centralDegustationAction(client,user,body){
  }
  if(typeof body.requestKey!=='string'||!/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(body.requestKey))throw Error('Reopen the Dégustation form for a valid request reference.');
  if(context.accountingEntry&&body.reason!=null&&typeof body.reason!=='string')throw Error('Enter a text note for the giveaway.');
- const date=journalDate(body.date||today()),reason=String(body.reason||'').trim(),source=body.source||'company',customerId=body.customerId||'',legacyDispatchId=body.legacyDispatchId||'';
+ const date=journalDate(body.date||today()),reason=String(body.reason||'').trim(),source=body.source||'company',customerId=body.customerId??'',legacyDispatchId=body.legacyDispatchId||'';
  if(!['company','previously_expensed'].includes(source)||typeof customerId!=='string'||typeof legacyDispatchId!=='string'||source==='company'&&legacyDispatchId)throw Error('Choose a valid Dégustation stock source.');
  if(!context.accountingEntry&&reason.length<3||reason.length>1000)throw Error(context.accountingEntry?'Use at most 1000 characters for the giveaway note.':'Enter a Dégustation reason of 3 to 1000 characters.');
  if(!Array.isArray(body.lines)||!body.lines.length||body.lines.length>50||new Set(body.lines.map(row=>row?.product_id)).size!==body.lines.length)throw Error('Choose 1 to 50 distinct products for Dégustation.');
@@ -169,7 +172,10 @@ export async function centralDegustationAction(client,user,body){
  const mode=await assertCentralInventory(s,date);if(date!==today())throw Error('Record Dégustation on the current business date.');
  if((await readRecords(s.AccountingPeriod)).some(row=>row.start_date<=date&&date<=row.end_date&&['closed','locked'].includes(row.status)))throw Error('The accounting period is closed or locked.');
  let customer=null;
- if(customerId){customer=context.manager?await s.Customer.get(customerId):await assertCentralCustomer(s,context.employee,user,customerId);if(!customer||customer.is_active===false||customer.customer_removed_at)throw Error('Choose an active customer receiving the giveaway.');}
+ if(customerId){
+  customer=context.accountingEntry||context.manager?await s.Customer.get(customerId):await assertCentralCustomer(s,context.employee,user,customerId);
+  if(!customer||customer.customer_removed_at||customer.is_active===false||(context.accountingEntry&&customer.is_active!==true))throw Error('Choose an active customer receiving the giveaway.');
+ }
  const reference='DGC-'+id.slice(-12).toUpperCase(),recordedAt=new Date().toISOString();let movements=[],journal=null;
  if(source==='previously_expensed'){
   if(!legacyDispatchId||!customer)throw Error('Choose the previously expensed load and customer receiving Dégustation.');

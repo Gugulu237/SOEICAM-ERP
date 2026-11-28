@@ -109,13 +109,28 @@ test('standalone historical item price edits show usable Proceed and Cancel acti
   r.catalogue={products:[item],assets:[],suppliers:[],accounts:[],units:[{code:'kg',name:'Kilogram'},{code:'g',name:'Gram'}]};
   r.client.entities.Product.get=async()=>item;r.client.entities.StockBalance={aggregate:async()=>({sum_quantity:10})};r.client.items={save:async input=>{requests.push(input);return{...item,...input.changes};}};
   try{
-    const paint=painter(r,ui,'Item');paint();await r.flush();paint();
+    const paint=painter(r,ui,'Item');paint();await r.flush();paint();await r.flush();paint();
     const fields=r.elements.find(e=>e.props.form&&e.props.set&&e.props.quantityOnHand===10);assert.ok(fields);fields.props.set('purchase_price','26000');paint();
     await button(r,'Save Item').onClick();paint();assert.equal(requests.length,0);assert.ok(button(r,'Proceed'));assert.equal(button(r,'Proceed').disabled,false);assert.ok(button(r,'Cancel'));
     r.buttons.filter(b=>b.label==='Cancel').at(-1).onClick({preventDefault(){}});paint();assert.equal(requests.length,0);assert.equal(r.elements.find(e=>e.props.form&&e.props.set).props.form.purchase_price,'26000');
     await button(r,'Save Item').onClick();paint();await button(r,'Proceed').onClick({preventDefault(){}});paint();
     assert.equal(requests.length,1);assert.deepEqual(requests[0].changes,{purchase_price:'26000'});assert.equal(requests[0].unitChange,undefined);assert.equal(requests[0].updatedDate,'current-version');assert.deepEqual(r.navigation,['/inventory']);
   }finally{r.cleanup();delete globalThis.__iaUI;}
+});
+
+test('the full editor loads its margin from the scoped stock report and retains that cost while a price is edited',async()=>{
+  const r=runtime(),ui=await renderer(),previousFetch=globalThis.fetch,calls=[];
+  const item={id:'test-biscuit',inventory_type:'finished_product',name:'Test oat biscuit box',unit_of_measure:'ea',selling_price:460,current_cost:281.60,finished_goods_margin:{gross_margin_percent:100}};
+  const margin={production_unit_cost:282.32,cost_basis:'company_stock',status:'available',gross_margin_percent:177.68/460*100};
+  r.routeId=item.id;r.catalogue={products:[item],assets:[],suppliers:[],accounts:[],units:[]};
+  r.client.entities.Product.get=async()=>item;
+  globalThis.fetch=async url=>{calls.push(url);return Response.json({product_id:item.id,quantity_on_hand:24,finished_goods_margin:margin});};
+  try{
+    const paint=painter(r,ui,'Item');paint();await r.flush();paint();await r.flush();paint();
+    const fields=()=>r.elements.find(e=>e.props.isAssembly&&e.props.form&&e.props.set).props;
+    assert.deepEqual(calls,['/api/items/test-biscuit/stock']);assert.deepEqual(fields().margin,margin);assert.equal(fields().quantityOnHand,24);
+    fields().set('selling_price','520');paint();assert.equal(fields().form.selling_price,'520');assert.deepEqual(fields().margin,margin);assert.equal(calls.length,1);
+  }finally{globalThis.fetch=previousFetch;r.cleanup();delete globalThis.__iaUI;}
 });
 
 test('embedded item editing loads the selected record, confirms a unit correction before sending it and retains failed input for retry',async()=>{

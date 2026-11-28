@@ -29,10 +29,10 @@ const customerView = (c) => Object.fromEntries(['id', 'customer_number', 'parent
   'gps_lat', 'gps_lng', 'gps_accuracy_m', 'gps_captured_at', 'delivery_instructions', 'acquired_by_id', 'acquired_by_name', 'acquisition_date',
   'acquisition_verified', 'acquisition_notes', 'acquisition_source', 'registered_by_id', 'registered_employee_id', 'registered_by_name', 'registered_at', 'is_active','delivery_zone_id','delivery_days','route_id','gps_capture_source','delivery_revision'].map((key) => [key, c[key]]));
 
-async function rowsByIds(entity, field, ids) {
+export async function rowsByIds(entity, field, ids, filters = {}) {
   const rows = [];
   const unique = [...new Set(ids)].filter(Boolean);
-  for (let i = 0; i < unique.length; i += 100) rows.push(...await readRecords(entity, { [field]: { $in: unique.slice(i, i + 100) } }));
+  for (let i = 0; i < unique.length; i += 100) rows.push(...await readRecords(entity, { ...filters, [field]: { $in: unique.slice(i, i + 100) } }));
   return rows;
 }
 

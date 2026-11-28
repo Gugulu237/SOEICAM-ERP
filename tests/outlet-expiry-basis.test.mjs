@@ -44,6 +44,28 @@ test('original cost remainders reconcile to the cent over successive partial rec
   assert.equal(outletExpiryProductBasis(shelf(3,0),[old],receipts,[]).available_quantity,0);
 });
 
+test('a prior partial return must agree with the original cost correction or replacement expense before more units can be collected',async()=>{
+  const corrected={...layer('adjusted',3,60.03),basis_journal_id:'cost-correction'};
+  const replacement={...layer('fresh',3,60),source_type:'SpoilageRecord',source_id:'exchange',
+    cogs_account_id:undefined,basis_kind:'replacement',basis_account_id:'replacement-expense'};
+  for(const [source,changes] of [
+    [corrected,[{basis_journal_id:'another-correction'},{basis_journal_id:undefined}]],
+    [replacement,[{basis_account_id:'another-expense'},{basis_kind:undefined,cogs_account_id:'replacement-expense'}]],
+  ]){
+    const [part]=await allocate(outletExpiryProductBasis(shelf(3,3),[source],[],[]),1);
+    const resume=allocation=>outletExpiryProductBasis(shelf(3,2),[source],[{
+      quantity:1,cost_allocations:[allocation],outlet_expiry_receipt_id:'posted-return',journal_id:'loss-journal',
+    }],[]);
+    assert.equal(resume(part).available_quantity,2);
+    for(const fields of changes){
+      const basis=resume({...part,...fields});
+      assert.equal(basis.shelf_quantity,2);
+      assert.equal(basis.available_quantity,0);
+      await assert.rejects(allocate(basis,1),/Reconcile the original deliveries and earlier returns/);
+    }
+  }
+});
+
 test('a known sale return consumes that particular issue; FIFO never jumps over an unsupported delivery',async()=>{
   const cheap=layer('a',2,40,'2026-11-10'), dear=layer('b',2,90,'2026-11-11');
   const returned=[{...dear,quantity:2,date,reference:'ret'}];
@@ -52,6 +74,12 @@ test('a known sale return consumes that particular issue; FIFO never jumps over 
   const unknown={...cheap,total_value:null,movement_id:'',cogs_account_id:''};
   const blocked=outletExpiryProductBasis(shelf(4,4),[unknown,dear],[],[]);
   assert.equal(blocked.shelf_quantity,4);assert.equal(blocked.available_quantity,0);await assert.rejects(allocate(blocked,1),/no verifiable/);
+  const gap={...dear,total_value:null,movement_id:'',journal_id:'',review_journal_id:'source-journal'};
+  const partlyAvailable=outletExpiryProductBasis(shelf(4,4),[gap,cheap],[],[]);
+  assert.equal(partlyAvailable.available_quantity,2);
+  assert.deepEqual(partlyAvailable.review_delivery,{source_type:gap.source_type,source_id:gap.source_id,date:gap.date,journal_id:'source-journal'});
+  assert.equal((await allocate(partlyAvailable,2))[0].movement_id,cheap.movement_id);
+  await assert.rejects(allocate(partlyAvailable,3),/no verifiable/);
   const reduced=outletExpiryProductBasis({...shelf(4,4),display_quantity:2},[dear,unknown],[],[]);
   assert.equal((await allocate(reduced,2))[0].value,90);
   const backdated=outletExpiryProductBasis(shelf(4,2),[dear,cheap],[],[],true);

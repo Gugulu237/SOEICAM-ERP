@@ -53,7 +53,7 @@ test('the public shelf catalogue returns the selected branch’s product photos 
     image_url: '/images/citron.jpg', sku: 'CIT500', flavor: 'Citron', size: '500 g',
     product_family: 'Brassé', standard_cost: 123, selling_price: 456,
   });
-  const order = await entities.SalesOrder.create({customer_id: 'customer-a', location_id: shelf.id, status: 'delivered', delivery_date: date});
+  const order = await entities.SalesOrder.create({customer_id: 'customer-a', location_id: shelf.id, status: 'delivered', delivery_date: date, order_number:'DEMO-ORDER'});
   rows.SalesOrderLine.push({id: 'delivery-line', order_id: order.id, product_id: product.id, delivered_quantity: 4});
   const workspace = location => outletExpiryWorkspace(client, user, {date, pointKey: 'location:' + location.id});
   const east = await workspace(shelf);
@@ -65,6 +65,7 @@ test('the public shelf catalogue returns the selected branch’s product photos 
   for (const field of ['id', 'image_url', 'sku', 'flavor', 'size', 'product_family']) assert.equal(item[field], product[field], field);
   assert.equal(item.shelf_quantity, 4);
   assert.equal(item.available_quantity, 0); // Legacy delivery without posted sale cost.
+  assert.deepEqual(item.cost_review,{reference:'DEMO-ORDER',date,journal_id:''});
   for (const field of ['standard_cost', 'selling_price', 'components', 'inventory_account_id']) assert.equal(Object.hasOwn(item, field), false);
   assert.deepEqual((await workspace(empty)).products, []);
 });

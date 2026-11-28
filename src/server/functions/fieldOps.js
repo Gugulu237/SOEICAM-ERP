@@ -4,6 +4,7 @@ import {centralDegustationAction,CENTRAL_DEGUSTATION_ACTIONS} from '../domain/ce
 import {outletExpiryWorkspace} from '../domain/outlet-expiry-workspace.js';
 import {recordOutletExpiryReceipt} from '../domain/outlet-expiry-receipts.js';
 import {accountantStockRegister} from '../domain/accountant-stock-register.js';
+import {promotionExchangeReport} from '../domain/promotion-exchange-report.js';
 import {customerCommissionAction,CUSTOMER_COMMISSION_ACTIONS} from '../domain/customer-commission-report.js';
 import {unsoldStockReturnAction,UNSOLD_RETURN_ACTIONS} from '../domain/unsold-stock-returns.js';
 import {approvalHistory} from '../domain/approval-history.js';
@@ -174,6 +175,7 @@ export default async function (req) {
     if(action==='outletExpiryWorkspace')return Response.json(await outletExpiryWorkspace(base44,user,body));
     if(action==='recordOutletExpiryReceipt')return Response.json(await recordOutletExpiryReceipt(base44,user,body));
     if(action==='accountantStockRegister')return Response.json(await accountantStockRegister(base44,user,body));
+    if(action==='promotionExchangeReport')return Response.json(await promotionExchangeReport(base44,user,body));
     if(CUSTOMER_COMMISSION_ACTIONS.includes(action))return Response.json(await customerCommissionAction(base44,user,body));
     // Report-only Supply Chain grants use sales_reports, without opening the
     // agent's operational Commercial module. The report handler checks both.

@@ -67,3 +67,23 @@ test('the expiry grid uses sales packshots and family/size sections, searches by
   assert.equal(field('Expired units: YOLA Brassé nature').disabled, false);
   assert.equal(field('Expired units: YOLA à boire vanille').disabled, true);
 });
+
+test('an unresolved delivery has a scoped journal link and leaves the proven quantity selectable', t => {
+  const r = globalThis.__expiryCatalog = hookRuntime();
+  t.after(() => { delete globalThis.__expiryCatalog; });
+  const products = [{
+    id:'sample', name:'Test package', available_quantity:3, shelf_quantity:9, cost_issue:'Unproved delivery',
+    cost_review:{reference:'DEMO-ORDER', date:'2025-08-12', journal_id:'test/journal'},
+  }];
+  const draw = () => {r.beforeRender(); return module.exports.render({products,rows:[],onQuantityChange:()=>{}});};
+  let html = draw();
+  assert.match(html, /<details id="returnable-sample-cost"[^>]*><summary[^>]*>Delivery cost to review/);
+  assert.match(html, /Delivery DEMO-ORDER/);
+  assert.match(html, /<time dateTime="2025-08-12">2025-08-12<\/time>/i);
+  assert.match(html, /href="\/accounting\/journals\/test%2Fjournal" target="_blank"/);
+  const field = r.controls.find(p=>p['aria-label']==='Expired units: Test package');
+  assert.equal(field.max,3);assert.equal(field.disabled,false);
+  products[0].cost_review.journal_id='';
+  html=draw();
+  assert.match(html,/Delivery DEMO-ORDER/);assert.doesNotMatch(html,/\/accounting\/journals\//);
+});

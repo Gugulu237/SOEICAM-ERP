@@ -1,4 +1,5 @@
 import AssemblyYieldFields from './AssemblyYieldFields';
+import FinishedGoodsMargin from './FinishedGoodsMargin';
 
 /* localized-messages */
 import { uiMessage } from '@/lib/i18n';
@@ -59,6 +60,7 @@ export default function QuickItemPanel({ item, draft, choices = [], unitsLoading
     <div className="grid gap-6 px-5 py-5 sm:px-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
       <section aria-labelledby={`${formId}-prices`} className="min-w-0 space-y-4">
         <div><h3 id={`${formId}-prices`} className="text-sm font-semibold text-slate-900">{ui("Prices & units")}</h3><p className="mt-1 text-xs text-slate-500">{ui("Adjust the key details without leaving your inventory.")}</p></div>
+        {prices.isAssembly && <FinishedGoodsMargin value={current?.finished_goods_margin} sellingPrice={draft.selling_price}/>}
         <div className="grid gap-4 sm:grid-cols-2">
           {prices.isAssembly && <label className="block space-y-1.5 text-xs font-medium text-slate-700">{ui("Selling price (XAF / ")}{sellingUnit})
             <Input autoFocus type="number" min="0" max="1000000000000" step="any" required

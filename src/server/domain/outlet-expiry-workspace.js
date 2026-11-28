@@ -43,16 +43,20 @@ export async function loadOutletExpirySelection(s,pointKey,date) {
   const definitions=await items(s,costs.stock.products.map(p=>p.id));
   const raw=await items(s,definitions.flatMap(p=>(p.components||[]).map(c=>c.product_id)));
   const components=raw.length?await recoveryAccountMappings(s,raw):[];
+  const deliveryReferences=new Map(costs.stock.deliveries.map(d=>[d.document_type+':'+d.document_id,d.document_number]));
   const products=definitions.flatMap(p=>{
     const basis=costs.basis.get(p.id);
     if(!basis || basis.shelf_quantity<=0) return [];
     let packaging=[],packagingIssue='';
     try { packaging=outletPackagingComponents(p,components); }
     catch(error) { packagingIssue=error.message; }
+    const source=basis.review_delivery;
+    const costReview=source && {reference:deliveryReferences.get(source.source_type+':'+source.source_id) || source.source_id,
+      date:source.date,journal_id:source.journal_id};
     return [{id:p.id,name:p.name,unit:stockUnit(p),sku:p.sku,image_url:p.image_url,
       product_family:p.product_family,category:p.category,inventory_type:p.inventory_type,size:p.size,flavor:p.flavor,
       available_quantity:basis.available_quantity,
-      shelf_quantity:basis.shelf_quantity,cost_issue:basis.cost_issue,packagingIssue,packaging}];
+      shelf_quantity:basis.shelf_quantity,cost_issue:basis.cost_issue,...(costReview && {cost_review:costReview}),packagingIssue,packaging}];
   }).sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
   return {point,products,...warehouses,costs};
 }

@@ -7,7 +7,7 @@ import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, Di
 import {Input} from '@/components/ui/input';
 import {invokeFieldOps} from '@/lib/field-ops';
 import {formatAccountingXAF} from '@/lib/formatters';
-import {uiMessage} from '@/lib/i18n';
+import {ui, uiMessage} from '@/lib/i18n';
 import {useLocaleRender} from '@/lib/localization';
 import {Link} from '@/lib/router';
 import OutletExpiryPointPicker from './OutletExpiryPointPicker';
@@ -136,7 +136,7 @@ export default function OutletExpiryReceiptForm({onClose,onSaved}) {
   return <Dialog open onOpenChange={open=>{if(!open)maybeClose();}}>
     <DialogContent className={review||receipt?"max-w-2xl":"max-w-5xl"} onEscapeKeyDown={e=>{if(lock.current)e.preventDefault();}} onPointerDownOutside={e=>{if(lock.current)e.preventDefault();}}>
       <DialogHeader>
-        <DialogTitle>{receipt?t('Expired return recorded','Retour de périmés enregistré'):review?t('Review this return','Vérifier ce retour'):t('Receive expired products','Réceptionner des produits périmés')}</DialogTitle>
+        <DialogTitle>{receipt?t('Expired return recorded','Retour de périmés enregistré'):review?t('Review this return','Vérifier ce retour'):ui('Collect Returns')}</DialogTitle>
         <DialogDescription>{receipt?t('Receipt saved to inventory history.','La réception figure dans l’historique du stock.'):t('Collect expired stock from a sales point. Only usable packaging goes back into inventory.','Enregistrez les périmés collectés au point de vente. Seuls les emballages réutilisables rentrent en stock.')}</DialogDescription>
       </DialogHeader>
       {receipt?<div role="status" className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4">

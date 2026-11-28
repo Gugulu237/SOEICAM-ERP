@@ -161,7 +161,9 @@ if(!authLoading && workspace.section==='adjustments' && canAdjustStock){const qu
       .finally(() => setUnitsLoading(false));
     return unitRequest.current;
   }
-  function savedItem(item) {
+  function savedItem(saved) {
+    // Only a scoped inventory read can supply this derived field.
+    const { finished_goods_margin: ignored, ...item } = saved;
     // A refresh begun before this save must not overwrite the returned record.
     overviewTag.current=null;
     loadSequence.current++; pendingLoad.current?.abort(); pendingLoad.current = null; setRefreshing(false); setLoading(false);

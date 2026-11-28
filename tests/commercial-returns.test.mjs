@@ -8,6 +8,7 @@ import { driverRunStock } from '../src/lib/driver-stock.js';
 import { commercialSnapshot } from '../src/lib/employee-dashboard.js';
 import { guardMutation } from '../src/server/access.js';
 import { outletStockSnapshot } from '../src/server/domain/outlet-stock.js';
+import { promotionExchangeReport } from '../src/server/domain/promotion-exchange-report.js';
 
 const collection = changes => ({ action: 'recordExpiredReturn', customerId: 'customer-a', productId: 'product-a', dispatchId: run.id,
   quantity: 2, expiryDate: '2000-01-01', date, replaceNow: true, receiptReference: 'EX-1', receiptFileUris: ['private/fixture.jpg'], requestKey: crypto.randomUUID(), ...changes });
@@ -46,6 +47,16 @@ test('a like-for-like expired exchange quarantines the collection, consumes fres
     assert.equal(stock.rows[0].supplied, 0); assert.equal(stock.rows[0].replaced, 2); assert.equal(stock.rows[0].onVehicle, 8);
     assert.equal(dashboard.expiredCollections[0].quantity, 2); assert.equal(dashboard.expiredCollections[0].replacement_cost, undefined);
     assert.equal(result.record.replacement_cost, undefined, 'field staff do not receive stock costs');
+    const period = {from:date,to:date};
+    const posted = await promotionExchangeReport(client,{id:'reviewer-login',role:'admin'},period);
+    assert.equal(posted.records.length,1, 'the request and its replacement are one exchange');
+    const exchange = posted.records[0];
+    assert.equal(exchange.kind,'exchange'); assert.equal(exchange.value,400); assert.equal(exchange.quantity,2);
+    assert.equal(exchange.journal_id,tables.JournalEntry[0].id);
+    client.entities.Employee.filter = async () => [staff];
+    const personal = await promotionExchangeReport(client,{id:staff.user_id,role:'user'},period);
+    assert.equal(personal.records.length,1); assert.equal(personal.records[0].value,null);
+    assert.equal(personal.records[0].journal_id,undefined); assert.equal(personal.costs_visible,false);
   } finally { delete globalThis.__dailySupplyClient; }
 });
 
