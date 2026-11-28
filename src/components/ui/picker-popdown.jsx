@@ -6,7 +6,7 @@ import React,{useRef} from 'react';
 // in the same focus/dismissal stack as that dialog.
 import * as Menu from '@radix-ui/react-menu';
 
-export default function PickerPopdown({open=true,anchorRef,onOpenChange,label,children,focusSelector='[data-account-option],[data-component-option],input',compact=false}){
+export default function PickerPopdown({open=true,anchorRef,onOpenChange,label,children,focusSelector='[data-account-option],[data-component-option],input',compact=false,shouldRestoreFocus}){
   const contentRef=useRef(null),restoreFocus=useRef(true);
   function interactOutside(event){
     const target=event.detail.originalEvent.target;
@@ -19,7 +19,10 @@ export default function PickerPopdown({open=true,anchorRef,onOpenChange,label,ch
       onInteractOutside={interactOutside}
       onEscapeKeyDown={()=>{restoreFocus.current=true;}}
       onOpenAutoFocus={event=>{event.preventDefault();contentRef.current?.querySelector(focusSelector)?.focus({preventScroll:true});}}
-      onCloseAutoFocus={event=>{event.preventDefault();if(restoreFocus.current)anchorRef?.current?.focus({preventScroll:true});}}
+      onCloseAutoFocus={event=>{
+        event.preventDefault();
+        if(restoreFocus.current && (!shouldRestoreFocus || shouldRestoreFocus())) anchorRef?.current?.focus({preventScroll:true});
+      }}
       className="z-[70] flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-2 text-slate-900 shadow-lg outline-none"
       style={{boxSizing:'border-box',width:`min(${compact?'17rem':'22rem'}, calc(100vw - 1rem), var(--radix-popper-available-width, calc(100vw - 1rem)))`,maxHeight:compact?'min(16rem, 40dvh, var(--radix-popper-available-height))':'min(24rem, var(--radix-popper-available-height))'}}>
       <div className="flex min-h-0 w-full min-w-0 flex-col gap-2" onKeyDown={event=>event.stopPropagation()}>{children}</div>

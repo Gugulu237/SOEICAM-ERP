@@ -49,7 +49,9 @@ export async function loadOutletExpirySelection(s,pointKey,date) {
     let packaging=[],packagingIssue='';
     try { packaging=outletPackagingComponents(p,components); }
     catch(error) { packagingIssue=error.message; }
-    return [{id:p.id,name:p.name,unit:stockUnit(p),available_quantity:basis.available_quantity,
+    return [{id:p.id,name:p.name,unit:stockUnit(p),sku:p.sku,image_url:p.image_url,
+      product_family:p.product_family,category:p.category,inventory_type:p.inventory_type,size:p.size,flavor:p.flavor,
+      available_quantity:basis.available_quantity,
       shelf_quantity:basis.shelf_quantity,cost_issue:basis.cost_issue,packagingIssue,packaging}];
   }).sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
   return {point,products,...warehouses,costs};
@@ -59,11 +61,12 @@ export async function outletExpiryWorkspace(client,user,body={}) {
   await requireAccountantStock(client,user);
   const s=client.asServiceRole.entities,today=businessDate(),date=body.date?journalDate(body.date):today;
   if(date>today) throw Error('The collection date cannot be in the future.');
-  const [points,selection]=await Promise.all([outletExpiryPoints(s),body.pointKey?loadOutletExpirySelection(s,body.pointKey,date):null]);
+  const needDirectory = !body.pointKey || body.pointDetailsOnly !== true;
+  const [points,selection]=await Promise.all([needDirectory ? outletExpiryPoints(s) : null,body.pointKey?loadOutletExpirySelection(s,body.pointKey,date):null]);
   const {locations,default_warehouse_id}=selection || await destinations(s);
   // The public selector needs only counts and mappings. Do not serialize GL
   // data, historic costs, unrelated customer data or internal proof objects.
   const products=(selection?.products || []).map(({packaging,...p})=>({...p,packaging:packaging.map(
     ({product_id,product_name,unit,per_unit,can_recover})=>({product_id,product_name,unit,per_unit,can_recover}))}));
-  return {date,points,products,locations,default_warehouse_id};
+  return {date,...(needDirectory ? {points} : {}),products,locations,default_warehouse_id};
 }

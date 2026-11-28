@@ -9,12 +9,37 @@ function locationPoint(l, c) {
   return {key:'location:' + l.id, kind:'location', id:l.id, customer_id:c.id, location_id:l.id, name:l.name || l.id, customer_name:label(c)};
 }
 
+function customerGroup(customer, activeCustomers) {
+  let group = customer;
+  const visited = new Set([group.id]);
+  while (activeCustomers.has(group.parent_id)) {
+    if (visited.has(group.parent_id)) return customer;
+    group = activeCustomers.get(group.parent_id);
+    visited.add(group.id);
+  }
+  return group;
+}
+
 export async function outletExpiryPoints(s) {
   const query = {is_active:{$ne:false}};
   const [customers, locations] = await Promise.all([readRecords(s.Customer, query), readRecords(s.CustomerLocation, query)]);
   const byId = new Map(customers.filter(active).map(c => [c.id, c]));
-  return [...Array.from(byId.values(), customerPoint), ...locations.filter(l => !l.customer_reporting_point && byId.has(l.customer_id))
-    .map(l => locationPoint(l, byId.get(l.customer_id)))].sort((a,b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
+  const groups = new Map();
+  for (const customer of byId.values()) {
+    const group = customerGroup(customer, byId);
+    groups.set(customer.id, {
+      group_id: group.id,
+      group_name: label(group),
+      ...(group.customer_number ? {group_number: group.customer_number} : {}),
+    });
+  }
+  const points = Array.from(byId.values(), customerPoint);
+  for (const location of locations) {
+    const owner = byId.get(location.customer_id);
+    if (owner && !location.customer_reporting_point) points.push(locationPoint(location, owner));
+  }
+  return points.map(point => ({...point, ...groups.get(point.customer_id)}))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
 }
 
 export async function outletExpiryPoint(s, key) {
