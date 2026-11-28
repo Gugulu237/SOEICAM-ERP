@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {createRequire} from 'node:module';
 import {hookRuntime} from './helpers/commercial-ui.mjs';
+import {businessDate} from '../src/lib/business-date.js';
+import {batchExpiryDate} from '../src/lib/production-batch.js';
 const require=createRequire(import.meta.url);
 let compiled;
 async function renderer(){
@@ -34,6 +36,54 @@ function runtime(){const r=hookRuntime(),before=r.beforeRender.bind(r);r.element
 const field=(r,label)=>r.elements.find(e=>e.props?.['aria-label']===label)?.props;
 const button=(r,label)=>r.buttons.find(b=>b.label===label);
 const actualMilk=quantity=>[{product_id:'milk',quantity,unit:'kg'}];
+
+test('batch shelf life advances by 30 calendar days across month, year and leap boundaries',()=>{
+  assert.equal(batchExpiryDate('2026-11-28'),'2026-12-28');
+  assert.equal(batchExpiryDate('2026-12-31'),'2027-01-30');
+  assert.equal(batchExpiryDate('2028-02-29'),'2028-03-30');
+  for(const invalid of ['',null,'2026-02-30','2026-13-01']) assert.equal(batchExpiryDate(invalid),'');
+});
+
+for (const mobile of [true,false]) test(`${mobile?'mobile':'desktop'} posts one printed batch for differently configured finished products`,async()=>{
+  const render=await renderer(),r=runtime(),calls=[];
+  globalThis.__assemblyUI=r;
+  const products=workspace.products.map((product,i)=>({...product,shelf_life_days:i?0:9}));
+  r.invoke=async body=>{
+    calls.push(body);
+    return {data:body.action==='assemblyBuildWorkspace'?{...workspace,products}:body.action==='previewAssemblyBuild'?preview:result};
+  };
+  const draw=await loaded(r,render,{mobile});
+  try {
+    const printed='YOLA/00017-A',today=businessDate();
+    assert.equal((draw().match(/aria-label="Printed batch number"/g)||[]).length,1);
+    field(r,'Printed batch number').onChange({target:{value:printed}});draw();
+    field(r,'Build date').onChange({target:{value:'2028-02-29'}});
+    assert.match(draw(),/dateTime="2028-03-30"/i);
+    field(r,'Build date').onChange({target:{value:today}});draw();
+    enterMaterials(r,draw);
+    for(const product of products){
+      field(r,'Select '+product.name).onClick();draw();
+      field(r,'Quantity for '+product.name).onChange({target:{value:'12'}});draw();
+    }
+    assert.doesNotMatch(draw(),/type="date"|Expiry for|Expiry override/);
+    const reviewButton=button(r,mobile?'Review components':'Review total components');
+    assert.equal(reviewButton.disabled,false);
+    await reviewButton.onClick();
+    const review=draw();
+    assert.ok(review.includes(printed));
+    assert.equal((review.match(/Batch expiry date/g)||[]).length,1);
+    assert.ok(review.includes(batchExpiryDate(today)));
+    await button(r,'Build and release for sale').onClick();
+    for(const action of ['previewAssemblyBuild','postAssemblyBuild']){
+      const body=calls.find(request=>request.action===action);
+      assert.equal(body.batchNumber,printed);
+      assert.equal(body.date,today);
+      assert.deepEqual(body.rows,products.map(p=>({product_id:p.id,quantity:'12'})));
+    }
+    draw();button(r,'Start another build').onClick();draw();
+    assert.equal(field(r,'Printed batch number').value,'');
+  } finally {r.cleanup();delete globalThis.__assemblyUI;}
+});
 async function loaded(r,render,props){
   const draw=()=>{r.beforeRender();return render(props);};draw();await r.flush();draw();await r.flush();draw();return draw;
 }
@@ -49,7 +99,7 @@ async function selected(r,render){
 
 test('image selection waits for the complete plan before checking components, then receives finished inventory',async()=>{
   const render=await renderer(),r=runtime(),calls=[];globalThis.__assemblyUI=r;r.invoke=async body=>{calls.push(body);return {data:body.action==='assemblyBuildWorkspace'?workspace:body.action==='previewAssemblyBuild'?preview:result};};
-  try{const {draw,html}=await selected(r,render);assert.match(html,/nature.png/);assert.match(html,/strawberry.png/);assert.equal(calls.some(c=>c.action==='previewAssemblyBuild'),false);assert.doesNotMatch(html,/Total components required/);await button(r,'Review total components').onClick();const reviewed=draw();assert.match(reviewed,/50 kg/);assert.match(reviewed,/100 ea/);assert.equal(button(r,'Build and release for sale').disabled,false);await button(r,'Build and release for sale').onClick();const receipt=draw();assert.match(receipt,/ready for sale/);assert.match(receipt,/filter=finished/);assert.match(receipt,/JV-BUILD/);assert.equal(calls.filter(c=>c.action==='postAssemblyBuild').length,1);assert.deepEqual(calls.find(c=>c.action==='previewAssemblyBuild').actualMaterials,actualMilk('50'));assert.deepEqual(calls.find(c=>c.action==='postAssemblyBuild').actualMaterials,actualMilk('50'));assert.deepEqual(calls.find(c=>c.action==='postAssemblyBuild').rows,[{product_id:'nature',quantity:'100',expiry_date:''}]);}finally{r.cleanup();delete globalThis.__assemblyUI;}
+  try{const {draw,html}=await selected(r,render);assert.match(html,/nature.png/);assert.match(html,/strawberry.png/);assert.equal(calls.some(c=>c.action==='previewAssemblyBuild'),false);assert.doesNotMatch(html,/Total components required/);await button(r,'Review total components').onClick();const reviewed=draw();assert.match(reviewed,/50 kg/);assert.match(reviewed,/100 ea/);assert.equal(button(r,'Build and release for sale').disabled,false);await button(r,'Build and release for sale').onClick();const receipt=draw();assert.match(receipt,/ready for sale/);assert.match(receipt,/filter=finished/);assert.match(receipt,/JV-BUILD/);assert.equal(calls.filter(c=>c.action==='postAssemblyBuild').length,1);assert.deepEqual(calls.find(c=>c.action==='previewAssemblyBuild').actualMaterials,actualMilk('50'));assert.deepEqual(calls.find(c=>c.action==='postAssemblyBuild').actualMaterials,actualMilk('50'));assert.deepEqual(calls.find(c=>c.action==='postAssemblyBuild').rows,[{product_id:'nature',quantity:'100'}]);}finally{r.cleanup();delete globalThis.__assemblyUI;}
 });
 
 test('insufficient components block the build and expose required, available and short quantities',async()=>{

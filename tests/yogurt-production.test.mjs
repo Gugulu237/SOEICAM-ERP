@@ -25,7 +25,7 @@ async function setup(db) {
   await s.PostingRule.create({rule_key:'raw_material_inventory',account_id:inventory.id,is_active:true});
   const config={family:'brasse',expected_kg_per_bucket:30,fermentation:[{role:'milk',material_id:milk.id,quantity:4,unit:'kg'},{role:'sugar',material_id:sugar.id,quantity:1,unit:'kg'},{role:'culture',material_id:culture.id,quantity:10,unit:'g'}],blends:[{flavor:'Nature',materials:[]},{flavor:'Vanille',materials:[{material_id:vanilla.id,quantity:0.1,unit:'kg'}]}],outputs:[n250,n500,v500].map(p=>({product_id:p.id,packaging:[{material_id:cups.id,quantity:1,unit:'ea'}]}))};
   const saved=await yogurtAction(f.client,user,{action:'saveYogurtRecipe',name:'Brassé 30 L',config});const recipe=(await yogurtAction(f.client,user,{action:'approveYogurtRecipe',recipeId:saved.recipe.id})).recipe;
-  const plan={recipe_id:recipe.id,buckets:2,production_date:date,allocations:[{flavor:'Nature',buckets:1},{flavor:'Vanille',buckets:1}],outputs:[{product_id:n250.id,quantity:80},{product_id:n500.id,quantity:20},{product_id:v500.id,quantity:60}]};
+  const plan={recipe_id:recipe.id,buckets:2,production_date:date,batch_number:'Ya-11/01',allocations:[{flavor:'Nature',buckets:1},{flavor:'Vanille',buckets:1}],outputs:[{product_id:n250.id,quantity:80},{product_id:n500.id,quantity:20},{product_id:v500.id,quantity:60}]};
   const order=(await yogurtAction(f.client,user,{action:'saveYogurtPlan',requestKey:crypto.randomUUID(),plan,status:'awaiting_approval'})).order;
   return {...f,raw,packs,cold,milk,sugar,culture,vanilla,cups,n250,n500,v500,inventory,wip,finished,recipe,plan,order};
 }
@@ -133,7 +133,10 @@ test('actual counts can exceed standard units but cannot exceed measured weight,
 
 test('approved output identity and planned expiry cannot drift when item metadata changes during production',async()=>{
   const f=await setup(),s=f.entities;
-  const expiry=f.order.yogurt_expiries.find(row=>row.product_id===f.v500.id).expiry_date;
+  const expiry=f.order.expiry_date;
+  const expected=new Date(date+'T00:00:00Z');expected.setUTCDate(expected.getUTCDate()+30);
+  assert.equal(expiry,expected.toISOString().slice(0,10));
+  assert.equal(f.order.batch_number,f.plan.batch_number);
   await s.Product.update(f.v500.id,{flavor:'Nature'});
   await assert.rejects(yogurtAction(f.client,user,{action:'saveYogurtPlan',requestKey:crypto.randomUUID(),plan:f.plan,status:'draft'}),/flavour or size changed/);
   await s.Product.update(f.v500.id,{flavor:'Vanille'});await phase(f);
@@ -141,6 +144,23 @@ test('approved output identity and planned expiry cannot drift when item metadat
   await assert.rejects(call(f,'completeYogurtPackaging',outputBody(f)),/flavour or size changed/);
   await s.Product.update(f.v500.id,{size:'500 g',shelf_life_days:365});await call(f,'completeYogurtPackaging',outputBody(f));
   assert.equal((await s.StockBalance.filter({product_id:f.v500.id}))[0].expiry_date,expiry);
+});
+
+test('a yogurt batch already in production keeps its previously approved SKU expiries when packaging is completed',async()=>{
+  const f=await setup(),s=f.entities;await phase(f);
+  const historical=f.plan.outputs.map((output,index)=>{
+    const on=new Date(date+'T00:00:00Z');on.setUTCDate(on.getUTCDate()+10+index);
+    return {product_id:output.product_id,expiry_date:on.toISOString().slice(0,10),shelf_life_days:10+index};
+  });
+  await s.ProductionOrder.update(f.order.id,{batch_number:'Y-OLD-04',expiry_date:'',yogurt_expiries:historical});
+  const body=outputBody(f);
+  await call(f,'completeYogurtPackaging',body);
+  const lots=await s.StockBalance.filter({production_order_id:f.order.id});assert.equal(lots.length,historical.length);
+  for(const lot of lots){
+    assert.equal(lot.lot_number,'Y-OLD-04');
+    assert.equal(lot.expiry_date,historical.find(row=>row.product_id===lot.product_id).expiry_date);
+  }
+  const posted=structuredClone(f.rows);assert.equal((await call(f,'completeYogurtPackaging',body)).reused,true);assert.deepEqual(f.rows,posted);
 });
 
 test('every output traces back to the shared fermentation batch and quality review releases each SKU independently',async()=>{
@@ -235,7 +255,7 @@ test('post-fermentation sugar scales only sweetened buckets and checked plans pr
  const f=await setup(),config=structuredClone(f.recipe.yogurt_config);config.formula_version=2;config.fermentation=config.fermentation.filter(r=>r.role!=='sugar');config.blends.find(b=>b.flavor==='Vanille').materials.push({material_id:f.sugar.id,quantity:2.5,unit:'kg',recipe_role:'sugar'});
  const recipe=(await yogurtAction(f.client,user,{action:'saveYogurtRecipe',name:'Post-fermentation sugar',config})).recipe;
  await yogurtAction(f.client,user,{action:'approveYogurtRecipe',recipeId:recipe.id});
- const plan={...f.plan,recipe_id:recipe.id,buckets:4,allocations:[{flavor:'Nature',buckets:1,sweetened_buckets:0},{flavor:'Vanille',buckets:3,sweetened_buckets:2}]};
+ const plan={...f.plan,recipe_id:recipe.id,batch_number:'Ya-11/02',buckets:4,allocations:[{flavor:'Nature',buckets:1,sweetened_buckets:0},{flavor:'Vanille',buckets:3,sweetened_buckets:2}]};
  const saved=(await yogurtAction(f.client,user,{action:'saveYogurtPlan',plan,requestKey:crypto.randomUUID(),status:'draft'})).order;
  assert.equal(saved.yogurt_plan.allocations[1].sweetened_buckets,2);
  const rows=yogurtRequirements(recipe.yogurt_config,plan);assert.equal(rows.find(r=>r.material_id===f.sugar.id).quantity,5);assert.equal(rows.find(r=>r.material_id===f.sugar.id).stage,'flavouring');assert.equal(rows.find(r=>r.material_id===f.milk.id).quantity,16);assert.equal(rows.find(r=>r.material_id===f.vanilla.id).quantity,0.3);
@@ -324,7 +344,7 @@ test('assembly packaging is resolved on recipe save and frozen for approved plan
  config.outputs[0].packaging=[{material_id:f.milk.id,quantity:999,unit:'kg'}];
  const recipe=(await yogurtAction(f.client,user,{action:'saveYogurtRecipe',name:'Assembly based',config})).recipe;assert.equal(recipe.yogurt_config.packaging_from_assembly,true);assert.deepEqual(recipe.yogurt_config.outputs[0].packaging.map(r=>[r.material_id,r.quantity]),[[f.cups.id,1]]);
  await yogurtAction(f.client,user,{action:'approveYogurtRecipe',recipeId:recipe.id});await s.Product.update(f.n250.id,{components:[{product_id:f.cups.id,quantity:2,unit:'ea'}]});
- const order=(await yogurtAction(f.client,user,{action:'saveYogurtPlan',requestKey:crypto.randomUUID(),status:'draft',plan:{...f.plan,recipe_id:recipe.id}})).order;
+ const order=(await yogurtAction(f.client,user,{action:'saveYogurtPlan',requestKey:crypto.randomUUID(),status:'draft',plan:{...f.plan,recipe_id:recipe.id,batch_number:'Ya-11/03'}})).order;
  assert.equal(order.yogurt_config.outputs[0].packaging[0].quantity,1);assert.equal((await s.ProductionMaterial.filter({production_order_id:order.id})).find(m=>m.yogurt_output_product_id===f.n250.id).standard_quantity,80);
  const updated=(await yogurtAction(f.client,user,{action:'saveYogurtRecipe',name:'Assembly revised',config:recipe.yogurt_config})).recipe;assert.equal(updated.yogurt_config.outputs[0].packaging[0].quantity,2);
 });
@@ -342,7 +362,7 @@ test('recipe-level identity override configures an active unclassified SKU and s
  const config={...emptyYogurtConfig('brasse'),fermentation:[{role:'milk',material_id:f.milk.id,quantity:4,unit:'kg'},{role:'culture',material_id:f.culture.id,quantity:10,unit:'g'}],blends:[{flavor:'Nature',materials:[{material_id:f.sugar.id,quantity:2.5,unit:'kg',recipe_role:'sugar'}]}],outputs:[{product_id:product.id,variant_override:override,buckets:1,standard_units_per_bucket:52}]};
  const saved=(await yogurtAction(f.client,user,{action:'saveYogurtRecipe',name:'Configured unclassified SKU',config})).recipe;assert.deepEqual(saved.yogurt_config.outputs[0].variant_override,override);assert.equal(saved.yogurt_config.outputs[0].flavor,'Nature');assert.equal(saved.yogurt_config.outputs[0].kg_per_unit,0.5);assert.equal(saved.yogurt_config.outputs[0].packaging[0].material_id,f.cups.id);
  const recipe=(await yogurtAction(f.client,user,{action:'approveYogurtRecipe',recipeId:saved.id})).recipe;
- const plan={recipe_id:recipe.id,...recipeBucketPlan(recipe.yogurt_config),production_date:date};
+ const plan={recipe_id:recipe.id,...recipeBucketPlan(recipe.yogurt_config),production_date:date,batch_number:'Ya-11/04'};
  const order=(await yogurtAction(f.client,user,{action:'saveYogurtPlan',requestKey:crypto.randomUUID(),status:'awaiting_approval',plan})).order;
  assert.deepEqual(order.yogurt_config.outputs[0].variant_override,override);assert.equal(order.yogurt_plan.outputs[0].quantity,52);assert.equal((await s.Product.get(product.id)).flavor,undefined);
  // An explicit item definition is authoritative; the recipe override cannot conceal later drift.

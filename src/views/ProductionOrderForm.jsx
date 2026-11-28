@@ -27,6 +27,7 @@ import { readAll } from '@/lib/field-pos';
 import { stockUnit, unitFactor } from '@/lib/item-units';
 import { productionHandoff, MATERIAL_WAREHOUSE_TYPES } from '@/lib/production-handoff';
 import { isYogurt } from '@/lib/yogurt-production';
+import ProductionBatchFields from '@/components/manufacturing/ProductionBatchFields';
 import YogurtProductionForm from '@/components/manufacturing/YogurtProductionForm';
 
 export default function ProductionOrderForm() {
@@ -60,7 +61,7 @@ function LegacyProductionOrderForm({initialOrder=null}) {
   const [warehouses, setWarehouses] = useState([]);
   const coldRooms=warehouses.filter(isColdRoom);
   const [form, setForm] = useState({
-    recipe_id: initialOrder?.recipe_id || "", planned_output: initialOrder?.planned_output || 0, production_date: initialOrder?.production_date || businessDate(), expiry_date: initialOrder?.expiry_date || "", warehouse_id: initialOrder?.warehouse_id || "", material_warehouses: initialOrder?.material_warehouses || {}, notes: initialOrder?.notes || ""
+    recipe_id: initialOrder?.recipe_id || "", planned_output: initialOrder?.planned_output || 0, production_date: initialOrder?.production_date || businessDate(), batch_number: initialOrder?.batch_number || "", warehouse_id: initialOrder?.warehouse_id || "", material_warehouses: initialOrder?.material_warehouses || {}, notes: initialOrder?.notes || ""
   });
   const [materials, setMaterials] = useState([]);
   const [order, setOrder] = useState(initialOrder);
@@ -131,7 +132,7 @@ function LegacyProductionOrderForm({initialOrder=null}) {
   async function loadOrder(knownOrder=null) {
     const o = knownOrder || await erp.entities.ProductionOrder.get(id);
     setOrder(o);
-    setForm({ recipe_id: o.recipe_id, planned_output: o.planned_output, production_date: o.production_date, expiry_date: o.expiry_date || "", warehouse_id: o.warehouse_id || "", material_warehouses: o.material_warehouses || {}, notes: o.notes || "" });
+    setForm({ recipe_id: o.recipe_id, planned_output: o.planned_output, production_date: o.production_date, batch_number: o.batch_number || "", warehouse_id: o.warehouse_id || "", material_warehouses: o.material_warehouses || {}, notes: o.notes || "" });
     const mats = await readAll(erp.entities.ProductionMaterial,{ production_order_id: id });
     setMaterials(mats);
   }
@@ -264,7 +265,12 @@ function LegacyProductionOrderForm({initialOrder=null}) {
       {role==='production_manager' && <p className="mb-4 rounded-xl border border-sky-100 bg-sky-50 p-4 text-sm text-sky-900">{ui('View available warehouse materials and submit your production order directly to Warehouse. Warehouse Management issues the materials.')}</p>}
       {productionHandoff(order?.status) && <div className="mb-4 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm"><strong>{ui('Next responsible team')}: {ui(productionHandoff(order.status).owner)}</strong><p className="mt-1 text-blue-900">{ui(productionHandoff(order.status).task)}</p></div>}
       <div className="bg-white rounded-xl border border-slate-200 p-6 max-w-5xl">
-        <div className="mb-5 rounded-xl border border-violet-200 bg-violet-50 p-4"><div className="flex flex-wrap justify-between gap-3"><div><p className="text-xs font-semibold text-violet-700">{ui("Production batch")}</p><p className="mt-1 font-mono text-lg font-bold">{order?.batch_number || ui("Assigned automatically when saved")}</p></div><div><p className="text-xs text-violet-700">{ui("Expiry date")}</p><p className="mt-1 font-semibold">{order?.expiry_date || ui("Calculated from production date and product shelf life")}</p></div></div>{order?.batch_number && <button type="button" className="mt-3 text-sm font-medium text-violet-800 underline" onClick={() => navigate('/quality?section=traceability&batch=' + encodeURIComponent(order.batch_number) + '&product=' + encodeURIComponent(order.product_id))}>{ui("Trace batch and customer supplies")}</button>}</div>
+        <div className="mb-5 rounded-xl border border-violet-200 bg-violet-50 p-4">
+          <ProductionBatchFields number={form.batch_number} date={form.production_date}
+            expiry={order && order.production_date === form.production_date ? order.expiry_date || '' : undefined}
+            onNumber={canPlan && !order?.batch_number && (!order || order.status==='draft') ? value=>setForm(f=>({...f,batch_number:value})) : undefined}
+            onDate={canPlan && (!order || order.status==='draft') ? value=>setForm(f=>({...f,production_date:value})) : undefined} disabled={saving}/>
+          {order?.batch_number && <button type="button" className="mt-3 text-sm font-medium text-violet-800 underline" onClick={() => navigate('/quality?section=traceability&batch=' + encodeURIComponent(order.batch_number) + '&product=' + encodeURIComponent(order.product_id))}>{ui("Trace batch and customer supplies")}</button>}</div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
           <div>
             <Label>{ui("Recipe *")}</Label>
@@ -276,15 +282,6 @@ function LegacyProductionOrderForm({initialOrder=null}) {
           <div>
             <Label>{ui("Planned Output *")}</Label>
             <Input type="number" value={form.planned_output} disabled={!canPlan || (isEdit && order?.status !== 'draft')} onChange={e => handleOutputChange(e.target.value)} />
-          </div>
-          <div>
-            <Label>{ui("Production Date")}</Label>
-            <Input type="date" value={form.production_date} disabled={!canPlan || (isEdit && order?.status !== 'draft')} onChange={e => setForm(f => ({ ...f, production_date: e.target.value }))} />
-          </div>
-          <div>
-            <Label>{ui("Expiry date override (optional)")}</Label>
-            <Input type="date" value={form.expiry_date} min={form.production_date} onChange={e => setForm(f => ({ ...f, expiry_date: e.target.value }))} disabled={!canPlan || (isEdit && order?.status !== 'draft')} />
-            <p className="mt-1 text-xs text-slate-500">{ui("Leave blank to use the product shelf life.")}</p>
           </div>
           <div>
             <Label>{ui("Warehouse")}</Label>

@@ -6,6 +6,8 @@ Storage location management and production count requests are separate Inventory
 
 ## Batch quantities and expiry planning
 
+Enter the printed number when recording a production batch. All finished products from that run share one expiry date, 30 days after production. When receiving a purchase order, confirm the quantity received for each item. The ERP carries forward a verified lot already linked to the order line. When the source has no verified lot, the receipt records the stock with its batch and expiry details unspecified.
+
 The view projects the existing, access-scoped StockBalance records. Each balance retains its lot, production batch, expiry, quality status and location; separate batches and locations are never combined into one lot. Exhausted zero-value layers remain in history. Negative/invalid quantities and zero-quantity residual values are flagged for reconciliation.
 
 On-hand totals include physical balances at all selected locations. Company availability excludes vehicle/custody stock, quality holds, expired batches, inactive locations and inactive/unconfigured items. A separate “Send first” suggestion identifies the earliest dated available batch per product. Expiry today remains valid, matching the existing business-date stock-issue rule. Undated perishable batches are flagged for verification and never suggested first; existing approved undated availability is shown with a warning, without changing the sales API's stock rules. Expiry filters do not constitute QC release or authorize dispatch.

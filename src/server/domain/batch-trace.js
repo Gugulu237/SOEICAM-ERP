@@ -20,7 +20,7 @@ export async function batchTraceAction(client,user,body) {
       readRecords(stores.StockMovement,{lot_number:{$exists:true,$ne:''}}),
     ]);
     const map=new Map();
-    const plannedBatches=orders.flatMap(o=>o.recipe_kind==='yogurt_phased_v1'?(o.yogurt_outputs || []).filter(output=>output.quantity>0).map(output=>({...o,product_id:output.product_id,product_name:output.product_name,expiry_date:output.expiry_date,lot_number:o.batch_number})):[{...o,lot_number:o.batch_number}]);
+    const plannedBatches=orders.flatMap(o=>o.recipe_kind==='yogurt_phased_v1'?(o.yogurt_outputs || []).filter(output=>output.quantity>0).map(output=>({...o,product_id:output.product_id,product_name:output.product_name,expiry_date:output.expiry_date || o.expiry_date,lot_number:o.batch_number})):[{...o,lot_number:o.batch_number}]);
     for(const row of [...plannedBatches,...balances,...movements]) {
       if(!row.product_id || !String(row.lot_number || '').trim())continue;
       const key=keyOf(row),existing=map.get(key);
@@ -36,13 +36,12 @@ export async function batchTraceAction(client,user,body) {
   }
   if(body.action!=='batchTrace' || typeof body.lotNumber!=='string' || !body.lotNumber.trim() || body.lotNumber.length>200 || typeof body.productId!=='string' || !body.productId)throw Error('Select a product and batch number to trace');
   const query={product_id:body.productId,lot_number:body.lotNumber};
-  const [allMoves,balances,directOrders,product]=await Promise.all([
+  const [allMoves,balances,batchOrders,product]=await Promise.all([
     readRecords(stores.StockMovement,query),readRecords(stores.StockBalance,query),
-    readRecords(stores.ProductionOrder,{product_id:body.productId,batch_number:body.lotNumber}),stores.Product.get(body.productId),
+    readRecords(stores.ProductionOrder,{batch_number:body.lotNumber}),stores.Product.get(body.productId),
   ]);
-  const parentIds=[...new Set([...allMoves,...balances].map(row=>row.production_order_id).filter(Boolean))];
-  const parents=parentIds.length?await readRecords(stores.ProductionOrder,{id:{$in:parentIds}}):[];
-  const orders=[...new Map([...directOrders,...parents.filter(o=>o.recipe_kind==='yogurt_phased_v1' && o.batch_number===body.lotNumber && o.yogurt_outputs?.some(output=>output.product_id===body.productId && output.quantity>0))].map(o=>[o.id,o])).values()];
+  const orders=batchOrders.filter(o=>o.product_id===body.productId ||
+    o.recipe_kind==='yogurt_phased_v1' && o.yogurt_outputs?.some(output=>output.product_id===body.productId && output.quantity>0));
   if(!allMoves.length&&!balances.length&&!orders.length)throw Error('This product batch was not found');
   const moves=allMoves.filter(approved).sort((a,b)=>(a.movement_date || '').localeCompare(b.movement_date || '') || (a.created_date || '').localeCompare(b.created_date || ''));
   const [warehouses,field,legacy,replacements]=await Promise.all([
@@ -68,6 +67,8 @@ export async function batchTraceAction(client,user,body) {
     supply.gps_lat=place?.gps_lat;supply.gps_lng=place?.gps_lng;
   }
   const order=orders[0] || null;
+  const variant=order?.yogurt_outputs?.find(output=>output.product_id===body.productId);
+  const expiry=variant?.expiry_date || order?.expiry_date || balances.find(b=>b.expiry_date)?.expiry_date || moves.find(m=>m.expiry_date)?.expiry_date || '';
   let backward=null;
   if(order) {
     const [materials,consumption,recipe]=await Promise.all([
@@ -90,11 +91,10 @@ export async function batchTraceAction(client,user,body) {
         ingredients.push({id:material.id+':'+i,material_id:material.material_id,material_name:material.material_name,lot_number:layer.lotNumber,consumed_quantity:layer.quantity,unit:material.unit,unit_cost:layer.unitCost,total_cost:Math.round(layer.quantity*layer.unitCost*100)/100,expiry_date:layer.expiryDate,evidence:'Shared yogurt batch; unused packaging deducted'});
       }
     }
-    const variant=order.yogurt_outputs?.find(output=>output.product_id===body.productId);
-    backward={order:view({...order,...(variant?{product_id:variant.product_id,product_name:variant.product_name,expiry_date:variant.expiry_date,planned_output:order.yogurt_plan.outputs.find(output=>output.product_id===variant.product_id)?.quantity,actual_output:variant.quantity,actual_cost_per_unit:variant.unit_cost}:{} )},'id order_number product_id product_name production_date expiry_date batch_number planned_output actual_output status actual_cost_per_unit'),recipe:recipe?view(recipe,'recipe_name version'):null,ingredients,...(variant?{yogurt_yields:order.yogurt_yields}:{} )};
+    backward={order:view({...order,...(variant?{product_id:variant.product_id,product_name:variant.product_name,planned_output:order.yogurt_plan?.outputs?.find(output=>output.product_id===variant.product_id)?.quantity,actual_output:variant.quantity,actual_cost_per_unit:variant.unit_cost}:{}),expiry_date:expiry},'id order_number product_id product_name production_date expiry_date batch_number planned_output actual_output status actual_cost_per_unit'),recipe:recipe?view(recipe,'recipe_name version'):null,ingredients,...(variant?{yogurt_yields:order.yogurt_yields}:{} )};
   }
   const returnedMoves=moves.filter(m=>['customer_return','field_delivery_return'].includes(m.movement_type)&&m.destination_warehouse_id&&!m.source_warehouse_id);
   const traceMoves=moves.map(m=>({...view(m,'id movement_date movement_type quantity lot_number expiry_date document_type document_id reason'),source_name:warehouses.get(m.source_warehouse_id)?.name || '',destination_name:warehouses.get(m.destination_warehouse_id)?.name || '',source_type:warehouses.get(m.source_warehouse_id)?.warehouse_type,destination_type:warehouses.get(m.destination_warehouse_id)?.warehouse_type}));
   const onHand=balances.filter(b=>Number(b.quantity)>0).map(b=>({location:b.warehouse_name || warehouses.get(b.warehouse_id)?.name || 'Unknown location',quantity:Number(b.quantity),qc_status:b.qc_status || 'approved',expiry_date:b.expiry_date}));
-  return {lot:{product_id:body.productId,product_name:product?.name || order?.product_name,lot_number:body.lotNumber,unit:product?.unit_of_measure || product?.storage_unit || 'units',expiry_date:order?.expiry_date || balances.find(b=>b.expiry_date)?.expiry_date || moves.find(m=>m.expiry_date)?.expiry_date || ''},backward,forward:{movements:traceMoves,produced:add(moves.filter(m=>m.movement_type==='production_output'&&m.destination_warehouse_id&&!m.source_warehouse_id)),delivered:add(supplies),returned:add(returnedMoves),onHand,customers:supplies},warnings:[...(orders.length>1?['More than one legacy production order uses this batch; review the source records.']:[]),...(supplies.some(s=>!s.customer_id)?['Some stock issues have no resolvable customer document.']:[]),...(!order?.expiry_date&&!balances.some(b=>b.expiry_date)&&!moves.some(m=>m.expiry_date)?['No recorded expiry date is available for this batch.']:[])]};
+  return {lot:{product_id:body.productId,product_name:product?.name || order?.product_name,lot_number:body.lotNumber,unit:product?.unit_of_measure || product?.storage_unit || 'units',expiry_date:expiry},backward,forward:{movements:traceMoves,produced:add(moves.filter(m=>m.movement_type==='production_output'&&m.destination_warehouse_id&&!m.source_warehouse_id)),delivered:add(supplies),returned:add(returnedMoves),onHand,customers:supplies},warnings:[...(orders.length>1?['More than one legacy production order uses this batch; review the source records.']:[]),...(supplies.some(s=>!s.customer_id)?['Some stock issues have no resolvable customer document.']:[]),...(!expiry?['No recorded expiry date is available for this batch.']:[])]};
 }

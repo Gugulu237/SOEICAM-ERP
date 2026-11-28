@@ -33,3 +33,13 @@ test('Inventory availability matches saleable company stock while preserving all
  const balances=[{warehouse_id:'store',quantity:10,qc_status:'approved'},{warehouse_id:'store',quantity:2,qc_status:'quarantine'},{warehouse_id:'store',quantity:3,qc_status:'rejected'},{warehouse_id:'store',quantity:4,qc_status:'approved',expiry_date:'2020-01-01'},{warehouse_id:'truck',quantity:5},{warehouse_id:'hold',quantity:6}].map(b=>({...b,product_id:'finished',total_value:b.quantity*100}));
  const index=inventoryStockIndex(balances,warehouses,'2026-10-28');assert.equal(index.quantities.get('finished'),30);assert.equal(index.availableQuantities.get('finished'),10);assert.equal(index.totalValue,3000);
 });
+
+test('a missing or unreadable recorded count does not become a zero or a partial physical stock total',()=>{
+ const stock=inventoryStockIndex([
+  {product_id:'milk',quantity:'bad'},{product_id:'milk',quantity:8},
+  {product_id:'cup',quantity:0},{product_id:'sugar',quantity:2.25},
+ ],[], '2026-11-01');
+ assert.equal(stock.quantities.get('milk'),null);
+ assert.equal(stock.quantities.get('cup'),0);
+ assert.equal(stock.quantities.get('sugar'),2.25);
+});

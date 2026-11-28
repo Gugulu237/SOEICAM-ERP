@@ -2,9 +2,9 @@
 
 Open **Manufacturing → Build assemblies**. Production managers and administrators record a batch in three steps:
 
-1. **Materials used:** add the milk, sugar, flavours, preservatives and other raw materials actually used. Enter measured quantities and compatible units. The selector includes only active raw materials and additives. Finished goods, subassemblies, packaging, cleaning supplies, spare parts and other inventory are excluded.
-2. **Finished output:** select each finished product and enter the quantity actually produced. Saved assembly components determine the automatic packaging requirement. For example, an assembly with one cup and one sticker per product consumes 30 cups and 30 stickers for 30 finished units.
-3. **Review and complete:** review actual ingredient deductions, automatic packaging, remaining quantities, output expiry and carrying costs. Confirm to deduct the inputs and packaging and receive the finished stock together.
+1. **Materials used.** Enter the production date and the batch number printed on the packages. Leave the number blank if you want the ERP to assign one. Add the milk, sugar, flavours, preservatives and other raw materials used, with their measured quantities and units.
+2. **Finished output.** Select each finished product and enter its actual quantity. All outputs share the batch number and expire 30 calendar days after the production date. Saved assembly components determine the packaging requirement. An assembly with one cup and one sticker per product consumes 30 cups and 30 stickers for 30 finished units.
+3. **Review and complete.** Check the batch expiry, ingredient deductions, packaging, remaining quantities and carrying costs. Confirm to consume the materials and receive the finished stock.
 
 The first two steps are a draft. They do not reserve or deduct inventory. A failed final confirmation leaves stock and accounting unchanged. A lost response can be retried with the same reference without consuming materials twice.
 

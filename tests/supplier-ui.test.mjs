@@ -56,17 +56,17 @@ test('an open purchase order refreshes supplier assignments and quotes without r
   }finally{r.cleanup();delete globalThis.window;delete globalThis.__supplierUI;}
 });
 
-test('receiving form keeps a failed draft and retry key, then submits exact quantities and batch in place',async()=>{
+test('receiving keeps an entered quantity and retry key after a failed submission',async()=>{
   const render=await ui(),r=runtime(),calls=[];let fail=true,saved=0,closed=0;
   r.invoke=async(name,body)=>{calls.push(body);if(fail)throw Error('Connection interrupted');return {data:{receipt:{id:'receipt'}}};};globalThis.__supplierUI=r;
-  const props={data:{products:[{id:'milk',name:'Milk',inventory_type:'raw_material'}],warehouses:[{id:'warehouse',name:'Materials',warehouse_type:'raw_material',is_active:true}],orderLines:[{id:'line',po_id:'po',product_id:'milk',product_name:'Milk',quantity:10,received_quantity:4,unit:'kg'}]},order:{id:'po',po_number:'PO-01',warehouse_id:'warehouse'},onClose:()=>closed++,onSaved:()=>saved++};
+  const props={data:{products:[{id:'milk',name:'Milk',inventory_type:'raw_material',lot_tracking:true}],warehouses:[{id:'warehouse',name:'Materials',warehouse_type:'raw_material',is_active:true}],orderLines:[{id:'line',po_id:'po',product_id:'milk',product_name:'Milk',quantity:10,received_quantity:4,unit:'kg'}]},order:{id:'po',po_number:'PO-01',warehouse_id:'warehouse'},onClose:()=>closed++,onSaved:()=>saved++};
   try{
-    r.beforeRender();let html=render(props);assert.match(html,/Remaining: 6 kg/);
-    r.inputs.find(p=>p.placeholder===undefined&&p.type===undefined).onChange({target:{value:'MILK-01'}});
+    r.beforeRender();const html=render(props);assert.match(html,/Remaining: 6 kg/);
+    r.inputs.find(p=>p['aria-label']==='Quantity received for Milk').onChange({target:{value:'3'}});
     r.beforeRender();render(props);await r.buttons.find(b=>b.label==='Confirm receipt').onClick();
     assert.equal(closed,0);assert.equal(saved,0);assert.match(r.notifications.at(-1).description,/Connection interrupted/);
-    r.beforeRender();html=render(props);assert.match(html,/MILK-01/);fail=false;await r.buttons.find(b=>b.label==='Confirm receipt').onClick();
-    assert.equal(calls[0].requestKey,calls[1].requestKey);assert.equal(calls[1].action,'receiveSupplierOrder');assert.equal(calls[1].lines[0].quantity,6);assert.equal(calls[1].lines[0].lot_number,'MILK-01');assert.equal(saved,1);assert.equal(closed,1);assert.equal(r.navigation.length,0);
+    r.beforeRender();render(props);assert.equal(r.inputs.find(p=>p['aria-label']==='Quantity received for Milk').value,'3');fail=false;await r.buttons.find(b=>b.label==='Confirm receipt').onClick();
+    assert.equal(calls[0].requestKey,calls[1].requestKey);assert.equal(calls[1].action,'receiveSupplierOrder');assert.deepEqual(calls[1].lines,[{po_line_id:'line',quantity:'3'}]);assert.equal(saved,1);assert.equal(closed,1);assert.equal(r.navigation.length,0);
   }finally{r.cleanup();delete globalThis.__supplierUI;}
 });
 test('purchase bill payment records directly and requires a treasury account and reference',async()=>{
@@ -115,5 +115,29 @@ test('finished goods receiving stays disabled until an active Cold Room exists',
   try{
     r.beforeRender();render({data:{products:[{id:'yola',inventory_type:'assembly'}],warehouses:[{id:'materials',name:'Materials',warehouse_type:'raw_material'}],orderLines:[{id:'line',po_id:'po',product_id:'yola',product_name:'YOLA',quantity:1,unit:'ea'}]},order:{id:'po',warehouse_id:'materials'},onClose:()=>{},onSaved:()=>{}});
     assert.equal(r.buttons.find(b=>b.label==='Confirm receipt').disabled,true);
+  }finally{r.cleanup();delete globalThis.__supplierUI;}
+});
+
+test('tracked finished goods, ingredients and packaging receipts have quantity inputs only',async()=>{
+  const render=await ui(),r=runtime(),calls=[];
+  r.invoke=async(name,body)=>{calls.push(body);return {data:{receipt:{id:'receipt'}}};};
+  globalThis.__supplierUI=r;
+  const products=[
+    {id:'cups',inventory_type:'packaging',expiry_tracking:true},
+    {id:'milk',inventory_type:'raw_material',expiry_tracking:true,batch_tracking:true},
+    {id:'yogurt',inventory_type:'assembly',expiry_tracking:true,lot_tracking:true,shelf_life_days:30},
+  ];
+  const props={data:{products,warehouses:[{id:'w',name:'Cold Room',warehouse_type:'cold_room',is_active:true}],
+    orderLines:products.map(({id})=>({id,po_id:'po',product_id:id,product_name:id,quantity:10,unit:'ea'}))},
+    order:{id:'po',warehouse_id:'w'},onClose:()=>{},onSaved:()=>{}};
+  try {
+    r.beforeRender();const html=render(props);
+    assert.doesNotMatch(html,/batch|expiry|shelf life|printed lot/i);
+    for(const {id} of products)assert.ok(r.inputs.find(input=>input['aria-label']==='Quantity received for '+id));
+    assert.equal(r.inputs.filter(input=>input.type==='date').length,1);
+    const submit=r.buttons.find(b=>b.label==='Confirm receipt');
+    assert.equal(submit.disabled,false);await submit.onClick();
+    assert.equal(calls.length,1);
+    assert.deepEqual(calls[0].lines,products.map(({id})=>({po_line_id:id,quantity:10})));
   }finally{r.cleanup();delete globalThis.__supplierUI;}
 });

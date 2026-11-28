@@ -11,19 +11,11 @@ import { productionColdRoom } from '../../lib/finished-product-storage.js';
 import { isYogurt } from '../../lib/yogurt-production.js';
 import { yogurtAction,yogurtMaterialRequirements } from './yogurt-production.js';
 import { productionAuthorization, directProductionSubmission } from './production-authorization.js';
+import { batchExpiryDate } from '../../lib/production-batch.js';
+import { assertUnusedProductionLots, printedBatchNumber, resolveProductionBatchNumber } from './production-batch-identity.js';
 const managers = ['admin', 'production_manager', 'warehouse_manager'];
 const productionAuditEvents=async(stores,action,extra={})=>(await readRecords(stores.AuditLog,{module:'inventory',action,...extra})).filter(event=>event.audit_source!=='client_reported');
 const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value || '') && Number.isFinite(Date.parse(value)) && new Date(value + 'T12:00:00Z').toISOString().slice(0, 10) === value;
-export function productionExpiry(date, days, explicit = '') {
-  if (!validDate(date)) throw Error('Choose a valid production date');
-  if (explicit) {
-    if (!validDate(explicit) || explicit <= date) throw Error('Expiry must be after the production date');
-    return explicit;
-  }
-  if (!Number.isInteger(Number(days)) || Number(days) <= 0 || Number(days) > 36500) return '';
-  const expiry = new Date(date + 'T12:00:00Z'); expiry.setUTCDate(expiry.getUTCDate() + Number(days));
-  return expiry.toISOString().slice(0, 10);
-}
 
 // Also protects generic single/bulk edits: printed batches cannot be renamed.
 export async function prepareProductionBatch(stores, input, existing = null) {
@@ -32,17 +24,14 @@ export async function prepareProductionBatch(stores, input, existing = null) {
   if (['output_warehouse_id','output_warehouse_name'].some(key=>key in input))throw Error('Production storage is recorded by the completion workflow.');
   if ('production_request_key' in input || 'production_request_payload' in input) throw Error('Production save references are managed by the checked production workflow');
   if (existing && !existing.batch_number && Number(existing.actual_output)>0) throw Error('This historical production has no batch identity; reconcile its physical batch labels before editing');
-  if (existing?.batch_number && input.batch_number !== undefined && input.batch_number !== existing.batch_number) throw Error('A production batch number cannot be changed after it is assigned');
   const immutable = ['product_id', 'recipe_id', 'planned_output', 'production_date', 'warehouse_id', 'expiry_date'];
   if (existing && existing.status !== 'draft' && immutable.some(key => key in input && input[key] !== existing[key])) throw Error('The submitted production plan is locked; create a new production batch for a different plan');
-  if (!value.batch_number) result.batch_number = `B-${String(value.production_date || businessDate()).replaceAll('-', '')}-${crypto.randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase()}`;
-  else if (typeof value.batch_number !== 'string' || value.batch_number.trim() !== value.batch_number || value.batch_number.length > 80 || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value.batch_number)) throw Error('Use a batch number of up to 80 letters, numbers, dots, slashes or hyphens');
-  const batch = result.batch_number || value.batch_number;
-  const clashes = await readRecords(stores.ProductionOrder, { batch_number: { $regex: '^' + batch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', $options: 'i' } });
-  if (clashes.some(order => order.id !== existing?.id)) throw Error('This production batch number is already in use');
-  if (!existing || ('production_date' in input && input.production_date !== existing.production_date) || ('product_id' in input && input.product_id !== existing.product_id) || 'expiry_date' in input) {
-    const product = value.product_id ? await stores.Product.get(value.product_id) : null;
-    result.expiry_date = productionExpiry(value.production_date, product?.shelf_life_days, input.expiry_date || (existing?.production_date === value.production_date ? value.expiry_date : ''));
+  const batch = await resolveProductionBatchNumber(stores,{printed:input.batch_number,existing,
+    fallback:()=>`B-${String(value.production_date || businessDate()).replaceAll('-', '')}-${crypto.randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase()}`});
+  if (!existing?.batch_number || 'batch_number' in input) result.batch_number=batch;
+  if (!existing || value.production_date!==existing.production_date || 'expiry_date' in input || !existing.expiry_date && existing.status==='draft') {
+    result.expiry_date=existing?.production_date===value.production_date && existing.expiry_date || batchExpiryDate(value.production_date);
+    if (!result.expiry_date) throw Error('Choose a valid production date');
   }
   return result;
 }
@@ -162,7 +151,8 @@ export async function productionAction(client, user, body) {
     if (!/^[a-f0-9-]{36}$/i.test(body.requestKey || '')) throw Error('Reopen the production form to get a valid save reference');
     const key = `${user.id}:${body.requestKey}`;
     const formSnapshot=body.plan || {};
-    const snapshot=JSON.stringify([formSnapshot.recipe_id,round3(formSnapshot.planned_output),formSnapshot.production_date,formSnapshot.expiry_date || '',formSnapshot.warehouse_id || '',String(formSnapshot.notes || '').slice(0,4000),body.status,formSnapshot.material_warehouses || {}]);
+    const printed=printedBatchNumber(formSnapshot.batch_number);
+    const snapshot=JSON.stringify([formSnapshot.recipe_id,round3(formSnapshot.planned_output),formSnapshot.production_date,formSnapshot.expiry_date || '',formSnapshot.warehouse_id || '',String(formSnapshot.notes || '').slice(0,4000),body.status,formSnapshot.material_warehouses || {},...(printed ? [printed] : [])]);
     const previous = !body.orderId && (await readRecords(stores.ProductionOrder, { production_request_key: key }))[0];
     if (previous) {
       if(previous.production_request_payload!==snapshot)throw Error(`This request already saved ${previous.order_number}. Open that production order to change its plan.`);
@@ -196,7 +186,7 @@ export async function productionAction(client, user, body) {
     }
     const totalCost = round2(materials.reduce((sum, row) => sum + row.total_cost, 0));
     const attribution = {production_requested_by_user_id:existing?.production_requested_by_user_id || user.id,production_requested_by_employee_id:existing?.production_requested_by_employee_id || employee?.id || '',production_requested_by_name:existing?.production_requested_by_name || employee?.full_name || user.full_name || user.email || '',production_requester_role:existing?.production_requester_role || role};
-    const plan = { ...attribution, recipe_id: recipe.id, product_id: product.id, product_name: product.name, planned_output: round3(quantity), production_date: form.production_date, expiry_date: form.expiry_date || '', warehouse_id: form.warehouse_id || '', material_warehouses:Object.fromEntries(availability.availability.filter(row=>row.warehouse_id).map(row=>[row.material_id,row.warehouse_id])), notes: String(form.notes || '').slice(0, 4000), status: body.status, total_material_cost: totalCost, standard_cost_per_unit: totalCost / quantity };
+    const plan = { ...attribution, recipe_id: recipe.id, product_id: product.id, product_name: product.name, planned_output: round3(quantity), production_date: form.production_date, ...(printed?{batch_number:printed}:{}), warehouse_id: form.warehouse_id || '', material_warehouses:Object.fromEntries(availability.availability.filter(row=>row.warehouse_id).map(row=>[row.material_id,row.warehouse_id])), notes: String(form.notes || '').slice(0, 4000), status: body.status, total_material_cost: totalCost, standard_cost_per_unit: totalCost / quantity };
     const authorization = directProductionSubmission(role,user,employee,body.status);
     const prepared = await prepareProductionBatch(stores, { ...plan, ...authorization }, existing);
     const order = existing ? await stores.ProductionOrder.update(existing.id, prepared) : await stores.ProductionOrder.create({ ...prepared, order_number: await nextSequence(svc, 'next_production_number', 'PRD', 5), production_request_key: key, production_request_payload:snapshot });
@@ -221,9 +211,9 @@ export async function productionAction(client, user, body) {
   if (!finishedProduct(product) || product.is_active===false || product.configuration_status==='draft') throw Error('The production output must be an active configured finished product');
   if (!Number.isFinite(qty) || round3(qty) <= 0) throw Error('Enter a positive actual output quantity');
   const prepared = await prepareProductionBatch(stores, {}, order), batch = prepared.batch_number || order.batch_number;
-  if((await readRecords(stores.StockBalance,{product_id:order.product_id,lot_number:batch})).some(b=>Number(b.quantity)>0)) throw Error('This batch already has stock; reconcile earlier production receipts before receiving it again');
-  const expiry = productionExpiry(order.production_date, product?.shelf_life_days, order.expiry_date);
-  if (!expiry) throw Error('Set the finished product shelf life or an expiry date before completing production');
+  await assertUnusedProductionLots(stores,batch,[order.product_id]);
+  const expiry = order.expiry_date || batchExpiryDate(order.production_date);
+  if (!validDate(expiry) || expiry<=order.production_date) throw Error('Expiry must be after the production date');
   const warehouses = await readRecords(stores.Warehouse, { is_active: true });
   const destination = productionColdRoom(warehouses, body.warehouseId);
   const materials = await readRecords(stores.ProductionMaterial, { production_order_id: order.id });
@@ -235,7 +225,7 @@ export async function productionAction(client, user, body) {
   for (const row of [fg, wip]) { const a = await stores.Account.get(row.id); if (a.is_active !== true || a.is_posting === false || a.account_type!=='asset' || a.normal_balance!=='debit' || a.currency&&a.currency!=='XAF') throw Error('Configure active finished-goods and work-in-progress posting accounts'); }
   const existingJournal = await readRecords(stores.JournalEntry, { source_document_id: order.id, status: 'posted' });
   if (existingJournal.length) throw Error('This production already has a ledger entry; reconcile it before receiving stock again');
-  await stockReceive(svc, { productId: order.product_id, productName: order.product_name, warehouseId: destination.id, warehouseName: destination.name, quantity: round3(qty), unitCost: cpu, lotNumber: batch, expiryDate: expiry, movementType: 'production_output', documentType: 'ProductionOrder', documentId: order.id, movementDate: order.production_date, reason: `Batch ${batch} produced`, qcStatus: 'quarantine', productionOrderId: order.id });
+  await stockReceive(svc, { productId: order.product_id, productName: order.product_name, warehouseId: destination.id, warehouseName: destination.name, quantity: round3(qty), unitCost: cpu, lotNumber: batch, batchNumber:batch, expiryDate: expiry, movementType: 'production_output', documentType: 'ProductionOrder', documentId: order.id, movementDate: order.production_date, reason: `Batch ${batch} produced`, qcStatus: 'quarantine', productionOrderId: order.id });
   let journal = null;
   if (actualCost > 0) {
     ({ journal } = await postJournal(svc, { entryDate: order.production_date, description: `Production output ${order.order_number} - batch ${batch}`, sourceModule: 'manufacturing', sourceDocumentType: 'ProductionOrder', sourceDocumentId: order.id, userId: user.id, lines: [{ account_id: fg.id, account_number: fg.account_number, account_name: fg.account_name, debit: actualCost, credit: 0 }, { account_id: wip.id, account_number: wip.account_number, account_name: wip.account_name, debit: 0, credit: actualCost }] }));

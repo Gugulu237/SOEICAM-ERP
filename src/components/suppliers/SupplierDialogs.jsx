@@ -1,6 +1,5 @@
 import {SupplierTransactionHeader,supplierTransactionClass,supplierTransactionBody,supplierTransactionFooter} from './SupplierTransactionLayout';
 import {usePhoneLayout} from '@/hooks/usePhoneLayout';
-import {isPackagingItem} from '@/lib/inventory-packaging';
 import {sortProductRows} from '@/lib/product-sorting';
 import ProductSortSelect from '@/components/shared/ProductSortSelect';
 
@@ -152,13 +151,18 @@ export function SupplierOrderForm({data,order,onClose,onSaved,onChangeSupplier,o
 }
 
 export function SupplierReceiveForm({data,order,onClose,onSaved}){
-  const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
+  useInterfaceLanguage();
   const phone=usePhoneLayout();
-  const [date,setDate]=useState(businessDate()),[warehouseId,setWarehouse]=useState(order.warehouse_id || ''),[lines,setLines]=useState(()=>data.orderLines.filter(l=>l.po_id===order.id && Number(l.quantity)>Number(l.received_quantity || 0)).map(l=>({...l,po_line_id:l.id,remaining:Number(l.quantity)-Number(l.received_quantity || 0),quantity:Number(l.quantity)-Number(l.received_quantity || 0),lot_number:'',expiry_date:''})));
+  const [date,setDate]=useState(businessDate()),[warehouseId,setWarehouse]=useState(order.warehouse_id || '');
+  const [lines,setLines]=useState(()=>data.orderLines.filter(line=>line.po_id===order.id && Number(line.quantity)>Number(line.received_quantity || 0)).map(line=>{
+    const remaining=Number(line.quantity)-Number(line.received_quantity || 0);
+    return {...line,remaining,quantity:remaining};
+  }));
   const {saving,close,save}=useSave(onSaved,onClose);
-  const receivingItems=lines.filter(l=>Number(l.quantity)>0).map(l=>data.products.find(p=>p.id===l.product_id));
-  const receivingWarehouses=data.warehouses.filter(w=>receivingItems.every(p=>finishedStorageAllowed(p,w)));
-  const receivingWarehouse=receivingWarehouses.some(w=>w.id===warehouseId)?warehouseId:receivingWarehouses.length===1?receivingWarehouses[0].id:'';
+  const products=new Map(data.products.map(product=>[product.id,product]));
+  const receivingItems=lines.filter(line=>Number(line.quantity)>0).map(line=>products.get(line.product_id));
+  const receivingWarehouses=data.warehouses.filter(warehouse=>receivingItems.every(product=>finishedStorageAllowed(product,warehouse)));
+  const receivingWarehouse=receivingWarehouses.find(warehouse=>warehouse.id===warehouseId) || (receivingWarehouses.length===1?receivingWarehouses[0]:null);
   const [invoiceVat,setInvoiceVat]=useState({treatment:'unverified'});
   const totals=lines.reduce((sum,line)=>{
     const quantity=Number(line.quantity||0),price=Number(line.unit_price),rate=Number(line.tax_rate||0);
@@ -167,16 +171,39 @@ export function SupplierReceiveForm({data,order,onClose,onSaved}){
     return {total:sum.total+total,tax:sum.tax+tax};
   },{total:0,tax:0});
   const receiptTax=invoiceVat.treatment==='documented'?Number(invoiceVat.taxAmount):invoiceVat.treatment==='none'?0:totals.tax;
-  const invalid=lines.some(line=>!Number.isFinite(Number(line.quantity))||Number(line.quantity)<0||Number(line.quantity)>line.remaining)||!lines.some(line=>Number(line.quantity)>0)||order.price_includes_vat===true&&totals.total<=0||invoiceVatInvalid(invoiceVat);
-  function change(i,k,v){setLines(rows=>rows.map((r,n)=>n===i?{...r,[k]:v}:r));}
-  const confirm=()=>save({action:'receiveSupplierOrder',orderId:order.id,date,warehouseId:receivingWarehouse,supplierInvoiceVat:invoiceVat,lines:lines.map(l=>({po_line_id:l.po_line_id,quantity:l.quantity,lot_number:l.lot_number,expiry_date:l.expiry_date}))},'Inventory received and bill registered');
-  return <Dialog open onOpenChange={close}><DialogContent data-sleek-screen="stock-receipt" className={'max-w-5xl max-h-[90vh] overflow-y-auto '+supplierTransactionClass}><SupplierTransactionHeader phone={phone} title={ui('Receive inventory')} description={order.po_number} onBack={close} disabled={saving}/><div className={supplierTransactionBody}>
-    <div className="rounded-xl border border-l-4 border-l-primary bg-secondary p-3"><p className="text-sm font-semibold">{order.supplier_name||data.supplier?.name}</p><p className="mt-1 text-xs text-muted-foreground">{ui('Confirmed order')} · {order.po_number}</p>{receivingWarehouse&&<p className="mt-2 text-xs font-semibold text-primary">{receivingWarehouses.find(w=>w.id===receivingWarehouse)?.name}</p>}</div>
-    <div className="grid gap-3 sm:grid-cols-2"><Field label={ui('Receipt date')}><Input type="date" disabled={saving} value={date} onChange={e=>setDate(e.target.value)}/></Field><Field label={ui('Receiving warehouse')}><NativeSelect disabled={saving} value={receivingWarehouse} onChange={e=>setWarehouse(e.target.value)}><option value="">{ui('Select warehouse')}</option>{receivingWarehouses.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</NativeSelect></Field></div>
-    <section aria-label={ui('Receiving items')} className="space-y-3">{lines.map((line,index)=>{const product=data.products.find(p=>p.id===line.product_id),packaging=isPackagingItem(product||{});return <article key={line.id} className="rounded-xl border bg-white p-3"><div className="flex items-start justify-between gap-3"><div><h3 className="text-sm font-semibold">{line.product_name}</h3><p className="mt-1 text-xs text-muted-foreground">{ui('Remaining: ')}{line.remaining} {line.unit}</p></div><span className="text-xs font-semibold tabular-nums">{formatXAF(line.unit_price)} / {line.unit}</span></div><div className="mt-3 grid gap-3 sm:grid-cols-3"><Field label={ui('Quantity received')}><Input aria-label={ui('Quantity received for {0}',line.product_name)} type="number" min="0" max={line.remaining} step="0.001" disabled={saving} value={line.quantity} onChange={e=>change(index,'quantity',e.target.value)}/></Field><Field label={ui('Printed batch / lot')}><Input aria-label={ui('Batch for {0}',line.product_name)} disabled={saving} value={line.lot_number} onChange={e=>change(index,'lot_number',e.target.value)}/></Field>{packaging?<p className="self-end rounded-lg bg-secondary p-3 text-xs text-muted-foreground">{ui('Packaging has no expiry date.')}</p>:<Field label={ui('Expiry date')}><Input aria-label={ui('Expiry for {0}',line.product_name)} type="date" disabled={saving} value={line.expiry_date} onChange={e=>change(index,'expiry_date',e.target.value)}/></Field>}</div></article>;})}</section>
-    <SupplierInvoiceVatFields value={invoiceVat} onChange={setInvoiceVat} allowUnverified disabled={saving}/>
-    <section className="space-y-2 rounded-xl border bg-secondary p-4"><h3 className="text-xs font-bold uppercase tracking-wider text-primary">{ui('Receipt value')}</h3><SupplierVatTotals subtotal={totals.total-receiptTax} tax={receiptTax} total={totals.total} estimate={invoiceVat.treatment==='unverified'}/><p className="text-xs text-muted-foreground">{ui('The full receipt total is posted to inventory and supplier payables.')}</p></section>
-    <p className="text-xs text-primary">{ui('Finished-product receipts require Cold Room storage.')}</p></div><DialogFooter data-mobile-action-bar className={supplierTransactionFooter}><Button className="max-sm:hidden" variant="outline" disabled={saving} onClick={close}>{ui('Cancel')}</Button><Button className={phone?'min-h-14 w-full':''} disabled={saving || !receivingWarehouse || invalid} onClick={confirm}>{saving?ui('Receiving...'):ui('Confirm receipt')}</Button></DialogFooter>
+  const invalid=lines.some(line=>!Number.isFinite(Number(line.quantity))||Number(line.quantity)<0||Number(line.quantity)>line.remaining)||
+    !receivingItems.length||!date||order.price_includes_vat===true&&totals.total<=0||invoiceVatInvalid(invoiceVat);
+  function setQuantity(id,quantity){setLines(rows=>rows.map(row=>row.id===id?{...row,quantity}:row));}
+  const confirm=()=>save({action:'receiveSupplierOrder',orderId:order.id,date,warehouseId:receivingWarehouse.id,supplierInvoiceVat:invoiceVat,
+    lines:lines.filter(line=>Number(line.quantity)>0).map(line=>({po_line_id:line.id,quantity:line.quantity}))},'Inventory received and bill registered');
+  return <Dialog open onOpenChange={close}><DialogContent data-sleek-screen="stock-receipt" className={'max-w-5xl max-h-[90vh] overflow-y-auto '+supplierTransactionClass}>
+    <SupplierTransactionHeader phone={phone} title={ui('Receive inventory')} description={order.po_number} onBack={close} disabled={saving}/>
+    <div className={supplierTransactionBody}>
+      <p className="font-semibold">{order.supplier_name||data.supplier?.name}</p>
+      <details className="rounded-xl border p-3" open={!receivingWarehouse || undefined}>
+        <summary className="cursor-pointer text-sm font-medium">{receivingWarehouse?[receivingWarehouse.name,formatDate(date)].filter(Boolean).join(' · '):ui('Receiving warehouse')}</summary>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <Field label={ui('Receipt date')}><Input type="date" disabled={saving} value={date} onChange={e=>setDate(e.target.value)}/></Field>
+          {receivingWarehouses.length>1&&<Field label={ui('Receiving warehouse')}><NativeSelect disabled={saving} value={receivingWarehouse?.id || ''} onChange={e=>setWarehouse(e.target.value)}>
+            <option value="">{ui('Select warehouse')}</option>{receivingWarehouses.map(warehouse=><option key={warehouse.id} value={warehouse.id}>{warehouse.name}</option>)}</NativeSelect></Field>}
+          {!receivingWarehouses.length&&<p role="status" className="text-sm text-muted-foreground">{ui('No eligible receiving warehouse for these items.')}</p>}
+        </div>
+      </details>
+      <section aria-label={ui('Receiving items')} className="space-y-3">
+        {lines.map(line=><article key={line.id} className="rounded-xl border bg-white p-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1"><h3 className="break-words text-sm font-semibold">{line.product_name}</h3><p className="mt-1 text-xs text-muted-foreground">{ui('Remaining: ')}{line.remaining} {line.unit}</p></div>
+              <div className="w-36 max-w-full"><Field label={ui('Quantity received')}><Input aria-label={ui('Quantity received for {0}',line.product_name)} type="number" min="0" max={line.remaining} step="0.001" disabled={saving} value={line.quantity} onChange={e=>setQuantity(line.id,e.target.value)}/></Field></div>
+            </div>
+          </article>)}
+      </section>
+      <details className="rounded-xl border p-3">
+        <summary className="cursor-pointer text-sm font-medium">{ui('Supplier invoice details')} <span className="font-normal text-muted-foreground">{formatAccountingXAF(totals.total)}</span></summary>
+        <div className="mt-3 space-y-3"><SupplierInvoiceVatFields value={invoiceVat} onChange={setInvoiceVat} allowUnverified disabled={saving}/>
+          <SupplierVatTotals subtotal={totals.total-receiptTax} tax={receiptTax} total={totals.total} estimate={invoiceVat.treatment==='unverified'}/></div>
+      </details>
+    </div>
+    <DialogFooter data-mobile-action-bar className={supplierTransactionFooter}><Button className="max-sm:hidden" variant="outline" disabled={saving} onClick={close}>{ui('Cancel')}</Button><Button className={phone?'min-h-14 w-full':''} disabled={saving || !receivingWarehouse || invalid} onClick={confirm}>{saving?ui('Receiving...'):ui('Confirm receipt')}</Button></DialogFooter>
   </DialogContent></Dialog>;
 }
 
