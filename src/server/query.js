@@ -1,6 +1,8 @@
 export const identifier = name => '"' + String(name).replaceAll('"','""') + '"';
 export function fieldExpression(name, schema, params) {
   if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,99}$/.test(name)) throw new Error('Invalid field name');
+  if (schema.table === 'production_order' && name === 'batch_number')
+    return 'coalesce("batch_number",extra_data->>\'assembly_build_batch_number\')';
   if (schema.fields[name]) return identifier(name);
   params.push(name);
   return `(extra_data ->> $${params.length})`;
@@ -72,11 +74,19 @@ export function splitRecord(input, schema, { creating = false, importing = false
     for (const [key,def] of Object.entries(schema.fields)) if (record[key] === undefined && def.default !== undefined) record[key] = def.default;
     for (const key of schema.required) if (record[key] === undefined || record[key] === null || record[key] === '') throw new Error(`Missing required field: ${key}`);
   }
+  // One order owns the database-unique printed label. Sibling output orders
+  // keep their own costs and material rows, and reference that same batch.
+  if ((creating || importing) && schema.table === 'production_order' && extra.assembly_build_batch_owner_id && extra.production_method === 'assembly_build') {
+    extra.assembly_build_batch_number = record.batch_number ?? extra.assembly_build_batch_number;
+    record.batch_number = null;
+  }
   return { record, extra };
 }
 
 export function flattenRecord(row) {
   if (!row) return null;
   const { extra_data, ...values } = row;
+  if (extra_data?.production_method === 'assembly_build' && extra_data.assembly_build_batch_owner_id && values.batch_number == null)
+    values.batch_number = extra_data.assembly_build_batch_number;
   return { ...(extra_data || {}), ...values };
 }

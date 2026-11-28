@@ -98,6 +98,46 @@ test('Warehouse Manager can enter above-standard actual output but cannot take o
 });
 
 
+test('the yogurt production plan saves the printed batch and computes a single batch expiry',async()=>{
+  const render=await renderer(),r=runtime(),data=productionFixture(),calls=[];
+  data.recipes=[{id:'recipe',recipe_name:'Nature',version:1,yogurt_config:data.order.yogurt_config}];
+  data.order=null;r.search='recipe=recipe';globalThis.__yogurtUI=r;
+  r.client={functions:{invoke:async (_,body)=>{
+    calls.push(body);if(body.action==='saveYogurtPlan')throw Error('Keep test plan open');return {data};
+  }}};
+  const draw=()=>{r.beforeRender();return render('production');};
+  try {
+    draw();await r.flush();draw();
+    change(r,'Printed batch number','YG/001-24');draw();
+    change(r,'Production date','2028-02-29');
+    const html=draw();
+    assert.match(html,/dateTime="2028-03-30"/i);
+    assert.equal((html.match(/type="date"/g)||[]).length,1);
+    await r.buttons.find(b=>b.label==='Save draft').onClick();
+    const request=calls.find(b=>b.action==='saveYogurtPlan');
+    assert.equal(request.plan.batch_number,'YG/001-24');
+    assert.equal(request.plan.production_date,'2028-02-29');
+    assert.equal(request.plan.expiry_date,undefined);
+  } finally {r.cleanup();delete globalThis.__yogurtUI;}
+});
+
+test('historical yogurt batches keep their recorded per-product expiry dates in the plan',async()=>{
+  const render=await renderer(),r=runtime(),data=productionFixture();globalThis.__yogurtUI=r;
+  data.order.yogurt_expiries=[
+    {product_id:'finished',expiry_date:'2026-11-02'}, {product_id:'vanilla',expiry_date:'2026-11-07'},
+  ];
+  r.client={functions:{invoke:async()=>({data})}};
+  const draw=()=>{r.beforeRender();return render('production',{initialOrder:data.order});};
+  try {
+    draw();await r.flush();
+    const html=draw();
+    assert.match(html,/Recorded expiry dates/);
+    assert.match(html,/2026-11-02/);
+    assert.match(html,/2026-11-07/);
+    assert.doesNotMatch(html,/30 days after production|aria-label="Printed batch number"/);
+  } finally {r.cleanup();delete globalThis.__yogurtUI;}
+});
+
 test('production planning exposes sweetened bucket counts and submits sugar only for that subset',async()=>{
  const render=await renderer(),r=runtime(),data=productionFixture(),calls=[];globalThis.__yogurtUI=r;
  const config=structuredClone(data.order.yogurt_config);config.fermentation=config.fermentation.map(line=>({...line,material_id:line.role,quantity:line.role==='milk'?2.5:10}));config.blends[0].materials=[{material_id:'sugar',quantity:2.5,unit:'kg',recipe_role:'sugar'}];

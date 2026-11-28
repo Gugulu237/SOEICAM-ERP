@@ -30,6 +30,36 @@ function requestKey(user,body) {
   if (!/^[a-f\d-]{36}$/i.test(body.requestKey || '')) throw Error('Reopen this form for a valid save reference');
   return `${user.id}:${body.action}:${body.requestKey}`;
 }
+
+// A supplier's date belongs to their own printed lot. A manufactured product
+// can also have a recorded SOEICAM output for this exact product and lot.
+async function recordedReceiptLot(stores, productId, lot, supplierId) {
+  const history = (await readRecords(stores.StockMovement, {product_id:productId, lot_number:lot}))
+    .filter(row=>!row.status || row.status==='approved');
+  const dates = new Set(history.map(row=>row.expiry_date).filter(Boolean));
+  const outputs = history.filter(row=>row.movement_type==='production_output' &&
+    ['ProductionOrder','AssemblyBuild'].includes(row.document_type) && row.document_id);
+  const manufacturingDates = new Set(outputs.map(row=>row.expiry_date).filter(Boolean));
+  const undatedOrders = [...new Set(outputs.filter(row=>!row.expiry_date)
+    .map(row=>row.production_order_id || (row.document_type==='ProductionOrder'?row.document_id:'')).filter(Boolean))];
+  if(undatedOrders.length) {
+    const batches=await readRecords(stores.ProductionOrder,{id:{$in:undatedOrders},batch_number:lot});
+    for(const batch of batches) if(batch.expiry_date && !['cancelled','rejected'].includes(batch.status)) {
+      manufacturingDates.add(batch.expiry_date);
+      dates.add(batch.expiry_date);
+    }
+  }
+  if (dates.size > 1) throw Error('The expiry date differs from the recorded expiry for this product batch');
+  const [recordedDate] = dates;
+  if (manufacturingDates.size) return {verified:true, expiry_date:dateOf(recordedDate,true), recordedDate};
+  const purchased=history.filter(row=>row.movement_type==='purchase_receipt' && row.document_type==='GoodsReceipt' && row.document_id);
+  const ids=[...new Set(purchased.map(row=>row.document_id))];
+  const receipts=ids.length?await readRecords(stores.GoodsReceipt,{id:{$in:ids},supplier_id:supplierId,status:'confirmed'}):[];
+  const confirmed=new Set(receipts.map(receipt=>receipt.id));
+  const matching=purchased.filter(row=>confirmed.has(row.document_id));
+  const expiry=matching.find(row=>row.expiry_date)?.expiry_date;
+  return {verified:outputs.length>0 || matching.length>0, expiry_date:expiry?dateOf(expiry,true):'', recordedDate};
+}
 const supplierFields = 'id supplier_number name contact_person phone email address city tax_id category payment_terms_days is_active notes supplier_items updated_date supplier_removed_at supplier_lifecycle_revision';
 async function postedSupplierBalances(svc){
   const s=svc.entities,[rules,ledgerAccounts,journals,bills,payments]=await Promise.all([readRecords(s.PostingRule,{rule_key:{$in:['supplier_payable','supplier_prepayment']},is_active:true}),readRecords(s.Account),readRecords(s.JournalEntry,{status:{$in:['posted','reversed']},entry_date:{$lte:businessDate()}}),readRecords(s.Bill),readRecords(s.Payment,{payment_type:'supplier_payment',status:'posted'})]);
@@ -264,11 +294,18 @@ export async function supplierAction(client,user,body) {
     const p=products.get(l.product_id);
     if(!active(p) || !supportsPurchasing(p) || isAssemblyInventoryType(p.inventory_type) && l.finished_purchase_authorized!==true && !isPurchasableItem(p))throw Error('Only active inventory items eligible for the purchase can be received into stock');
     requireFinishedStorage(p,warehouse);
-    const lot=String(row.lot_number || '').trim();
-    if(lot.length>80 || ((p.batch_tracking || p.expiry_tracking) && !lot))throw Error('Enter the printed batch/lot number for '+p.name);
-    const expiry=row.expiry_date || '';
+    // Older clients may supply a printed lot. A quantity-only receipt never borrows
+    // a previous lot for the SKU, including earlier partial deliveries on this PO.
+    const linkedLot=String(l.lot_number || l.batch_number || '').trim();
+    const suppliedLot=String(row.lot_number || '').trim();
+    if(suppliedLot && linkedLot && suppliedLot!==linkedLot)throw Error('The batch number differs from the one on this purchase order line.');
+    const reference=suppliedLot || linkedLot;
+    if(reference.length>80)throw Error('Enter the printed batch/lot number for '+p.name);
+    const known=reference?await recordedReceiptLot(s,p.id,reference,supplier.id):{};
+    const lot=suppliedLot || (known.verified?linkedLot:'');
+    const expiry=row.expiry_date || known.expiry_date || '';
     if(expiry){dateOf(expiry,true);if(expiry<=date)throw Error('Received stock must expire after the receipt date');}
-    if(p.expiry_tracking && !expiry)throw Error('Enter the expiry date for '+p.name);
+    if(known.recordedDate && expiry && expiry!==known.recordedDate)throw Error('The expiry date differs from the recorded expiry for this product batch');
     const price=numberOf(l.unit_price,'quoted unit price'),tax=numberOf(l.tax_rate || 0,'quoted tax rate');
     if(tax>100||includesVat&&!isStandardPurchaseRate(tax))throw Error('Review the purchase order tax rate');
     const factor=unitFactor(l.unit || stockUnit(p),stockUnit(p)),stockQuantity=round3(quantity*factor);
@@ -290,7 +327,6 @@ export async function supplierAction(client,user,body) {
   const vat=taxInput===null?{}:await supplierReceiptVat(s,taxInput,supplier.id,total,quotedTax,maximumTax);
   const receipt=await s.GoodsReceipt.create({receipt_number:await nextSequence(svc,'next_receipt_number','GR',6),po_id:po.id,supplier_id:supplier.id,supplier_name:supplier.name,warehouse_id:warehouse.id,receipt_date:date,status:'confirmed',total,supplier_request_key:key,supplier_request_payload:snapshot,...vat});
   for(const r of accepted){
-    if(r.lot){const history=await readRecords(s.StockMovement,{product_id:r.product.id,lot_number:r.lot});if(history.some(m=>m.expiry_date && r.expiry && m.expiry_date!==r.expiry))throw Error('The expiry date differs from the recorded expiry for this product batch');}
     await s.GoodsReceiptLine.create({receipt_id:receipt.id,po_line_id:r.line.id,product_id:r.product.id,product_name:r.product.name,ordered_quantity:r.line.quantity,received_quantity:r.quantity,unit_cost:r.line.unit_price,lot_number:r.lot,expiry_date:r.expiry || undefined,total:r.gross,stock_quantity:r.stockQuantity});
     await stockReceive(svc,{productId:r.product.id,productName:r.product.name,warehouseId:warehouse.id,warehouseName:warehouse.name,quantity:r.stockQuantity,unitCost:r.cost,totalValue:r.gross,lotNumber:r.lot,expiryDate:r.expiry,documentType:'GoodsReceipt',documentId:receipt.id,movementType:'purchase_receipt',movementDate:date});
     const balances=await readRecords(s.StockBalance,{product_id:r.product.id}),qty=balances.reduce((sum,b)=>sum+Number(b.quantity || 0),0),value=balances.reduce((sum,b)=>sum+Number(b.total_value || 0),0);

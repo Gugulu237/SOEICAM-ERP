@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {createRequire} from 'node:module';
 import {stockExpirySummary} from '../src/lib/stock-expiry-summary.js';
+import {inventoryStockIndex} from '../src/lib/inventory-workspace.js';
+import {finishedGoodsMargin} from '../src/lib/finished-goods-margin.js';
+import {hookRuntime} from './helpers/commercial-ui.mjs';
 import {assemblyDetailSummary,assemblyDetailLine} from '../src/lib/assembly-detail-summary.js';
 
 test('nearest expiry follows positive physical balances, including expired, held and outbound stock',()=>{
@@ -65,21 +68,63 @@ test('missing costs stay unknown and no bucket yield is inferred from a product 
 
 const require=createRequire(import.meta.url);
 let renderer;
-async function renderStock(props){
-  renderer||=build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Stock from './src/components/inventory/MobileStockList.jsx';export const render=props=>renderToStaticMarkup(<Stock {...props}/>);`,resolveDir:process.cwd(),loader:'jsx'},bundle:true,platform:'node',format:'cjs',write:false}).then(out=>{const module={exports:{}};new Function('require','module','exports',out.outputFiles[0].text)(require,module,module.exports);return module.exports.render;});
-  return (await renderer)(props);
+async function phoneCatalogue(products, balances) {
+  renderer ||= build({
+    stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';
+      import GroupedItems from './src/components/inventory/GroupedItems.jsx';
+      export const render=props=>renderToStaticMarkup(<GroupedItems {...props}/>);`,resolveDir:process.cwd(),loader:'jsx'},
+    bundle:true,platform:'node',format:'cjs',write:false,
+    plugins:[{name:'phone-catalogue',setup(builder){
+      builder.onResolve({filter:/^react$/},args=>/(?:GroupedItems|MobileStockList)\.jsx$/.test(args.importer)?{path:args.importer,namespace:'stock-hooks'}:undefined);
+      builder.onLoad({filter:/.*/,namespace:'stock-hooks'},({path})=>({contents:`import React from ${JSON.stringify(require.resolve('react'))};
+        const runtime=()=>globalThis.__mobileStock, key=${JSON.stringify(path)};
+        export const useState=v=>runtime().state(key,v),useRef=v=>runtime().ref(key,v),useMemo=f=>f();
+        export default {...React,createElement:(tag,props,...children)=>{runtime().capture(tag,props,children);return React.createElement(tag,props,...children);}};`,resolveDir:process.cwd()}));
+      builder.onResolve({filter:/^@\/hooks\/usePhoneLayout$/},()=>({path:'phone',namespace:'stock-fixture'}));
+      builder.onResolve({filter:/^@\/components\/shared\/ProductQuickView$/},()=>({path:'dialog',namespace:'stock-fixture'}));
+      builder.onLoad({filter:/.*/,namespace:'stock-fixture'},({path})=>({contents:path==='phone'?'export const usePhoneLayout=()=>true;':
+        "import React from 'react';export default function Dialog({title,children}){return React.createElement('section',{role:'dialog','aria-label':title},children)}",resolveDir:process.cwd()}));
+    }}],
+  }).then(out=>{const module={exports:{}};new Function('require','module','exports',out.outputFiles[0].text)(require,module,module.exports);return module.exports.render;});
+  const render=await renderer, runtime=hookRuntime();
+  globalThis.__mobileStock=runtime;
+  const {quantities}=inventoryStockIndex(balances,[],undefined,products);
+  function draw(){runtime.beforeRender();return render({products,balances,quantities,filter:'all'});}
+  function open(item){
+    const button=runtime.buttons.find(button=>button['aria-label']==='Item details for '+item.name);
+    assert.ok(button);button.onClick({currentTarget:{}});return draw();
+  }
+  return {draw,open,close(){runtime.cleanup();delete globalThis.__mobileStock;}};
 }
 
-test('finished Stock rows show recorded expiry uncertainty beside physical on-hand without new stock actions',async()=>{
-  const html=await renderStock({rows:[{item:{id:'p',name:'Yogurt',inventory_type:'assembly',unit_of_measure:'ea'},variant:{}}],quantities:new Map([['p',5]]),balances:[{product_id:'p',quantity:3,expiry_date:'2000-01-01',qc_status:'held'},{product_id:'p',quantity:2}],onOpen(){}});
-  assert.match(html,/Expired/);assert.match(html,/datetime="2000-01-01"/i);
-  assert.match(html,/Some batch expiry dates are unknown/);assert.match(html,/On hand/);
-  assert.doesNotMatch(html,/Available for sale|Receive|Count/);
+test('phone stock highlights the recorded quantity; tapping the item opens prices, cost, margin and expiry',async()=>{
+  const product={id:'p',name:'Yogurt',inventory_type:'assembly',unit_of_measure:'ea',selling_price:850,current_cost:500};
+  product.finished_goods_margin=finishedGoodsMargin(product);
+  const catalogue=await phoneCatalogue([product],[
+    {product_id:'p',quantity:3,expiry_date:'2000-01-01',qc_status:'held'},
+    {product_id:'p',quantity:2},
+  ]);
+  try {
+    const list=catalogue.draw(),text=list.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
+    assert.match(text,/5 units On hand/);assert.doesNotMatch(list,/Expired|FCFA|Gross margin|Cost|Available for sale/);
+    const details=catalogue.open(product);
+    assert.match(details,/role="dialog"/);assert.match(details,/850 FCFA/);assert.match(details,/500 FCFA/);
+    assert.match(details,/Gross margin/);assert.match(details,/Expired/);assert.match(details,/datetime="2000-01-01"/i);
+    assert.match(details,/Some batch expiry dates are unknown/);
+  } finally {catalogue.close();}
 });
 
-test('legacy packaging never displays missing or expired warnings, while undated other stock stays quiet',async()=>{
-  const html=await renderStock({rows:[{item:cup,variant:{}}],quantities:new Map([['cup',4]]),balances:[{product_id:'cup',quantity:2,expiry_date:'2000-01-01'},{product_id:'cup',quantity:2,expiry_date:'invalid'}],onOpen(){}});
-  assert.match(html,/No expiry required/);assert.doesNotMatch(html,/Expired|Expiry unknown|dates are unknown|2000-01-01/);
-  const raw=await renderStock({rows:[{item:milk,variant:{}}],quantities:new Map([['milk',1]]),balances:[{product_id:'milk',quantity:1}],onOpen(){}});
-  assert.doesNotMatch(raw,/expiry|Expired/);
+test('zero, fractional and unknown physical quantities remain distinct on phones and packaging expiry stays in details',async()=>{
+  const unknown={id:'unknown',name:'Sugar',inventory_type:'raw_material',unit_of_measure:'kg'};
+  const catalogue=await phoneCatalogue([cup,milk,unknown],[
+    {product_id:'cup',quantity:0,expiry_date:'2000-01-01'}, {product_id:'milk',quantity:1.25}, {product_id:'unknown',quantity:'bad'},
+  ]);
+  try {
+    const list=catalogue.draw(),text=list.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
+    assert.match(text,/0 units On hand/);assert.match(text,/1.25 kg On hand/);assert.match(text,/Not available On hand/);
+    assert.doesNotMatch(list,/FCFA|Expired|No expiry required|Cost/);
+    const packaging=catalogue.open(cup);assert.match(packaging,/No expiry required/);assert.match(packaging,/80 FCFA/);
+    assert.doesNotMatch(packaging,/Expired|Expiry unknown|dates are unknown|2000-01-01/);
+    const raw=catalogue.open(milk);assert.doesNotMatch(raw,/expiry|Expired/);assert.match(raw,/1,?000 FCFA/);
+  } finally {catalogue.close();}
 });

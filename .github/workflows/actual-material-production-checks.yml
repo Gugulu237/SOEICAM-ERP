@@ -4,11 +4,24 @@ on:
     paths:
       - 'src/components/manufacturing/**'
       - 'src/server/domain/assembly-build.js'
+      - 'src/server/domain/production-batch*.js'
+      - 'src/server/domain/yogurt-production.js'
+      - 'src/server/domain/batch-trace.js'
+      - 'src/server/domain/supplier-workspace.js'
+      - 'src/lib/production-batch.js'
+      - 'src/server/query.js'
+      - 'src/components/suppliers/SupplierDialogs.jsx'
+      - 'src/views/ProductionOrderForm.jsx'
+      - 'src/components/inventory/MobileStockList.jsx'
+      - 'src/components/inventory/GroupedItems.jsx'
+      - 'supabase/migrations/*batch*.sql'
       - 'src/lib/assembly-materials.js'
       - 'src/lib/inventory-packaging.js'
       - 'src/lib/item-units.js'
       - 'src/lib/locales/mobile-fr.json'
       - 'tests/assembly-build*.test.mjs'
+      - 'tests/production-batch*.test.mjs'
+      - 'tests/supplier-*test.mjs'
       - 'tests/actual-material*.test.mjs'
       - 'package*.json'
       - '.github/workflows/actual-material-production-checks.yml'
@@ -33,5 +46,12 @@ jobs:
         run: node --test --test-concurrency=2 tests/assembly-build.test.mjs tests/assembly-build-database.test.mjs tests/assembly-build-ui.test.mjs tests/manufacturing-simplified-ui.test.mjs tests/exchange-packaging.test.mjs tests/inventory-packaging.test.mjs tests/assembly-components.test.mjs tests/assembly-pricing.test.mjs tests/assembly-yield.test.mjs
       - name: Lint manufacturing changes
         run: npx eslint src/components/manufacturing/ActualMaterialsEntry.jsx src/components/manufacturing/AssemblyBuildPanel.jsx src/components/manufacturing/AssemblyBuildDetails.jsx src/components/manufacturing/MobileBuildMaterials.jsx src/server/domain/assembly-build.js src/lib/assembly-materials.js --quiet
+      - name: Verify printed batches, historical traceability, mobile stock and purchasing receipts
+        run: >-
+          node --test --test-concurrency=2 tests/production-batch*.test.mjs tests/production-direct-submit.test.mjs
+          tests/production-supply*.test.mjs tests/yogurt-production*.test.mjs tests/four-stage-yogurt.test.mjs
+          tests/batch-financial-position.test.mjs tests/assembly-blueprint.test.mjs tests/mobile-stock-assembly-summary.test.mjs
+          tests/finished-goods-margin-ui.test.mjs tests/inventory-workspace.test.mjs
+          tests/supplier-workspace.test.mjs tests/supplier-ui.test.mjs tests/purchase-workspace.test.mjs tests/purchase-ui.test.mjs
       - name: Build application
         run: npm run build

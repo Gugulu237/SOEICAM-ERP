@@ -46,9 +46,11 @@ test('A finished item shows the same carrying-cost margin in the catalogue and e
  for(const html of editors('',valuation)){assert.match(html,/Record a selling price/);assert.doesNotMatch(html,/>38\.6%<|>100(?:\.0)?%/);}
  for(const html of editors(460,null))assert.doesNotMatch(html,/Gross margin|38\.6%|41\.5%/);
 });
-test('desktop cards and phone inventory rows show the finished margin immediately without opening an item editor',()=>{
+test('desktop cards show the finished margin while phone rows highlight the stock quantity',()=>{
  const item={...product,current_cost:999,finished_goods_margin:margin};
  const desktop=mod.exports.render('Groups',{products:[item],filter:'finished',quantities:new Map([['sample-item',4]]),balances:[]});assert.match(desktop,/Gross margin/);assert.match(desktop,/49\.7%/);
- const phone=mod.exports.render('Mobile',{rows:[{item,variant:{size:'box'},group:'Biscuits'}],quantities:new Map([['sample-item',4]])});assert.match(phone,/Gross margin/);assert.match(phone,/49\.7%/);assert.match(phone,/Production cost \/ unit/);assert.doesNotMatch(phone,/999 FCFA/);
+ const phone=mod.exports.render('Mobile',{rows:[{item,variant:{size:'box'},group:'Biscuits'}],quantities:new Map([['sample-item',4]])});
+ const text=phone.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
+ assert.match(text,/4 units On hand/);assert.doesNotMatch(text,/Gross margin|%|Production cost|FCFA|XAF/);
  const restricted=mod.exports.render('Mobile',{rows:[{item:product,variant:{size:'box'},group:'Biscuits'}],quantities:new Map()});assert.doesNotMatch(restricted,/Gross margin|600 FCFA/);
 });

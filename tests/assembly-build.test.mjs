@@ -40,7 +40,7 @@ async function setup(db){
     store.bulkCreate=async values=>{const result=[];for(const value of values)result.push(await store.create(value));return result;};
     store.bulkUpdate=async values=>{const result=[];for(const {id,...value} of values){const {record,extra}=splitRecord(value,catalog[name]);result.push(await store.update(id,{...record,...extra}));}return result;};
   }
-  const body={date,warehouseId:cold.id,actualMaterials:[{product_id:milk.id,quantity:50,unit:'kg'}],rows:[{product_id:product.id,quantity:100}]};
+  const body={date,batchNumber:'Yl-06/29',warehouseId:cold.id,actualMaterials:[{product_id:milk.id,quantity:50,unit:'kg'}],rows:[{product_id:product.id,quantity:100}]};
   const call=value=>assemblyBuildAction(f.client,user,value);
   const preview=()=>call({...body,action:'previewAssemblyBuild'});
   const post=async()=>({...body,action:'postAssemblyBuild',requestKey:crypto.randomUUID(),fingerprint:(await preview()).fingerprint});
@@ -98,12 +98,12 @@ test('held, rejected, expired and delivery stock cannot satisfy an assembly buil
   }
 });
 
-test('stale stock, assembly and expiry changes require a new check; forged quantity and output records cannot bypass it',async()=>{
-  for(const mode of ['stock','assembly','expiry']){
+test('stock, formula and printed batch changes require a new preview; invalid quantities cannot be posted',async()=>{
+  for(const mode of ['stock','assembly','batch']){
     const f=await setup(),body=await f.post();
     if(mode==='stock')await f.entities.StockBalance.update(f.milkLot.id,{quantity:61,total_value:61000});
     if(mode==='assembly')await f.entities.Product.update(f.product.id,{components:[{...f.product.components[0],quantity:450},f.product.components[1]]});
-    if(mode==='expiry')await f.entities.Product.update(f.product.id,{shelf_life_days:15});
+    if(mode==='batch')body.batchNumber='Yl-06/30';
     await assert.rejects(f.call(body),/changed/);assert.equal((await f.entities.JournalEntry.list()).length,0);
   }
   const f=await setup(),body=await f.post();await assert.rejects(f.call({...body,rows:[{product_id:f.product.id,quantity:99}]}),/changed/);
@@ -135,11 +135,13 @@ test('labour or overhead costs need an explicit expense allocation and never cre
   await f.call({...input,action:'postAssemblyBuild',fingerprint:checked.fingerprint,requestKey:crypto.randomUUID()});assert.equal((await s.Account.get('expense')).balance,-500);assert.equal((await s.TreasuryTransaction.list()).length,0);
 });
 
-test('missing shelf life and closed accounting periods block manufacturing while explicit future expiry works',async()=>{
-  const f=await setup(),s=f.entities;await s.Product.update(f.product.id,{shelf_life_days:0});await assert.rejects(f.preview(),/shelf life/);
-  const expiry=new Date(date+'T12:00:00Z');expiry.setUTCDate(expiry.getUTCDate()+21);const rows=[{...f.body.rows[0],expiry_date:expiry.toISOString().slice(0,10)}];
-  const p=await f.call({...f.body,rows,action:'previewAssemblyBuild'});assert.equal(p.can_build,true);
-  await s.AccountingPeriod.update('period',{status:'closed'});const closed=await f.call({...f.body,rows,action:'previewAssemblyBuild'});assert.equal(closed.can_build,false);assert.match(closed.reasons.join(' '),/open accounting/);
+test('the batch supplies the 30-day expiry for finished goods without a product shelf life',async()=>{
+  const f=await setup(),s=f.entities;
+  await s.Product.update(f.product.id,{shelf_life_days:0});
+  const expiry=new Date(date+'T12:00:00Z');expiry.setUTCDate(expiry.getUTCDate()+30);
+  const p=await f.preview();assert.equal(p.can_build,true);
+  assert.equal(p.outputs[0].expiry_date,expiry.toISOString().slice(0,10));
+  await s.AccountingPeriod.update('period',{status:'closed'});const closed=await f.preview();assert.equal(closed.can_build,false);assert.match(closed.reasons.join(' '),/open accounting/);
 });
 
 test('the real HTTP transaction rolls back components, finished stock, orders, sequence and journal on a late failure, then retries once',async()=>{

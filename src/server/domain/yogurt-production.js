@@ -10,6 +10,8 @@ import { stockUnit, unitFactor } from '../../lib/item-units.js';
 import { fermentationTimes } from '../../lib/fermentation.js';
 import { productionColdRoom } from '../../lib/finished-product-storage.js';
 import { businessDate } from '../../lib/business-date.js';
+import { batchExpiryDate } from '../../lib/production-batch.js';
+import { resolveProductionBatchNumber, assertUnusedProductionLots } from './production-batch-identity.js';
 import { requireStaff, nextSequence, stockIssue, stockReceive, postJournal, getAccountByNumber, getRuleAccount, audit, round2, round3 } from './field-ops.js';
 import { productionAvailability } from './production-material-availability.js';
 import { readRecords } from './commercial-workspace.js';
@@ -137,15 +139,22 @@ async function savedConfig(stores,snapshot) {
   }
   return config;
 }
-async function outputExpiries(stores,plan,productionDate) {
-  return Promise.all(plan.outputs.map(async output=>{
-    const product=await stores.Product.get(output.product_id),days=Number(product?.shelf_life_days);
-    if(!Number.isInteger(days) || days<=0 || days>36500)throw Error('Configure shelf life in days for '+(product?.name || 'each finished item')+'.');
-    const expiry=new Date(productionDate+'T12:00:00Z');expiry.setUTCDate(expiry.getUTCDate()+days);
-    const expiryDate=expiry.toISOString().slice(0,10);
-    if(expiryDate<=businessDate())throw Error('The planned finished output has already expired. Review the production date.');
-    return {product_id:output.product_id,expiry_date:expiryDate,shelf_life_days:days};
-  }));
+function yogurtBatchDates(order, plan, recipeId, productionDate) {
+  // A saved legacy plan can carry several different dates printed on its packages.
+  // Keep those agreed dates when saving an unchanged production date and recipe.
+  const sameBatchDate = order?.production_date === productionDate;
+  const legacy = order?.yogurt_expiries;
+  const today = businessDate();
+  const ensureFresh = expiry => {
+    if (date(expiry) <= today) throw Error('The planned finished output has already expired. Review the production date.');
+  };
+  if (sameBatchDate && order.recipe_id === recipeId && !order.expiry_date && legacy?.length) {
+    for (const output of plan.outputs) ensureFresh(legacy.find(row=>row.product_id===output.product_id)?.expiry_date);
+    return {};
+  }
+  const expiry = (sameBatchDate && order.expiry_date) || batchExpiryDate(productionDate);
+  ensureFresh(expiry);
+  return {expiry_date:expiry, ...(legacy?.length && {yogurt_expiries:[]})};
 }
 async function snapshotMaterials(stores,config,plan) {
   const required=yogurtRequirements(config,plan),products=new Map((await readRecords(stores.Product,{id:{$in:[...new Set(required.map(r=>r.material_id))]}})).map(p=>[p.id,p]));
@@ -254,20 +263,22 @@ export async function yogurtAction(client,user,body) {
     const status=body.status || 'draft';if(!['draft','awaiting_approval'].includes(status))throw Error('Save a draft or submit for approval.');
     if(status==='awaiting_approval')await requirePlannedStickers(s,config);
     if(!/^[a-zA-Z0-9_-]{8,100}$/.test(body.requestKey || ''))throw Error('Reopen this production form to get a valid request reference.');
-    const payload=JSON.stringify({recipe_id:recipe.id,plan,productionDate,status,notes:input.notes || '',sources:input.material_warehouses || {}}),requestKey=user.id+':'+body.requestKey;
+    const printed=input.batch_number ?? body.batchNumber;
+    const payload=JSON.stringify({recipe_id:recipe.id,plan,productionDate,status,notes:input.notes || '',sources:input.material_warehouses || {},...(printed && {batchNumber:printed})}),requestKey=user.id+':'+body.requestKey;
     let order=body.orderId?await s.ProductionOrder.get(body.orderId):null;
     if(!body.orderId) {
       const existing=(await readRecords(s.ProductionOrder,{production_request_key:requestKey}))[0];
       if(existing){if(existing.production_request_payload!==payload)throw Error('This save reference was already used for another plan.');return {order:existing,reused:true};}
     } else if(!isYogurt(order) || order.status!=='draft')throw Error('Only a draft yogurt plan can be changed.');
-    const expiries=await outputExpiries(s,plan,productionDate);
+    const dates=yogurtBatchDates(order,plan,recipe.id,productionDate);
     const materials=await snapshotMaterials(s,config,plan),availability=await available(s,materials,input.material_warehouses || {}),shortages=availability.filter(r=>r.missing>0 || !r.warehouse_id);
     if(status==='awaiting_approval' && shortages.length)return {blocked:true,availability,shortages};
     const value={product_id:config.outputs[0].product_id,product_name:yogurtBase(config.family).label+' · '+plan.buckets+' × 30 L',recipe_id:recipe.id,recipe_kind:YOGURT_KIND,yogurt_config:config,yogurt_plan:plan,yogurt_phase:'fermentation',yogurt_issued_stages:{},planned_output:plan.outputs.reduce((sum,o)=>sum+o.quantity,0),production_date:productionDate,status,material_warehouses:input.material_warehouses || {},notes:limited(input.notes || '','production notes',4000),production_requested_by_user_id:user.id,production_requested_by_employee_id:employee?.id || '',production_requester_role:role,production_requested_by_name:employee?.full_name || user.full_name || user.email,production_request_key:requestKey,production_request_payload:payload};
-    value.yogurt_expiries=expiries;
+    const batch=await resolveProductionBatchNumber(s,{printed,existing:order,fallback:()=>`Y-${productionDate.replaceAll('-','')}-${crypto.randomUUID().replaceAll('-','').slice(0,12).toUpperCase()}`});
+    Object.assign(value,dates,{batch_number:batch});
     const authorization=directProductionSubmission(role,user,employee,status);
     Object.assign(value,authorization,authorization.status==='approved'?{material_warehouses:Object.fromEntries(availability.map(row=>[row.material_id,row.warehouse_id]))}:{});
-    if(order){await s.ProductionMaterial.deleteMany({production_order_id:order.id});order=await s.ProductionOrder.update(order.id,value);}else order=await s.ProductionOrder.create({...value,order_number:await nextSequence(svc,'next_production_number','PRO',5),batch_number:`Y-${productionDate.replaceAll('-','')}-${crypto.randomUUID().replaceAll('-','').slice(0,12).toUpperCase()}`});
+    if(order){await s.ProductionMaterial.deleteMany({production_order_id:order.id});order=await s.ProductionOrder.update(order.id,value);}else order=await s.ProductionOrder.create({...value,order_number:await nextSequence(svc,'next_production_number','PRO',5)});
     await s.ProductionMaterial.bulkCreate(materials.map(m=>({...m,production_order_id:order.id})));
     await note(svc,user,order,'save_yogurt_plan',`Saved ${order.order_number}: ${plan.buckets} buckets, ${30*plan.buckets} L, ${authorization.status==='approved'?'submitted by Production Manager directly to Warehouse':status}.`);return {order,availability};
   }
@@ -345,12 +356,14 @@ async function completePackaging(svc,user,body,order,materials,role,employee) {
   const warehouses=await readRecords(s.Warehouse,{is_active:{$ne:false}}),destination=productionColdRoom(warehouses,body.warehouseId),productionDate=businessDate();
   if((await readRecords(s.StockMovement,{document_id:order.id,movement_type:'production_output'})).length)throw Error('Reconcile the existing output movement before completing this batch.');
   // Expiry starts on the fermentation production date, never on a later packaging date.
-  for(const output of report.outputs.filter(o=>o.quantity>0)) {
+  const positive=report.outputs.filter(output=>output.quantity>0);
+  await assertUnusedProductionLots(s,order.batch_number,positive.map(output=>output.product_id));
+  for(const output of positive) {
     const p=await s.Product.get(output.product_id),current=yogurtVariant(p,order.yogurt_config.family,output);
     if(current.flavor!==output.flavor || current.size!==output.size || current.kg_per_unit!==output.kg_per_unit)throw Error('A finished item flavour or size changed after approval. Restore the approved item definition before recording output.');
-    const frozen=order.yogurt_expiries?.find(row=>row.product_id===output.product_id);
-    if(!frozen || !/^\d{4}-\d{2}-\d{2}$/.test(frozen.expiry_date))throw Error('This order needs a checked shelf-life expiry for every output.');
-    output.expiry_date=frozen.expiry_date;
+    const expiry=order.expiry_date || order.yogurt_expiries?.find(row=>row.product_id===output.product_id)?.expiry_date;
+    if(!expiry)throw Error('This order needs a verified batch expiry date before packaging.');
+    output.expiry_date=date(expiry);
     if(output.expiry_date<=productionDate)throw Error('This finished batch has already expired; reconcile it through quality control.');
   }
   if(materials.some(m=>m.yogurt_stage==='packaging'?legacyPackaging?Number(m.issued_quantity)!==Number(m.standard_quantity):Number(m.issued_quantity)!==0||Number(m.total_cost)!==0||(m.yogurt_layers || []).length>0:Number(m.issued_quantity)!==Number(m.standard_quantity)))throw Error('Reconcile phase material issues before completing the batch.');
@@ -399,7 +412,7 @@ async function completePackaging(svc,user,body,order,materials,role,employee) {
   }
   let lossAccount=null;
   if(lossCost>0) {lossAccount=await s.Account.get(body.lossAccountId);if(!lossAccount || lossAccount.account_type!=='expense' || lossAccount.normal_balance!=='debit' || lossAccount.is_active===false || lossAccount.is_posting===false)throw Error('Choose an active process-loss expense account.');}
-  const positive=report.outputs.filter(o=>o.quantity>0),finishedCost=round2(positive.reduce((sum,o)=>sum+o.total_cost,0));
+  const finishedCost=round2(positive.reduce((sum,o)=>sum+o.total_cost,0));
   if(round2(finishedCost+lossCost)!==consumed)throw Error('Finished output and process loss must reconcile to consumed material value.');
   let journalId='';
   if(consumed>0) {

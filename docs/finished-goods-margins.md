@@ -1,6 +1,6 @@
 # Finished-goods gross margins
 
-Inventory's finished-product cards and phone rows show the gross margin at the current catalogue selling price. Open an item's quick view for the selling price, production cost per unit, gross profit per unit, and margin percentage.
+On a phone, the finished-product list shows the quantity on hand and its unit. Tap an item to see its selling price, production cost per unit, gross profit per unit and margin percentage. Desktop finished-product cards also show the gross margin.
 
 The server uses weighted recorded carrying value divided by quantity across company warehouses. Previously expensed promotional allocations and recovery stock are excluded from that cost basis. Where there is no company stock, the registered production unit cost is used and labelled. A missing, zero or invalid cost produces an unavailable margin rather than a 100% margin.
 

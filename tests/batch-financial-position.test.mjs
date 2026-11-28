@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { fixture, functionRoute, request, user, date } from './helpers/cashier.mjs';
-import { productionAction, prepareProductionBatch, productionExpiry } from '../src/server/domain/production-batches.js';
+import { productionAction, prepareProductionBatch } from '../src/server/domain/production-batches.js';
+import { batchExpiryDate } from '../src/lib/production-batch.js';
 import { batchTraceAction } from '../src/server/domain/batch-trace.js';
 import { accountPosition } from '../src/server/domain/account-position.js';
 import { financialPosition } from '../src/lib/financial-position.js';
@@ -50,9 +51,9 @@ async function productionFixture(db) {
   const recipe=await s.Recipe.create({product_id:'product-a',product_name:'YOLA',recipe_name:'YOLA',batch_output:10,status:'approved'});
   await s.RecipeLine.create({recipe_id:recipe.id,material_id:material.id,quantity:5,unit:'kg'});
   const warehouse=await s.Warehouse.create({name:'Cold room',warehouse_type:'cold_room',is_active:true});
-  const fg=await s.Account.create({account_number:'1320',name:'Finished inventory',is_active:true,is_posting:true,normal_balance:'debit',balance:0});
-  await s.Account.create({account_number:'1315',name:'Work in progress',is_active:true,is_posting:true,normal_balance:'debit',balance:200});
-  const body={action:'saveProductionPlan',requestKey:crypto.randomUUID(),status:'draft',plan:{recipe_id:recipe.id,planned_output:20,production_date:date}};
+  const fg=await s.Account.create({account_number:'1320',name:'Finished inventory',account_type:'asset',is_active:true,is_posting:true,normal_balance:'debit',balance:0});
+  await s.Account.create({account_number:'1315',name:'Work in progress',account_type:'asset',is_active:true,is_posting:true,normal_balance:'debit',balance:200});
+  const body={action:'saveProductionPlan',requestKey:crypto.randomUUID(),status:'draft',plan:{recipe_id:recipe.id,planned_output:20,production_date:date,batch_number:'Ya-07/01'}};
   return {...f,body,fg,warehouse};
 }
 async function issued(f) {
@@ -64,13 +65,15 @@ async function issued(f) {
 
 test('production plans get distinct immutable batches and calendar-safe expiry, with one plan on retry',async()=>{
   const f=await productionFixture(),s=f.entities;
-  assert.equal(productionExpiry('2028-02-28',1),'2028-02-29');assert.equal(productionExpiry('2026-02-28',1),'2026-03-01');
+  assert.equal(batchExpiryDate('2028-02-01'),'2028-03-02');assert.equal(batchExpiryDate('2026-02-01'),'2026-03-03');
   const first=await productionAction(f.client,user,f.body),retry=await productionAction(f.client,user,f.body);
   assert.equal(first.order.id,retry.order.id);assert.equal(retry.reused,true);
-  assert.match(first.order.batch_number,/^B-\d{8}-[A-F0-9]{12}$/);assert.equal(first.order.expiry_date,productionExpiry(date,7));
+  assert.equal(first.order.batch_number,f.body.plan.batch_number);assert.equal(first.order.expiry_date,batchExpiryDate(date));
   await assert.rejects(productionAction(f.client,user,{...f.body,plan:{...f.body.plan,planned_output:99}}),/already saved/);
+  await assert.rejects(productionAction(f.client,user,{...f.body,plan:{...f.body.plan,batch_number:'Ya-07/02'}}),/already saved/);
   assert.equal((await s.ProductionMaterial.list()).length,1);
-  const second=await productionAction(f.client,user,{...f.body,requestKey:crypto.randomUUID()});assert.notEqual(second.order.batch_number,first.order.batch_number);
+  const second=await productionAction(f.client,user,{...f.body,requestKey:crypto.randomUUID(),plan:{...f.body.plan,batch_number:''}});
+  assert.ok(second.order.batch_number);assert.notEqual(second.order.batch_number,first.order.batch_number);
   await assert.rejects(prepareProductionBatch(s,{batch_number:'RENAME'},first.order),/cannot be changed/);
   const context={user,employee:{id:'production-staff',role:'production_manager',status:'active'}};
   assert.throws(()=>guardMutation(context,'ProductionOrder','delete',{}, {...first.order,status:'released',actual_output:20}),/cannot be deleted/);

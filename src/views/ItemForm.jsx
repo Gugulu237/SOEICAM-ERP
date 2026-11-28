@@ -204,6 +204,7 @@ export default function ItemForm({ embedded = false, itemId, initialType = "inve
         components:itemType==='assembly' ? isEdit && JSON.stringify(components)===JSON.stringify(originalForm.current?.components) ? components : pricedComponents : [],
       };
       if (itemType!=='assembly') {delete payload.selling_price;delete payload.revenue_account_id;delete payload.yogurt_units_per_bucket;delete payload.yogurt_net_weight_g;}
+      if (itemType==='assembly') delete payload.shelf_life_days;
       changes = isEdit ? itemFormChanges(originalForm.current,payload) : payload;
       changes = {...changes,...validateItemMetadata(changes),...validateFinishedVariantChanges(changes,savedItem || {}),...validateAssemblyYieldChanges(changes,savedItem || {})};
       if(!isEdit)payload=changes;
@@ -281,7 +282,14 @@ export default function ItemForm({ embedded = false, itemId, initialType = "inve
           {(itemType==='assembly'||isAssemblyInventoryType(form.inventory_type))&&<p className="self-end pb-2 text-xs text-muted-foreground">{ui('Selling prices already include VAT at 19.25%.')}</p>}
           {itemType !== "service" && <label className="space-y-1.5 text-sm font-medium">{ui("Costing method")}<select value={form.costing_method} onChange={event => set("costing_method", event.target.value)} className="h-10 w-full rounded-md border bg-white px-3 text-sm"><option value="average">{ui("Average cost")}</option><option value="fifo">{ui("FIFO")}</option><option value="standard">{ui("Standard cost")}</option></select></label>}
         </div>
-        {itemType !== "service" && <><div className="grid gap-4 sm:grid-cols-3"><label className="space-y-1.5 text-sm font-medium">{ui("Shelf life (days)")}<Input type="number" min="0" step="1" value={form.shelf_life_days} onChange={event => set("shelf_life_days", event.target.value)} /></label><label className="space-y-1.5 text-sm font-medium">{ui("Minimum stock")}<Input type="number" min="0" step="any" value={form.min_stock} onChange={event => set("min_stock", event.target.value)} /></label><label className="space-y-1.5 text-sm font-medium">{ui("Maximum stock")}<Input type="number" min="0" step="any" value={form.max_stock} onChange={event => set("max_stock", event.target.value)} /></label></div><div className="flex flex-wrap gap-6"><label className="flex items-center gap-2 text-sm"><Switch checked={form.lot_tracking} onCheckedChange={value => set("lot_tracking", value)} />{ui("Lot / batch tracking")}</label><label className="flex items-center gap-2 text-sm"><Switch checked={form.expiry_tracking} onCheckedChange={value => set("expiry_tracking", value)} />{ui("Expiry tracking")}</label></div></>}
+        {itemType !== "service" && <>
+          <div className={itemType === "assembly" ? "grid gap-4 sm:grid-cols-2" : "grid gap-4 sm:grid-cols-3"}>
+            {itemType !== "assembly" && <label className="space-y-1.5 text-sm font-medium">{ui("Shelf life (days)")}<Input type="number" min="0" step="1" value={form.shelf_life_days} onChange={event => set("shelf_life_days", event.target.value)} /></label>}
+            <label className="space-y-1.5 text-sm font-medium">{ui("Minimum stock")}<Input type="number" min="0" step="any" value={form.min_stock} onChange={event => set("min_stock", event.target.value)} /></label>
+            <label className="space-y-1.5 text-sm font-medium">{ui("Maximum stock")}<Input type="number" min="0" step="any" value={form.max_stock} onChange={event => set("max_stock", event.target.value)} /></label>
+          </div>
+          <div className="flex flex-wrap gap-6"><label className="flex items-center gap-2 text-sm"><Switch checked={form.lot_tracking} onCheckedChange={value => set("lot_tracking", value)} />{ui("Lot / batch tracking")}</label><label className="flex items-center gap-2 text-sm"><Switch checked={form.expiry_tracking} onCheckedChange={value => set("expiry_tracking", value)} />{ui("Expiry tracking")}</label></div>
+        </>}
         <label className="block space-y-1.5 text-sm font-medium">{ui("Description")}<Textarea rows={2} value={form.description} onChange={event => set("description", event.target.value)} /></label>
       </div></details>
       {saveError && !pendingSave && <p role="alert" className="text-sm text-red-700">{uiMessage(saveError)}</p>}

@@ -35,6 +35,7 @@ async function fixture(role='production_manager',{openingStock=true}={}){
   globalThis.__assemblyDatabase=state;
   const ddl=await readFile('supabase/migrations/202610170001_erp_schema.sql','utf8');
   await db.exec([...ddl.matchAll(/create table if not exists public\."[^"]+" \([\s\S]*?\);/g)].map(match=>match[0]).join('\n'));
+  await db.exec(await readFile('supabase/migrations/202610180004_production_batch_integrity.sql','utf8'));
   const app=await runtime(),s=app.serviceEntities;
   await s.CompanySettings.create({id:'settings',company_name:'Isolated build fixture',next_journal_number:1,next_production_number:1});
   await s.AccountingPeriod.create({name:'Current year',fiscal_year:Number(date.slice(0,4)),period_number:1,start_date:date.slice(0,4)+'-01-01',end_date:date.slice(0,4)+'-12-31',status:'open'});
@@ -61,7 +62,7 @@ async function fixture(role='production_manager',{openingStock=true}={}){
     const response=await app.POST(new Request('http://localhost/api/functions/fieldOps',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),{params:Promise.resolve({name:'fieldOps'})});
     return {status:response.status,data:await response.json()};
   };
-  const body={date,warehouseId:'finished',actualMaterials:[{product_id:'milk',quantity:50,unit:'kg'}],rows:[{product_id:'nature',quantity:100,expiry_date:''}]};
+  const body={date,batchNumber:'Build-042',warehouseId:'finished',actualMaterials:[{product_id:'milk',quantity:50,unit:'kg'}],rows:[{product_id:'nature',quantity:100}]};
   return {db,s,state,body,invoke};
 }
 
@@ -153,16 +154,64 @@ test('the SQL manufacturing workspace lists raw ingredients only and rejects for
  }finally{delete globalThis.__assemblyDatabase;await f.db.close();}
 });
 
+test('printed batch changes need a fresh preview and different production dates retain their own stock lots', async()=>{
+  const f=await fixture();
+  try {
+    const yesterday=new Date(f.body.date+'T00:00:00Z');yesterday.setUTCDate(yesterday.getUTCDate()-1);
+    const firstDate=yesterday.toISOString().slice(0,10);
+    const [period]=await f.s.AccountingPeriod.list();
+    if(firstDate<period.start_date)await f.s.AccountingPeriod.update(period.id,{start_date:firstDate});
+    const first={...f.body,date:firstDate,batchNumber:'Ya-07/01',rows:[{product_id:'nature',quantity:6}],actualMaterials:[{product_id:'milk',quantity:3,unit:'kg'}]};
+    const preview=body=>f.invoke({...body,action:'previewAssemblyBuild'});
+    const checked=await preview(first);assert.equal(checked.status,200,JSON.stringify(checked.data));
+    const post={...first,action:'postAssemblyBuild',requestKey:crypto.randomUUID(),fingerprint:checked.data.fingerprint};
+    const snapshot=()=>Promise.all(['StockBalance','StockMovement','ProductionOrder','ProductionMaterial','JournalEntry','JournalLine','AuditLog'].map(table=>f.s[table].list('id')));
+    const before=await snapshot();
+    const stale=await f.invoke({...post,batchNumber:'Ya-07/99'});
+    assert.equal(stale.status,400);assert.match(stale.data.error,/changed|review|refresh/i);assert.deepEqual(await snapshot(),before);
+    const saved=await f.invoke(post);assert.equal(saved.status,200,JSON.stringify(saved.data));
+    const received=await snapshot();
+    const sameKey=await f.invoke({...post,batchNumber:'Ya-07/99'});assert.equal(sameKey.status,400);assert.match(sameKey.data.error,/different|already/i);
+    const next={...first,date:f.body.date,batchNumber:'YA-07/01'};
+    const repeat=await preview(next);assert.ok([400,409].includes(repeat.status),JSON.stringify(repeat.data));assert.match(repeat.data.error,/batch.*already in use/i);
+    assert.deepEqual(await snapshot(),received);
+    const competing={...next,batchNumber:'Ya-07/03'};
+    const competingPreview=await preview(competing);assert.equal(competingPreview.status,200,JSON.stringify(competingPreview.data));
+    const [firstOrder]=await f.s.ProductionOrder.filter({batch_number:first.batchNumber});
+    await f.s.ProductionOrder.create({product_id:'nature',recipe_id:firstOrder.recipe_id,planned_output:1,production_date:next.date,batch_number:'YA-07/03',status:'draft'});
+    const reserved=await snapshot();
+    const duplicate=await f.invoke({...competing,action:'postAssemblyBuild',requestKey:crypto.randomUUID(),fingerprint:competingPreview.data.fingerprint});
+    assert.ok([400,409].includes(duplicate.status),JSON.stringify(duplicate.data));assert.match(duplicate.data.error,/batch.*already in use/i);
+    assert.deepEqual(await snapshot(),reserved);
+    next.batchNumber='Ya-07/02';
+    const secondPreview=await preview(next);assert.equal(secondPreview.status,200,JSON.stringify(secondPreview.data));
+    const second=await f.invoke({...next,action:'postAssemblyBuild',requestKey:crypto.randomUUID(),fingerprint:secondPreview.data.fingerprint});assert.equal(second.status,200,JSON.stringify(second.data));
+    const lots=await f.s.StockBalance.filter({product_id:'nature'},'lot_number');
+    assert.deepEqual(lots.map(l=>[l.lot_number,l.quantity,l.expiry_date]),[[first.batchNumber,6,saved.data.orders[0].expiry_date],[next.batchNumber,6,second.data.orders[0].expiry_date]]);
+    assert.equal(Date.parse(lots[1].expiry_date)-Date.parse(lots[0].expiry_date),86400000);
+  } finally {delete globalThis.__assemblyDatabase;await f.db.close();}
+});
+
 test('a twelve-product assembly build batches database work while preserving the full result',async t=>{
  const f=await fixture();try{
   const template=await f.s.Product.get('nature'),rows=[];
-  for(let index=0;index<12;index++){const product=await f.s.Product.create({...template,id:'nature-'+index,sku:'NATURE-'+index,name:'Nature size '+index});rows.push({product_id:product.id,quantity:5,expiry_date:''});}
+  for(let index=0;index<12;index++){const product=await f.s.Product.create({...template,id:'nature-'+index,sku:'NATURE-'+index,name:'Nature size '+index,shelf_life_days:index});rows.push({product_id:product.id,quantity:5});}
   const body={...f.body,actualMaterials:[{product_id:'milk',quantity:30,unit:'kg'}],rows},checked=await f.invoke({...body,action:'previewAssemblyBuild'});assert.equal(checked.status,200,JSON.stringify(checked.data));assert.equal(checked.data.can_build,true);
   f.state.queries=[];
   const result=await f.invoke({...body,action:'postAssemblyBuild',requestKey:crypto.randomUUID(),fingerprint:checked.data.fingerprint});assert.equal(result.status,200,JSON.stringify(result.data));
   const queries=f.state.queries.length;t.diagnostic('Twelve-product build database statements: '+queries);
   assert.equal(result.data.orders.length,12);assert.equal(result.data.total_cost,31200);assert.equal((await f.s.StockBalance.get('milk-lot')).quantity,30);assert.equal((await f.s.StockBalance.get('cup-lot')).quantity,60);
   const finished=await f.s.StockBalance.filter({warehouse_id:'finished'});assert.equal(finished.reduce((sum,row)=>sum+row.quantity,0),60);assert.ok(finished.every(row=>row.qc_status==='approved'));assert.equal((await f.s.ProductionMaterial.list()).length,24);assert.equal((await f.s.RecipeLine.list()).length,24);
+  const expiry=new Date(body.date+'T00:00:00Z');expiry.setUTCDate(expiry.getUTCDate()+30);
+  const expectedExpiry=expiry.toISOString().slice(0,10);
+  assert.ok(result.data.orders.every(o=>o.batch_number===body.batchNumber && o.expiry_date===expectedExpiry));
+  const outputs=await f.s.ProductionOrder.filter({batch_number:body.batchNumber});
+  assert.equal(outputs.length,12);assert.ok(outputs.every(o=>o.batch_number===body.batchNumber));
+  const summary=await f.s.ProductionOrder.aggregate({groupBy:'batch_number',sum:['actual_output']});
+  assert.deepEqual(summary.rows.map(r=>[r.batch_number,r.count]),[[body.batchNumber,12]]);
+  const receipts=await f.s.StockMovement.filter({movement_type:'production_output'});
+  assert.equal(receipts.length,12);
+  assert.ok([...finished,...receipts].every(row=>row.lot_number===body.batchNumber && row.expiry_date===expectedExpiry));
   assert.ok(queries<=55,'A complete twelve-product build should take at most 55 database statements, received '+queries);
  }finally{delete globalThis.__assemblyDatabase;await f.db.close();}
 });
@@ -318,15 +367,15 @@ test('audited inventory and accounting reconcile across purchasing, physical cou
     await s.Product.update('nature', { components });
     const large = await s.Product.get('nature');
     await s.Product.create({ ...large, id: 'small', sku: 'NATURE-250', name: 'Nature 250g', components: [{ ...components[0], quantity: 250 }, components[1]] });
-    const build = async rows => {
+    const build = async (batchNumber, rows) => {
       state.context = production;
-      const request = { date, warehouseId: 'finished', rows, actualMaterials: [{ product_id: milk.id, quantity: rows.reduce((quantity, row) => quantity + row.quantity * (row.product_id === 'small' ? 0.25 : 0.5), 0), unit: 'kg' }] };
+      const request = { date, batchNumber, warehouseId: 'finished', rows, actualMaterials: [{ product_id: milk.id, quantity: rows.reduce((quantity, row) => quantity + row.quantity * (row.product_id === 'small' ? 0.25 : 0.5), 0), unit: 'kg' }] };
       const preview = await invoke({ ...request, action: 'previewAssemblyBuild' });
       const saved = await invoke({ ...request, action: 'postAssemblyBuild', requestKey: crypto.randomUUID(), fingerprint: preview.fingerprint });
       state.context = admin;
       return saved;
     };
-    const manufactured = await build([{ product_id: 'nature', quantity: 100 }, { product_id: 'small', quantity: 2 }]);
+    const manufactured = await build('Build-100', [{ product_id: 'nature', quantity: 100 }, { product_id: 'small', quantity: 2 }]);
     assert.equal(manufactured.total_cost, 52540);
     const [madeLot] = await s.StockBalance.filter({product_id:'nature'});
     assert.equal((await s.StockBalance.filter({product_id:cups.id}))[0].quantity, 0);
@@ -404,7 +453,7 @@ test('audited inventory and accounting reconcile across purchasing, physical cou
     assert.match(awaitingApproval.data.error, /food-contact reuse approval/);
     assert.equal((await s.StockBalance.get(recovered.id)).qc_status, 'quarantine');
     await recover({ ...release, reuseApproved: true });
-    const rerun = await build([{ product_id: 'nature', quantity: 1 }]);
+    const rerun = await build('Build-101', [{ product_id: 'nature', quantity: 1 }]);
     assert.equal(rerun.total_cost, 520);
     assert.ok((await s.StockBalance.filter({ product_id: cups.id })).every(row => row.quantity === 0 && row.total_value === 0));
     assert.equal((await stock()).products.find(row => row.id === 'nature').available, 98);
@@ -480,7 +529,7 @@ test('audited inventory and accounting reconcile across purchasing, physical cou
     const heldCups = heldPreview.materials.find(row => row.product_id === cups.id);
     assert.deepEqual([heldCups.on_hand, heldCups.available, heldCups.missing], [2, 0, 2]);
     await recover({ ...autoRelease, reuseApproved: true });
-    assert.equal((await build([{ product_id: 'nature', quantity: 2 }])).total_cost, 1040);
+    assert.equal((await build('Build-102', [{ product_id: 'nature', quantity: 2 }])).total_cost, 1040);
     const consumedCup = await s.StockBalance.get(autoCup.id);
     assert.deepEqual([consumedCup.quantity, consumedCup.total_value], [0, 0]);
     assert.equal((await s.Account.get('recovered-packaging')).balance, 0);

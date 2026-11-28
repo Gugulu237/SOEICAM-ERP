@@ -7,7 +7,7 @@ const source={
   id:'nature',name:'YOLA Brassé Nature 500g',sku:'NATURE',inventory_type:'assembly',product_family:'Yaourt brassé',
   size:'500 g',flavor:'Nature',unit_of_measure:'ea',storage_unit:'ea',purchase_unit:'carton',purchase_to_storage_factor:12,
   yogurt_units_per_bucket:52,selling_price:500,cogs_account_id:'cogs',inventory_account_id:'stock',revenue_account_id:'sales',
-  image_url:'/nature.jpg',current_stock:200,current_cost:123,created_date:'old',production_order_id:'historic',
+  image_url:'/nature.jpg',current_stock:200,current_cost:123,created_date:'old',production_order_id:'historic',shelf_life_days:14,
   components:[{component_type:'inventory_part',product_id:'milk',quantity:0.5,unit:'kg',unit_cost:1000,cost_source:'manual',recover_on_exchange:false}],
 };
 
@@ -16,7 +16,7 @@ test('blueprint copies editable definition and unit settings without product ide
   assert.equal(draft.changes.yogurt_units_per_bucket,52);
   assert.equal(draft.changes.purchase_to_storage_factor,12);
   assert.equal(draft.changes.inventory_account_id,'stock');
-  for(const key of ['id','name','sku','flavor','image_url','current_stock','current_cost','created_date','production_order_id']) assert.equal(Object.hasOwn(draft.changes,key),false,key);
+  for(const key of ['id','name','sku','flavor','image_url','current_stock','current_cost','created_date','production_order_id','shelf_life_days']) assert.equal(Object.hasOwn(draft.changes,key),false,key);
   assert.deepEqual(draft.components,source.components);
   draft.components[0].quantity=0.45;
   draft.components.push({product_id:'lemon',quantity:0.001,unit:'kg'});

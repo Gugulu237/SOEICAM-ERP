@@ -7,7 +7,7 @@ const definitionFields = [
   'product_family','category','size','unit_of_measure','purchase_unit','storage_unit','production_unit','sales_unit',
   'purchase_to_storage_factor','storage_to_production_factor','storage_to_sales_factor','costing_method',
   'cogs_account_id','revenue_account_id','inventory_account_id','selling_price','tax_rate',
-  'lot_tracking','expiry_tracking','shelf_life_days',
+  'lot_tracking','expiry_tracking',
 ];
 
 // A blueprint is an editable definition. Stock, product identity and saved

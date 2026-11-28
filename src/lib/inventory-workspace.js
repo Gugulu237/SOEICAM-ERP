@@ -57,6 +57,9 @@ export function inventoryStockIndex(balances, warehouses, date=businessDate(), p
     if (warehouseTypes.get(balance.warehouse_id) === 'wip') wipValue += value;
     if (warehouseTypes.get(balance.warehouse_id) === 'vehicle') deliveryValue += value;
   }
-  for(const group of groups){quantities.set(group.product.id,group.quantity);availableQuantities.set(group.product.id,group.available);}
+  for(const group of groups){
+    quantities.set(group.product.id,group.rows.some(row=>row.quantity===null)?null:group.quantity);
+    availableQuantities.set(group.product.id,group.available);
+  }
   return { quantities, availableQuantities, warehouseTypes, totalValue, wipValue, deliveryValue };
 }

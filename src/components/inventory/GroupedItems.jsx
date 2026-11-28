@@ -1,5 +1,5 @@
 import { usePhoneLayout } from '@/hooks/usePhoneLayout';
-import MobileStockList from './MobileStockList';
+import MobileStockList, { MobileStockDetails, OnHandAmount } from './MobileStockList';
 import {compareProductSizes,sortProductRows} from '@/lib/product-sorting';
 import ProductSortSelect from '@/components/shared/ProductSortSelect';
 import React, { useMemo, useRef, useState } from 'react';
@@ -11,8 +11,7 @@ import { ui,getLocale } from '@/lib/i18n';
 import { inventoryGroup, inventoryVariants, inventoryGroups, inventoryDisplayName } from '@/lib/inventory-groups';
 import {packagingGroup,packagingVariants} from '@/lib/inventory-packaging';
 import { normalizeProductText } from '@/lib/product-images';
-import { stockUnit } from '@/lib/item-units';
-import { formatQuantity, formatXAF } from '@/lib/formatters';
+import { formatXAF } from '@/lib/formatters';
 import ProductThumb, { ProductPhoto } from '@/components/shared/ProductThumb';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -63,7 +62,7 @@ export default function GroupedItems({ products, filter, quantities, balances, o
       <div className={showFilters?'':'hidden xl:block'}><ItemAttributeFilters facets={facets} selected={attributes} onChange={value=>update(setAttributes,value)}/></div>
     </div>
     {!filtered.length && <div className="rounded-xl border border-dashed bg-white p-8 text-center text-sm text-slate-500">{ui('No items match these filters.')}{hasFilters && <Button type="button" variant="link" onClick={clear}>{ui('Clear filters')}</Button>}</div>}
-    {!!visible.length&&(phone?<MobileStockList rows={visible} quantities={quantities} balances={balances} expanded={expanded} onOpen={(item,element)=>{anchor.current=element;setExpanded(item.id);}}/>:<div className={table?'divide-y rounded-xl border bg-white':'grid grid-cols-2 items-stretch gap-3 md:grid-cols-3 xl:grid-cols-4'}>
+    {!!visible.length&&(phone?<MobileStockList rows={visible} quantities={quantities} expanded={expanded} onOpen={(item,element)=>{anchor.current=element;setExpanded(item.id);}}/>:<div className={table?'divide-y rounded-xl border bg-white':'grid grid-cols-2 items-stretch gap-3 md:grid-cols-3 xl:grid-cols-4'}>
       {visible.map(({item,variant},index)=><article data-stock-card key={item.id} className={table?'min-w-0':'min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white'}>
         <button type="button" aria-label={ui('Item details for {0}',item.name)} aria-haspopup="dialog" aria-expanded={expanded===item.id} onClick={event=>{anchor.current=event?.currentTarget;setExpanded(item.id);}} title={item.name} className={'flex w-full min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary '+(table?'items-center gap-3 p-3':'h-full flex-col')}>
           {table?<ProductThumb product={item} name={item.name} size={48}/>:<ProductPhoto product={item} name={item.name} priority={index<2} className="h-28 w-full bg-slate-50 sm:h-36" imageClassName="p-3" sizes="(min-width: 1280px) 22vw, (min-width: 768px) 30vw, 45vw"/>}
@@ -72,7 +71,7 @@ export default function GroupedItems({ products, filter, quantities, balances, o
               <span className="line-clamp-2 min-h-10 break-words text-sm font-semibold leading-5 text-slate-900 sm:text-base">{inventoryDisplayName(item,{includeSize:false})}</span>
               <span className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">{variant.size&&<span className="rounded bg-slate-100 px-2 py-0.5 font-medium text-slate-700">{variant.size}</span>}</span>
             </span>
-            {item.inventory_type!=='service'?<span aria-label={ui('Quantity for {0}',item.name)} className={'block min-w-0 '+(table?'mt-2':'mt-auto')}><span className="block text-xs text-slate-500">{ui('On hand')}</span><span className="block break-words text-lg font-bold leading-6 tabular-nums text-primary">{formatQuantity(quantities.get(item.id)||0)} <span className="text-xs font-normal text-slate-500">{stockUnit(item)}</span></span></span>:!table&&<span/>}
+            {item.inventory_type!=='service'?<span aria-label={ui('Quantity for {0}',item.name)} className={'block min-w-0 '+(table?'mt-2':'mt-auto')}><span className="block text-xs text-slate-500">{ui('On hand')}</span><span className="block break-words text-lg font-bold leading-6 tabular-nums text-primary"><OnHandAmount item={item} quantities={quantities}/></span></span>:!table&&<span/>}
             <FinishedGoodsMargin value={item.finished_goods_margin} compact/>
 
           </span>
@@ -81,10 +80,11 @@ export default function GroupedItems({ products, filter, quantities, balances, o
     </div>)}
     {selected&&<ProductQuickView title={selected.name} focusRef={anchor} onClose={()=>setExpanded(null)}>
       <dl className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-3 text-xs">
-        {selected.inventory_type!=='service'&&<><dt className="text-slate-500">{ui('On hand')}</dt><dd className="text-right font-semibold">{formatQuantity(quantities.get(selected.id)||0)} {stockUnit(selected)}</dd></>}
+        {selected.inventory_type!=='service'&&<><dt className="text-slate-500">{ui('On hand')}</dt><dd className="text-right font-semibold"><OnHandAmount item={selected} quantities={quantities} phone={phone}/></dd></>}
         <dt className="text-slate-500">{ui('Code')}</dt><dd className="break-words text-right">{selected.sku||ui('Not recorded')}</dd>
         {Number(selected.selling_price)>0&&<><dt className="text-slate-500">{ui('Sales price')}</dt><dd className="text-right font-semibold">{formatXAF(selected.selling_price)}</dd></>}
       </dl>
+      {phone&&<MobileStockDetails item={selected} balances={balances}/>}
       <FinishedGoodsMargin value={selected.finished_goods_margin}/>
       {(selected.configuration_status==='draft'||selected.is_active===false)&&<p className="text-xs text-slate-700">{ui(itemAvailabilityLabel(selected))}</p>}
       {renderDetails?.(selected)}

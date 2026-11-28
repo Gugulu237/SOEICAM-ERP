@@ -34,6 +34,56 @@ async function inclusiveOrder(f,{quantity=10,unit_price=119.25,tax_rate=STANDARD
   return (await f.run({...f.body,requestKey:crypto.randomUUID(),order:{...f.body.order,price_includes_vat:true,lines:[{product_id:f.product.id,quantity,unit_price,tax_rate}]}})).order;
 }
 
+test('quantity-only partial receipts never borrow an earlier lot and post stock and supplier amounts once',async()=>{
+  const f=await setup(),s=f.entities,order=await approved(f),earlier=receipt(f,order,4);
+  await f.run(earlier);
+  const more=receipt(f,order,6);
+  const request={...more,lines:[{po_line_id:more.lines[0].po_line_id,quantity:6}]};
+  await f.run(request);
+  assert.equal((await f.run(request)).reused,true);
+  const lines=await s.GoodsReceiptLine.list(),balances=(await s.StockBalance.list()).filter(row=>row.product_id===f.product.id);
+  assert.equal(lines.length,2);
+  assert.equal(lines.find(row=>row.received_quantity===4).expiry_date,earlier.lines[0].expiry_date);
+  const unidentified=lines.find(row=>row.received_quantity===6);
+  assert.ok(!unidentified.lot_number && !unidentified.expiry_date);
+  assert.equal(balances.find(row=>!row.lot_number && !row.expiry_date).quantity,6);
+  assert.equal(balances.find(row=>row.lot_number==='MILK-100').quantity,4);
+  assert.equal((await s.Bill.list()).length,2);
+  assert.equal((await s.JournalEntry.list()).length,2);
+  assert.equal((await s.StockMovement.list()).filter(row=>row.movement_type==='purchase_receipt').length,2);
+  assert.equal((await s.Account.get('payable')).balance,1100);
+});
+
+test('finished goods receipts retain only a verified lot already linked to the purchase order line',async()=>{
+  const f=await setup(),s=f.entities;
+  await s.Product.update(f.product.id,{inventory_type:'assembly',is_purchasable:true,shelf_life_days:30});
+  await s.Warehouse.update(f.warehouse.id,{warehouse_type:'cold_room'});
+  const order=await approved(f),body=receipt(f,order,2),line={po_line_id:body.lines[0].po_line_id,quantity:2};
+  const batch=await s.ProductionOrder.create({batch_number:'YL-2407',status:'released',expiry_date:'2099-07-31'});
+  await s.StockMovement.create({product_id:f.product.id,lot_number:batch.batch_number,document_type:'AssemblyBuild',document_id:'posted-build',production_order_id:batch.id,movement_type:'production_output',status:'approved'});
+  await f.run({...body,lines:[line]});
+  await s.PurchaseOrderLine.update(line.po_line_id,{lot_number:batch.batch_number});
+  await f.run({...body,requestKey:crypto.randomUUID(),lines:[line]});
+  const receipts=await s.GoodsReceiptLine.list();
+  assert.ok(receipts.some(row=>!row.lot_number && !row.expiry_date));
+  assert.equal(receipts.find(row=>row.lot_number===batch.batch_number).expiry_date,batch.expiry_date);
+  await s.PurchaseOrderLine.update(line.po_line_id,{lot_number:'V-OTHER'});
+  const other=await s.GoodsReceipt.create({supplier_id:'another-supplier',status:'confirmed'});
+  await s.StockMovement.create({product_id:f.product.id,lot_number:'V-OTHER',document_type:'GoodsReceipt',document_id:other.id,movement_type:'purchase_receipt',expiry_date:'2099-09-24',status:'approved'});
+  await f.run({...body,requestKey:crypto.randomUUID(),lines:[line]});
+  assert.equal((await s.GoodsReceiptLine.list()).filter(row=>!row.lot_number && !row.expiry_date).length,2);
+});
+
+test('packaging with legacy lot and expiry flags receives without either field',async()=>{
+  const f=await setup(),s=f.entities;
+  await s.Product.update(f.product.id,{inventory_type:'packaging',batch_tracking:true,lot_tracking:true,expiry_tracking:true});
+  const order=await approved(f),body=receipt(f,order,2),line={po_line_id:body.lines[0].po_line_id,quantity:2};
+  await f.run({...body,lines:[line]});
+  const [received]=await s.GoodsReceiptLine.list();
+  assert.equal(received.received_quantity,2);
+  assert.ok(!received.lot_number && !received.expiry_date);
+});
+
 test('inclusive purchase quotes preserve TTC through partial receipts and keep pending supplier VAT separate',async()=>{
   const f=await setup(),s=f.entities,order=await inclusiveOrder(f);
   assert.deepEqual([order.subtotal,order.tax_total,order.total],[1000,192.5,1192.5]);
