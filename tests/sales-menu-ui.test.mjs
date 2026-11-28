@@ -8,6 +8,7 @@ const output=await build({stdin:{contents:"import React from 'react';import {ren
   b.onResolve({filter:/^react$/},a=>a.importer.endsWith('Sales.jsx')?{path:'hooks',namespace:'fixture'}:undefined);
   b.onLoad({filter:/.*/,namespace:'fixture'},()=>({resolveDir:process.cwd(),contents:"import React from "+JSON.stringify(require.resolve('react'))+";export default {...React,createElement:(tag,props,...children)=>{globalThis.__salesMenu.capture(tag,props,children);return React.createElement(tag,props,...children);}};export const useState=v=>globalThis.__salesMenu.state('orders',v),useEffect=(fn,deps)=>globalThis.__salesMenu.effect('orders',fn,deps);"}));
   const mocks={
+    '@/hooks/usePhoneLayout':"export const usePhoneLayout=()=>Boolean(globalThis.__salesMenu.phone);",
     '@/hooks/useMenuBack':"export const useMenuBack=path=>()=>{globalThis.__salesMenu.navigation.push(path);globalThis.__salesMenu.query='';};",
     '@/hooks/useCurrentUser':"export const useCurrentUser=()=>globalThis.__salesMenu.session;",
     '@/lib/router':"export const Link=()=>null;export const useNavigate=()=>path=>{globalThis.__salesMenu.navigation.push(path);globalThis.__salesMenu.query=path.split('?')[1]||'';},useSearchParams=()=>[new URLSearchParams(globalThis.__salesMenu.query||''),value=>{globalThis.__salesMenu.query=new URLSearchParams(value).toString();}];",
@@ -74,5 +75,27 @@ test('Sales waits for the signed-in role before exposing any action',()=>{
   const r=state();r.session.loading=true;
   try{r.beforeRender();assert.match(render(),/Loading sales/);assert.equal(r.buttons.length,0);assert.equal(r.reads,0);}
   finally{r.cleanup();delete globalThis.__salesMenu;}
+});
+
+test('opening the promotions URL immediately renders both posting tiles on desktop and phone',()=>{
+  for(const phone of [false,true]) {
+    const r=state('warehouse_manager');
+    try {
+      r.phone=phone;
+      r.query='tab=promotions';
+      Object.assign(r.session, {
+        user:{id:'staff-login'}, principalRole:'warehouse_manager', allowedModules:['sales','accounting'],
+        employee:{id:'fixture-staff',assigned_role:'accountant',status:'active'},
+      });
+      r.beforeRender();
+      const html=render();
+      const labels=[...html.matchAll(/<button\b[^>]*aria-label="([^"]*)"[^>]*aria-haspopup="dialog"/g)].map(match=>match[1]);
+      assert.deepEqual(labels,['Collect Returns','Issue Degustation']);
+      assert.ok(html.indexOf('aria-label="Issue Degustation"')<html.indexOf('History by customer'));
+      assert.match(html,/Loading history/);
+      assert.doesNotMatch(html,/Sales sections|Company register|aria-label="New sale"/);
+      assert.equal(r.reads,0);
+    } finally {r.cleanup();delete globalThis.__salesMenu;}
+  }
 });
 

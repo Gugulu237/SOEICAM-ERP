@@ -93,7 +93,8 @@ export function outletStockSnapshot(location, date, { orders = [], orderLines = 
     movements.filter(row => row.document_type === 'SpoilageRecord' && row.document_id === record.id && row.product_id === record.product_id && row.status === 'approved' && row.movement_type === 'customer_return' && row.destination_warehouse_id === record.collection_warehouse_id)
       .forEach(row => add(row.product_id, -Math.abs(Number(row.quantity)), row.movement_date, undefined,
         {lot_number:record.returned_lot_number || '', reference:row.id}));
-    movements.filter(row => issue(row, record, 'SpoilageRecord', 'promotional_issue') && row.product_id === record.product_id && row.source_warehouse_id === record.replacement_warehouse_id)
+    const replacementProductId = record.exchange_packaging_replacement_product_id || record.product_id;
+    movements.filter(row => issue(row, record, 'SpoilageRecord', 'promotional_issue') && row.product_id === replacementProductId && row.source_warehouse_id === record.replacement_warehouse_id)
       .forEach(row => delivery('SpoilageRecord', record, row, row.quantity, row.movement_date, record.record_number));
   }
   // An accountant can collect expired goods already sold to this point. The

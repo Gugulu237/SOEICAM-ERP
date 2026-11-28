@@ -13,6 +13,28 @@ import {validProductQuantity} from '@/lib/product-quantity';
 import {useLocaleRender} from '@/lib/localization';
 import {ui, uiMessage} from '@/lib/i18n';
 
+function CostReview({product, id, french}) {
+  const review = product.cost_review;
+  const title = review
+    ? (french ? 'Coût de livraison à vérifier' : 'Delivery cost to review')
+    : (french ? 'Vérifier la limite de retour' : 'Review return limit');
+  return <details id={id} className="mx-2 mb-2 rounded-md bg-amber-50 px-2 text-xs text-amber-950 sm:mx-3">
+    <summary className="cursor-pointer py-2 font-medium">{title}</summary>
+    <div className="space-y-1.5 pb-2">
+      {review && <p className="break-words font-semibold">
+        {french ? 'Livraison' : 'Delivery'} {review.reference} · <time dateTime={review.date}>{review.date}</time>
+      </p>}
+      <p>{review
+        ? (french ? 'Rapprochez la sortie de stock de cette livraison avec le coût comptabilisé dans le grand livre.' : 'Match this delivery’s stock issue to its posted cost in the general ledger.')
+        : uiMessage(product.cost_issue)}</p>
+      {review?.journal_id && <a href={'/accounting/journals/'+encodeURIComponent(review.journal_id)} target="_blank" rel="noopener noreferrer"
+        className="inline-block py-1 font-semibold underline" aria-label={french ? 'Ouvrir l’écriture dans un nouvel onglet' : 'Open journal in a new tab'}>
+        {french ? 'Ouvrir l’écriture' : 'Open journal'}
+      </a>}
+    </div>
+  </details>;
+}
+
 export default function OutletExpiryProductGrid({products, rows, onQuantityChange, disabled = false}) {
   const french = useLocaleRender() === 'fr';
   const [search, setSearch] = useState('');
@@ -97,7 +119,7 @@ export default function OutletExpiryProductGrid({products, rows, onQuantityChang
             {invalid && <p id={hint + '-error'} className="px-2 pb-2 text-xs text-red-700 sm:px-3">
               {french ? `Saisissez un nombre entier de 0 à ${maximum}.` : `Enter a whole number from 0 to ${maximum}.`}
             </p>}
-            {product.cost_issue && <p id={hint + '-cost'} className="px-2 pb-2 text-xs text-amber-800 sm:px-3">{uiMessage(product.cost_issue)}</p>}
+            {product.cost_issue && <CostReview product={product} id={hint+'-cost'} french={french}/>}
           </article>;
         })}
       </div>

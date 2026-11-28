@@ -180,7 +180,7 @@ test('management sees a collapsed total per customer and can drill down to recei
   t.after(() => f.close());
   const html = await f.settle();
   assert.deepEqual(f.state.calls, [november]);
-  for (const title of ['Collect expired products', 'Issue Dégustation']) {
+  for (const title of ['Collect Returns', 'Issue Degustation']) {
     const card = [...html.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)].find(([markup]) => markup.includes('aria-label="' + title + '"'));
     assert.ok(card && card[0].includes('<svg'), 'graphic entry action: ' + title);
     assert.ok(card.index < html.indexOf('History by customer'));
@@ -238,7 +238,7 @@ test('entry buttons open each form directly and an employee history filter never
   f.draw();
   assert.equal(customerButtons(f.state).length, 1);
   assert.match(customerButton(f.state, 'Sample Retailer').text, /52 FCFA/);
-  click(namedButton(f.state, 'Issue Dégustation'));
+  click(namedButton(f.state, 'Issue Degustation'));
   assert.match(f.draw(), /data-stock-form="tasting"/);
   const tastingProps = f.state.form.props;
   assert.ok(!tastingProps.accountingEntry);
@@ -246,7 +246,7 @@ test('entry buttons open each form directly and an employee history filter never
   tastingProps.onSaved();
   await f.settle();
   assert.equal(f.state.form, null);
-  click(namedButton(f.state, 'Collect expired products'));
+  click(namedButton(f.state, 'Collect Returns'));
   assert.match(f.draw(), /data-stock-form="expiry"/);
   f.state.form.props.onSaved({id: 'new-receipt'});
   await f.settle();
@@ -262,12 +262,12 @@ test('the active Accountant can issue tastings and collect expired goods from re
   const f = fixture({role: 'warehouse_manager', readOnly: true, accountingEntryAllowed: true});
   t.after(() => f.close());
   await f.settle();
-  click(namedButton(f.state, 'Issue Dégustation'));
+  click(namedButton(f.state, 'Issue Degustation'));
   f.draw();
   assert.equal(f.state.form?.props.accountingEntry, true);
   f.state.form.props.onClose();
   f.draw();
-  click(namedButton(f.state, 'Collect expired products'));
+  click(namedButton(f.state, 'Collect Returns'));
   f.draw();
   assert.equal(f.state.form?.kind, 'expiry');
   assert.equal(namedButton(f.state, 'Record exchange'), undefined);
@@ -279,14 +279,14 @@ test('personal history hides monetary values, and an effective admin role cannot
   f.state.session.role = 'admin';
   const summary = await f.settle();
   assert.deepEqual(f.state.calls, [november]);
-  assert.equal(namedButton(f.state, 'Collect expired products'), undefined);
+  assert.equal(namedButton(f.state, 'Collect Returns'), undefined);
   assert.equal(control(f.state, 'History employee'), undefined);
   assert.doesNotMatch(summary, /FCFA|Agent B/);
   click(customerButton(f.state, 'Sample Retailer'));
   const detail = f.draw();
   assert.match(detail, /FIX-TASTING-A/);
   assert.doesNotMatch(detail, /FCFA|FIX-EXCHANGE-B|FIX-RETURN-C/);
-  click(namedButton(f.state, 'Issue Dégustation'));
+  click(namedButton(f.state, 'Issue Degustation'));
   f.draw();
   assert.ok(!f.state.form.props.accountingEntry);
 });
@@ -299,8 +299,8 @@ test('read-only history reloads the selected period without retaining customers 
   await f.settle();
   change(control(f.state, 'History employee'), 'agent-b');
   f.draw();
-  assert.equal(namedButton(f.state, 'Issue Dégustation'), undefined);
-  assert.equal(namedButton(f.state, 'Collect expired products'), undefined);
+  assert.equal(namedButton(f.state, 'Issue Degustation'), undefined);
+  assert.equal(namedButton(f.state, 'Collect Returns'), undefined);
   assert.equal(namedButton(f.state, 'Record exchange'), undefined);
   change(periodSelector(f.state), 'previous_month');
   const html = await f.settle();
@@ -341,7 +341,7 @@ test('changing identity immediately discards privileged customer details, costs 
   await f.settle();
   click(customerButton(f.state, 'Sample Retailer'));
   assert.match(f.draw(), /FIX-RETURN-C/);
-  click(namedButton(f.state, 'Collect expired products'));
+  click(namedButton(f.state, 'Collect Returns'));
   assert.match(f.draw(), /data-stock-form="expiry"/);
   const personal = {...f.state.history, allEmployees: false, costs_visible: false, records: [{...rows[0], value: null}]};
   f.state.session = {...f.state.session, user: {id: 'staff-login', role: 'commercial'}, role: 'commercial', principalRole: 'commercial'};
@@ -350,15 +350,15 @@ test('changing identity immediately discards privileged customer details, costs 
   await f.settle();
   assert.equal(customerButtons(f.state).length, 1);
   assert.equal(customerButton(f.state, 'Sample Retailer')['aria-expanded'], false);
-  assert.equal(namedButton(f.state, 'Collect expired products'), undefined);
+  assert.equal(namedButton(f.state, 'Collect Returns'), undefined);
 });
 
 test('the stock actions are available in French', async t => {
   const f = fixture({lang: 'fr'});
   t.after(() => f.close());
   const html = await f.settle();
-  assert.doesNotMatch(html, /Collect expired products|Issue Dégustation/);
-  assert.match(html, /périmés/i);
-  assert.match(html, /dégustation/i);
+  assert.doesNotMatch(html, /Collect Returns|Issue Degustation/);
+  assert.ok(namedButton(f.state, 'Collecter les retours'));
+  assert.ok(namedButton(f.state, 'Sortir des dégustations'));
   assert.match(customerButton(f.state, 'Sample Retailer').text, /245,63 FCFA/);
 });

@@ -9,7 +9,7 @@ import {useCurrentUser} from '@/hooks/useCurrentUser';
 import {canRecordAccountantStock} from '@/lib/accountant-stock-access';
 import {businessDate} from '@/lib/business-date';
 import {errorMessage, invokeFieldOps} from '@/lib/field-ops';
-import {uiMessage} from '@/lib/i18n';
+import {ui, uiMessage} from '@/lib/i18n';
 import {useLocaleRender} from '@/lib/localization';
 import {promotionCustomerSummary} from '@/lib/promotion-customer-summary';
 import {initialPromotionPeriod, promotionPeriodRange} from '@/lib/promotion-period';
@@ -26,12 +26,12 @@ function ActionCard({title, description, onClick, expiry = false}) {
   const tile = expiry ? 'bg-amber-700' : 'bg-teal-700';
   const text = expiry ? 'text-amber-950' : 'text-teal-950';
   const arrow = expiry ? 'border-amber-200 text-amber-800' : 'border-teal-200 text-teal-800';
-  return <button type="button" aria-label={title} onClick={onClick}
-    className={'group flex min-h-24 w-full items-center gap-3 rounded-2xl border p-4 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 sm:min-h-28 sm:gap-4 sm:p-5 ' + card}>
+  return <button type="button" aria-label={title} aria-haspopup="dialog" onClick={onClick}
+    className={'group relative flex min-w-0 flex-col items-start gap-3 rounded-2xl border p-3 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 sm:min-h-28 sm:flex-row sm:items-center sm:gap-4 sm:p-5 ' + card}>
     <span aria-hidden="true" className={'grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-white sm:h-14 sm:w-14 ' + tile}><Icon size={27} strokeWidth={1.7}/></span>
     <span className={'min-w-0 flex-1 ' + text}><span className="block text-base font-bold leading-tight sm:text-lg">{title}</span>
       <span className="mt-1 block text-xs leading-relaxed sm:text-sm">{description}</span></span>
-    <span aria-hidden="true" className={'grid h-7 w-7 shrink-0 place-items-center rounded-full border bg-white/75 ' + arrow}>
+    <span aria-hidden="true" className={'absolute right-3 top-3 grid h-7 w-7 shrink-0 place-items-center rounded-full border bg-white/75 sm:static ' + arrow}>
       <ArrowRight size={15} className="transition-transform group-hover:translate-x-0.5"/>
     </span>
   </button>;
@@ -114,15 +114,13 @@ export default function PromotionExchangeHistory({readOnly = false, accountingEn
       <Button type="button" variant="outline" size="icon" className="h-11 w-11 shrink-0 rounded-xl" aria-label={t('Back', 'Retour')}
         onClick={() => onBack ? onBack() : navigate('/sales?tab=all')}><ArrowLeft size={18}/></Button>
       <h1 className="min-w-0 flex-1 text-xl font-bold leading-tight tracking-tight sm:text-2xl">{t('Dégustations & exchanges', 'Dégustations et échanges')}</h1>
-      {canSell && <Button type="button" variant="outline" size="sm" className="min-h-10 gap-1.5" aria-label={t('Record exchange', 'Enregistrer un échange')}
-        onClick={() => navigate('/sales/new?purpose=exchange')}><RotateCcw size={15} aria-hidden="true"/>{t('Record exchange', 'Enregistrer un échange')}</Button>}
     </header>
 
-    {canGive && <div className={'grid gap-3 ' + (canCollect ? 'sm:grid-cols-2' : '')}>
-      {canCollect && <ActionCard expiry title={t('Collect expired products', 'Collecter les produits périmés')}
-        description={t('Record the return and any packaging recovered.', 'Enregistrez le retour et les emballages récupérés.')}
+    {canGive && <div className={'grid gap-3 ' + (canCollect ? 'grid-cols-2' : '')}>
+      {canCollect && <ActionCard expiry title={ui('Collect Returns')}
+        description={t('Receive expired products and recover their packaging.', 'Réceptionnez les produits périmés et récupérez leurs emballages.')}
         onClick={() => openForm('return')}/>}
-      <ActionCard title={t('Issue Dégustation', 'Sortir des dégustations')}
+      <ActionCard title={ui('Issue Degustation')}
         description={t('Record samples given out from finished goods.', 'Enregistrez les produits finis offerts en dégustation.')}
         onClick={() => openForm('degustation')}/>
     </div>}
@@ -131,8 +129,12 @@ export default function PromotionExchangeHistory({readOnly = false, accountingEn
       <div className="space-y-4 border-b p-4 sm:p-5">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-lg font-bold tracking-tight">{t('History by customer', 'Historique par client')}</h2>
-          <Button type="button" variant="ghost" size="icon" className="h-10 w-10 shrink-0" disabled={!range || (!data && !error)}
-            aria-label={t('Refresh', 'Actualiser')} onClick={refresh}><RefreshCw size={16} aria-hidden="true"/></Button>
+          <div className="flex shrink-0 items-center gap-1">
+            {canSell && <Button type="button" variant="outline" size="sm" className="min-h-10 gap-1.5" aria-label={t('Record exchange', 'Enregistrer un échange')}
+              onClick={() => navigate('/sales/new?purpose=exchange')}><RotateCcw size={15} aria-hidden="true"/>{t('Record exchange', 'Enregistrer un échange')}</Button>}
+            <Button type="button" variant="ghost" size="icon" className="h-10 w-10 shrink-0" disabled={!range || (!data && !error)}
+              aria-label={t('Refresh', 'Actualiser')} onClick={refresh}><RefreshCw size={16} aria-hidden="true"/></Button>
+          </div>
         </div>
         <div className="flex flex-wrap items-end justify-between gap-2">
           <PromotionPeriodSelector value={period} onChange={changePeriod}/>

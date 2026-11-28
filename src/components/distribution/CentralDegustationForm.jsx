@@ -38,7 +38,7 @@ export default function CentralDegustationForm({onClose,onSaved,accountingEntry=
     try{const value=await invoke(pending.current);pending.current=null;onSaved(value.record);}catch(error){setSaveError(error.message);}finally{lock.current=false;setBusy(false);}
   }
   return <Dialog open onOpenChange={open=>{if(!open&&!busy)onClose();}}><DialogContent className="max-h-[92dvh] max-w-4xl overflow-y-auto" onEscapeKeyDown={event=>{if(busy)event.preventDefault();}} onPointerDownOutside={event=>{if(busy)event.preventDefault();}}>
-    <DialogHeader><DialogTitle>{ui('Issue Dégustation')}</DialogTitle><DialogDescription>{ui('Select the products given away. Company stock is reduced at its recorded production cost and posted to marketing expense.')}</DialogDescription></DialogHeader>
+    <DialogHeader><DialogTitle>{ui('Issue Degustation')}</DialogTitle><DialogDescription>{ui('Select the products given away. Company stock is reduced at its recorded production cost and posted to marketing expense.')}</DialogDescription></DialogHeader>
     {loading&&<p role="status">{ui('Checking company stock...')}</p>}
     {loadError&&<p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{uiMessage(loadError)} <Button variant="outline" disabled={busy||loading} onClick={()=>setReload(value=>value+1)}>{ui('Retry')}</Button></p>}
     {data&&<fieldset disabled={busy||loading||!!loadError||unresolved} className="space-y-4">

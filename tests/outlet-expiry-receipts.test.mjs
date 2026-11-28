@@ -188,6 +188,83 @@ test('partial returns of an indivisible carrying value use every cent of the ori
   assert.equal(available(await f.workspace('location:'+f.shop.id),'product-a'),0);
 });
 
+async function correctedCashSale(f,{cashReversalAccount='till-gl'}={}) {
+  const {s,eastDelivery:{order,invoice,journal:current}}=f;
+  const editId=crypto.randomUUID();
+  const currentLines=await s.JournalLine.filter({journal_id:current.id});
+  const oldLines=currentLines.map(({account_id,debit,credit,description,party_type,party_id})=>({
+    account_id:account_id==='receivable'?'till-gl':account_id,debit,credit,description,party_type,party_id,
+  }));
+  const post=(sourceDocumentType,sourceDocumentId,description,lines)=>postJournal(f.client.asServiceRole,{
+    entryDate:date,userId:user.id,sourceModule:'sales',sourceDocumentType,sourceDocumentId,description,lines,
+  });
+  // Rebuild a previously edited invoice. The posting API for new sales
+  // intentionally disallows a second invoice journal on an existing source.
+  const {journal:previous}=await post('Invoice','','Original cash sale',oldLines);
+  const {journal:reversal}=await post('PostedSaleEditReversal',editId,'Reverse incorrect cash posting',
+    oldLines.map(line=>({...line,account_id:line.account_id==='till-gl'?cashReversalAccount:line.account_id,
+      debit:line.credit,credit:line.debit,description:'Reverse incorrect cash posting: '+line.description})));
+  await s.JournalEntry.update(previous.id,{source_document_id:invoice.id,status:'reversed',reversed_by_journal:reversal.id});
+  await s.JournalEntry.update(reversal.id,{sale_edit_id:editId,reversal_of:previous.id});
+  await s.JournalEntry.update(current.id,{sale_edit_id:editId,previous_journal_id:previous.id});
+  const marker={version:1,revision:1,id:editId,date,reference:'Test receipt',reason:'Customer purchased on credit',
+    recorded_by:user.id,recorded_at:date+'T12:00:00Z',previous_journal_id:previous.id,journal_id:current.id,
+    reversal_journal_id:reversal.id,treasury_reversal_id:'test-cash-reversal',stock_layers:await s.StockMovement.filter({document_type:'SalesOrder',document_id:order.id})};
+  await s.Invoice.update(invoice.id,{posted_sale_edit:marker});
+  await s.SalesOrder.update(order.id,{posted_sale_edit:marker,sales_supply_journal_id:current.id});
+  const audit=await s.AuditLog.create({action:'edit_posted_sale',module:'sales',entity_type:'Invoice',entity_id:invoice.id,
+    user_id:user.id,result:{invoice_id:invoice.id,journal_id:current.id,reversal_journal_id:reversal.id}});
+  return {previous,reversal,current,marker,audit};
+}
+
+test('a cash-to-credit sale correction retains the proven delivery cost for a partial return with recovered cups',async()=>{
+  const f=await setup(),edit=await correctedCashSale(f);
+  const ws=await f.workspace('location:'+f.shop.id);
+  assert.equal(available(ws,'product-a'),7);
+  const before=await snapshot(f.s),{record}=await f.post(),after=await snapshot(f.s);
+  assert.equal(record.original_cost,450);
+  assert.equal(record.recovered_value,37.50);
+  assert.equal(record.expired_loss,412.50);
+  assert.ok(record.lines.flatMap(line=>line.cost_allocations).every(a=>a.journal_id===edit.current.id));
+  assert.equal(available(await f.workspace('location:'+f.shop.id),'product-a'),3);
+  for(const table of ['Invoice','InvoiceLine','SalesOrder','SalesOrderLine','CashCollection'])assert.deepEqual(after[table],before[table]);
+  for(const table of ['JournalEntry','JournalLine','StockMovement']){
+    assert.deepEqual(after[table].filter(row=>before[table].some(old=>old.id===row.id)),before[table]);
+  }
+  assert.equal((await f.post()).reused,true);
+  assert.deepEqual(await snapshot(f.s),after);
+});
+
+test('two active postings, an unlinked reversal or changed stock evidence cannot authorize a return',async()=>{
+  for(const damage of [
+    (f,e)=>f.s.JournalEntry.update(e.previous.id,{status:'posted',reversed_by_journal:''}),
+    (f,e)=>f.s.JournalEntry.update(e.reversal.id,{reversal_of:f.eastDelivery.invoice.id}),
+    (f,e)=>f.s.SalesOrder.update(f.eastDelivery.order.id,{posted_sale_edit:{...e.marker,journal_id:e.previous.id}}),
+    (f,e)=>f.s.AuditLog.update(e.audit.id,{result:{...e.audit.result,reversal_journal_id:e.current.id}}),
+    async(f,e)=>{
+      const posted_sale_edit={...e.marker,stock_layers:e.marker.stock_layers.map(layer=>({...layer,total_value:layer.total_value+1}))};
+      await f.s.Invoice.update(f.eastDelivery.invoice.id,{posted_sale_edit});
+      await f.s.SalesOrder.update(f.eastDelivery.order.id,{posted_sale_edit});
+    },
+  ]){
+    const f=await setup(),edit=await correctedCashSale(f);
+    await damage(f,edit);
+    const before=await snapshot(f.s);
+    assert.equal(available(await f.workspace('location:'+f.shop.id),'product-a'),0);
+    await assert.rejects(f.post());
+    assert.deepEqual(await snapshot(f.s),before);
+  }
+});
+
+test('a balanced sale-edit journal that credits the wrong cash account does not reverse the original entries',async()=>{
+  const f=await setup();
+  await correctedCashSale(f,{cashReversalAccount:'bank-gl'});
+  const before=await snapshot(f.s);
+  assert.equal(available(await f.workspace('location:'+f.shop.id),'product-a'),0);
+  await assert.rejects(f.post());
+  assert.deepEqual(await snapshot(f.s),before);
+});
+
 test('the same unit cannot be returned again after a prior shelf exchange collected it',async()=>{
   const f=await setup(),r=await f.s.SpoilageRecord.create({customer_id:'customer-a',location_id:f.shop.id,record_type:'field_expired_return',
     reported_date:date,product_id:'product-a',quantity:5,collection_warehouse_id:'returns',status:'written_off'});
@@ -202,6 +279,7 @@ test('the same unit cannot be returned again after a prior shelf exchange collec
 test('missing, unreconciled or reversed original sale cost cannot be replaced with the current item cost, selling price or another outlet’s journal',async()=>{
   for(const damage of [
     f=>f.s.StockMovement.deleteMany({document_id:f.eastDelivery.order.id,product_id:'product-a'}),
+    async f=>{const [issue]=await f.s.StockMovement.filter({document_id:f.eastDelivery.order.id,product_id:'product-a'});await f.s.StockMovement.update(issue.id,{quantity:issue.quantity-1});},
     f=>f.s.JournalEntry.update(f.eastDelivery.journal.id,{status:'reversed',reversed_by_journal:'reversal'}),
     async f=>{const line=(await f.s.InvoiceLine.filter({invoice_id:f.eastDelivery.invoice.id,product_id:'product-a'}))[0];await f.s.InvoiceLine.update(line.id,{cogs_total:400});},
     f=>f.s.Product.update(f.cup.id,{current_cost:999,standard_cost:999}),

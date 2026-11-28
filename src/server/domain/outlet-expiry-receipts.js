@@ -137,17 +137,20 @@ export async function recordOutletExpiryReceipt(client,user,body) {
   if(!p||!Number.isFinite(Number(p.available_quantity))||row.quantity>Number(p.available_quantity))throw fail(p?.cost_issue||'The return exceeds the available finished goods recorded for this sales point.');
   return {product_id:p.id,product_name:p.name,unit:p.unit,quantity:row.quantity,recovered:recoveredPackages(row,p,accountById,treasury)};
  });
- // Only the original sale's cost can be reclassified. Crediting finished goods
- // here would deduct the same inventory a second time.
+ // Finished goods were released on the original sale or exchange. Move that
+ // carrying value from the account charged at issue; only new packaging enters stock.
  const costs=await allocateOutletExpiryCosts(s,point,date,lines,selection.costs);
- const credits=new Map(),debits=new Map();let original=0,recovery=0;
+ const saleCredits=new Map(),replacementCredits=new Map(),debits=new Map();let original=0,recovery=0;
  for(const line of lines){
   const allocated=costs.get(line.product_id);
   if(!Array.isArray(allocated)||!allocated.length)throw fail('Reconcile the original posted sale cost before recording this return.');
   let qty=0,cost=0,packaging=0;
   for(const layer of allocated){
-   if(!layer.source_id||!layer.source_type||!layer.journal_id||!Number.isFinite(Number(layer.quantity))||Number(layer.quantity)<=0||!postingAccount(accountById.get(layer.cogs_account_id),treasury,'direct_material_cogs'))throw fail('Reconcile the original posted cost of goods sold account and stock issues.');
-   const cents=journalCents(layer.value);qty+=Number(layer.quantity);cost=sum(cost,cents);increment(credits,layer.cogs_account_id,cents);
+   const replacement=layer.source_type==='SpoilageRecord' && layer.basis_kind==='replacement';
+   const account=accountById.get(replacement?layer.basis_account_id:layer.cogs_account_id);
+   const postingRule=replacement && account?.account_type!=='cogs'?'customer_replacement_expense':'direct_material_cogs';
+   if(!layer.source_id||!layer.journal_id||(!replacement&&!['SalesOrder','FieldSale'].includes(layer.source_type))||!Number.isFinite(Number(layer.quantity))||Number(layer.quantity)<=0||!postingAccount(account,treasury,postingRule))throw fail('Reconcile the original delivery journal and stock issue before collecting this return.');
+   const cents=journalCents(layer.value);qty+=Number(layer.quantity);cost=sum(cost,cents);increment(replacement?replacementCredits:saleCredits,account.id,cents);
   }
   if(Math.abs(qty-line.quantity)>0.000001||cost<=0)throw fail('Reconcile the original posted sale cost before recording this return.');
   for(const pkg of line.recovered){const cents=journalCents(pkg.value);packaging=sum(packaging,cents);increment(debits,pkg.inventory_account_id,cents);}
@@ -161,7 +164,8 @@ export async function recordOutletExpiryReceipt(client,user,body) {
  const journalLines=[
   ...(loss?[{account_id:lossAccount.id,debit:loss/100,credit:0,description:'Expired Loss: original cost less usable packaging'}]:[]),
   ...[...debits].map(([account_id,value])=>({account_id,debit:value/100,credit:0,description:'Usable packaging recovered at the sales point'})),
-  ...[...credits].map(([account_id,value])=>({account_id,credit:value/100,debit:0,description:'Reclassification of original cost of goods sold'})),
+  ...[...saleCredits].map(([account_id,value])=>({account_id,credit:value/100,debit:0,description:'Reclassification of original cost of goods sold'})),
+  ...[...replacementCredits].map(([account_id,value])=>({account_id,credit:value/100,debit:0,description:'Reclassification of original replacement cost'})),
  ];
  const reference=request.reference||id.slice(0,16).toUpperCase();
  const {journal,reused}=await postJournal(svc,{entryDate:date,description:('Expired products collected: '+point.name+' / '+reference).slice(0,900),sourceModule,sourceDocumentType:documentType,sourceDocumentId:id,lines:journalLines,userId:user.id});

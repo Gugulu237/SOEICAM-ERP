@@ -26,4 +26,4 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - run: node --test --test-concurrency=2 tests/outlet-expiry*.test.mjs tests/accountant-stock*.test.mjs tests/central-degustation*.test.mjs tests/outlet-retail.test.mjs tests/outlet-daily.test.mjs tests/sale-reversals.test.mjs tests/degustation-appropriation-rounding.test.mjs
+      - run: node --test --test-concurrency=2 tests/outlet-expiry*.test.mjs tests/accountant-stock*.test.mjs tests/central-degustation*.test.mjs tests/outlet-retail.test.mjs tests/outlet-daily.test.mjs tests/outlet-stock-replacement-products.test.mjs tests/sales-menu-ui.test.mjs tests/sale-reversals.test.mjs tests/degustation-appropriation-rounding.test.mjs
