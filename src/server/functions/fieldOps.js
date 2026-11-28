@@ -1,6 +1,9 @@
 import {employeeStockAction,EMPLOYEE_STOCK_ACTIONS} from '../domain/employee-stock.js';
 import {centralInventoryMode} from '../domain/centralized-inventory-policy.js';
 import {centralDegustationAction,CENTRAL_DEGUSTATION_ACTIONS} from '../domain/central-degustation.js';
+import {outletExpiryWorkspace} from '../domain/outlet-expiry-workspace.js';
+import {recordOutletExpiryReceipt} from '../domain/outlet-expiry-receipts.js';
+import {accountantStockRegister} from '../domain/accountant-stock-register.js';
 import {customerCommissionAction,CUSTOMER_COMMISSION_ACTIONS} from '../domain/customer-commission-report.js';
 import {unsoldStockReturnAction,UNSOLD_RETURN_ACTIONS} from '../domain/unsold-stock-returns.js';
 import {approvalHistory} from '../domain/approval-history.js';
@@ -168,6 +171,9 @@ export default async function (req) {
     const inActions = (actions) => actions.includes(action);
     const selectFeature=async(module,actorRole)=>{if(base44.auth.forFeature){base44=base44.auth.forFeature(module,actorRole,action);user=await base44.auth.me();}};
     if(CENTRAL_DEGUSTATION_ACTIONS.includes(action))return Response.json(await centralDegustationAction(base44,user,body));
+    if(action==='outletExpiryWorkspace')return Response.json(await outletExpiryWorkspace(base44,user,body));
+    if(action==='recordOutletExpiryReceipt')return Response.json(await recordOutletExpiryReceipt(base44,user,body));
+    if(action==='accountantStockRegister')return Response.json(await accountantStockRegister(base44,user,body));
     if(CUSTOMER_COMMISSION_ACTIONS.includes(action))return Response.json(await customerCommissionAction(base44,user,body));
     // Report-only Supply Chain grants use sales_reports, without opening the
     // agent's operational Commercial module. The report handler checks both.

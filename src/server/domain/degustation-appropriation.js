@@ -3,6 +3,7 @@ import {requireActiveContext,forbidden} from '../access.js';
 import {principalRole} from './roles.js';
 import {assertModule} from './role-catalogue.js';
 import {readRecords} from './commercial-workspace.js';
+import {assertNoOutletExpiryAllocation} from './outlet-expiry-dependencies.js';
 import {stockStaff,eligibleStockRecipient,validEmployeeStockLocation} from './employee-custody.js';
 import {dispatchReconciliationData} from './dispatch-operations.js';
 import {finishedProduct} from './commercial-rules.js';
@@ -176,6 +177,8 @@ async function plan(stores,t,selection){
  // Historical sale products can have zero physical balance after being sold.
  for(const line of t.DispatchLine.filter(row=>row.dispatch_id===dispatch.id)){const product=t.Product.find(row=>row.id===line.product_id);if(!product)throw fail('Reconcile missing products on the original delivery manifest.');if(!inventoryByProduct.has(product.id))inventoryByProduct.set(product.id,inventoryAccount(t,product));}
  const proof=sourceProof(t,dispatch,balances,inventoryByProduct),credits=new Map();let totalQuantity=0,totalValue=0;
+ const repricedIssues=(proof.rounding?.lots||[]).filter(row=>row.cogs_adjustment).flatMap(row=>row.issue_movement_ids);
+ if(repricedIssues.length)assertNoOutletExpiryAllocation(t.SpoilageRecord,{movementIds:repricedIssues});
  // A historical quantity-times-rounded-unit-cost cache is not the ledger.
  // Preserve that cache in the audit and expense only the original receipt
  // value less the independently verified original sales cost releases.

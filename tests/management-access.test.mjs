@@ -18,7 +18,8 @@ test('management defaults include Sales, Accounting and Expenses; a later explic
   assert.ok(legacy.roles.production_manager.modules.includes('accounting'));
   const profile=validateRoleProfile({...catalogue.roles.production_manager,key:'production_manager',category:'Management',modules:['manufacturing']});
   assert.deepEqual(catalogueFromStored({roles:{production_manager:profile}}).roles.production_manager.modules,['manufacturing']);
-  assert.ok(!catalogue.roles.warehouse_manager.modules.includes('accounting'));
+  // The historic warehouse_manager key now identifies the Accountant.
+  assert.ok(catalogue.roles.warehouse_manager.modules.includes('accounting'));
 });
 
 test('management navigation exposes reporting and expense requests without journal entry or sales-entry routes',()=>{

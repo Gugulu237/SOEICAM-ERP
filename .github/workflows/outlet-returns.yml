@@ -1,0 +1,29 @@
+name: Accountant outlet returns and tastings
+on:
+  pull_request:
+    paths:
+      - 'src/server/**'
+      - 'src/components/accounting/**'
+      - 'src/components/inventory/OutletExpiryReceiptForm.jsx'
+      - 'src/components/distribution/CentralDegustationForm.jsx'
+      - 'src/lib/outlet-expiry*'
+      - 'src/lib/accountant-stock*'
+      - 'tests/*outlet*.test.mjs'
+      - 'tests/accountant-stock*.test.mjs'
+      - '.github/workflows/outlet-returns.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: node --test --test-concurrency=2 tests/outlet-expiry*.test.mjs tests/accountant-stock*.test.mjs tests/central-degustation*.test.mjs tests/outlet-retail.test.mjs tests/outlet-daily.test.mjs tests/sale-reversals.test.mjs tests/degustation-appropriation-rounding.test.mjs

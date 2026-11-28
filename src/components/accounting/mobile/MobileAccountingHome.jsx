@@ -7,6 +7,7 @@ import {formatXAF} from '@/lib/formatters';
 import {businessDate} from '@/lib/business-date';
 import {canOpenFieldPath} from '@/lib/permissions';
 import {permitsWorkspace} from '@/lib/workspace-navigation';
+import {canRecordAccountantStock} from '@/lib/accountant-stock-access';
 import {canAdjustInventory} from '@/lib/inventory-adjustment-access';
 import {loadMobileAccountingSummary} from '../loadMobileAccountingSummary';
 import {recurringExpenseRequest} from '@/lib/recurring-expense-client';
@@ -26,7 +27,7 @@ export default function MobileAccountingHome({preview=false}){
   useEffect(()=>{if(!cashEnabled)return;let active=true;setCash({data:null,error:''});loadCashConfirmations({principalRole,role,employee,allowedModules},{date:today}).then(value=>{if(active)setCash({data:value,error:''});}).catch(cause=>{if(active)setCash({data:null,error:cause.message});});return()=>{active=false;};},[version,cashEnabled,today,principalRole,role,employee,allowedModules]);
   const reviewCharges=chargesEnabled?(charges?.rows||[]).filter(r=>r.status==='pending'||r.balance>0):[],cashRows=cashEnabled?cash.data?.rows||[]:[];
   const money=v=>v==null?'—':formatXAF(v);
-  const links=[...(canAdjust?[["Quantity adjustments",'/accounting/inventory?view=adjustments',ClipboardCheck]]:[]),['Financial Statements','/accounting/statements',BarChart3],['Chart of Accounts','/accounting?tab=accounts',BookOpen],['Journal Entries','/accounting?tab=journals',NotebookPen],['Expenses','/expenses',Wallet],['Fixed Assets','/accounting/assets',Building2],['Recurring expenses','/accounting/recurring-expenses',CalendarClock]];
+  const links=[...(canRecordAccountantStock(principalRole||role,employee,allowedModules)?[['Expired returns & dégustations','/accounting/recovery',ClipboardCheck]]:[]),...(canAdjust?[["Quantity adjustments",'/accounting/inventory?view=adjustments',ClipboardCheck]]:[]),['Financial Statements','/accounting/statements',BarChart3],['Chart of Accounts','/accounting?tab=accounts',BookOpen],['Journal Entries','/accounting?tab=journals',NotebookPen],['Expenses','/expenses',Wallet],['Fixed Assets','/accounting/assets',Building2],['Recurring expenses','/accounting/recurring-expenses',CalendarClock]];
   return <div data-sleek-accounting-home className="space-y-5">
     <header className="flex items-center gap-3"><Link to="/" aria-label={ui('Return to your dashboard')} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border bg-white"><ArrowLeft size={20}/></Link><div className="min-w-0 flex-1"><h1 className="text-xl font-bold">{ui('Accounting')}</h1><p className="mt-1 text-xs capitalize text-muted-foreground">SOEICAM · {month}</p></div><Button variant="outline" className="min-h-10 max-w-28 gap-1 rounded-lg px-2 text-xs capitalize" aria-label={ui('Refresh')} onClick={()=>setVersion(v=>v+1)}><span className="truncate">{new Date(today+'T12:00:00').toLocaleDateString(getLocale(),{month:'long'})}</span><RefreshCw size={13} className="shrink-0"/></Button></header>
     {financeEnabled&&error&&<p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{uiMessage(error)}</p>}

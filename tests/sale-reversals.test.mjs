@@ -293,3 +293,12 @@ test('Commercial sales, product quantities and commission estimates recognize co
 test('the sales report flags missing reversal journals instead of accepting an unproven negative sale',async()=>{
  const f=await setup(),result=await f.reverse();await f.s.JournalEntry.deleteMany({id:result.reversal.journal_id});const report=await companySalesAction(f.client,gm,{from:date,to:date});assert.equal(report.unverified_documents,1);assert.equal(report.rows.length,0);
 });
+
+test('an expiry allocation prevents reversing the same cost or restoring the expired goods to stock',async()=>{
+ const f=await setup(),invoice=await f.s.Invoice.get(f.input.invoiceId),preview=await f.preview();
+ await f.s.SpoilageRecord.create({record_type:'outlet_expiry_receipt',status:'written_off',product_id:'product-a',receipt_reference:'LOSS-80',cost_allocations:[{source_type:'SalesOrder',source_id:f.order.id,journal_id:invoice.journal_id,quantity:1,value:200}]});
+ const before=await f.s.JournalEntry.list();
+ await assert.rejects(f.preview(),/Reconcile outlet expiry receipt LOSS-80/);
+ await assert.rejects(saleReversalAction(f.client,gm,{action:'reverseSale',...f.input,reviewToken:preview.reviewToken,reason:'Receipt correction',stockDisposition:'return_stock',warehouseId:'factory',confirmed:true}),/Reconcile outlet expiry receipt LOSS-80/);
+ assert.deepEqual(await f.s.JournalEntry.list(),before);
+});
