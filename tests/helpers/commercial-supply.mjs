@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { businessDate } from '../../src/lib/business-date.js';
+import {bindFixtureSaleSlips, fixtureSaleSlip, fixtureSaleSlipFiles} from './sale-slip.mjs';
 
 export const staff = { id: 'agent-a', user_id: 'login-a', full_name: 'Agent A', role: 'commercial', status: 'active' };
 export const driver = { id: 'driver-a', full_name: 'Driver A', role: 'driver', status: 'active' };
@@ -12,7 +13,8 @@ export const run = { id: 'run-a', dispatch_number: 'RUN-A', dispatch_date: date,
 export const request = body => new Request('http://localhost/offline', { method: 'POST', body: JSON.stringify(body) });
 export const validSupply = (changes = {}) => ({ action: 'saveSale', submit: true, customerId: 'customer-a', transactionDate: date,
   dispatchId: run.id, paymentType: 'cash', amountCollected: 400, paymentTermsDays: 0,
-  receiptFileUris: ['private/fixture.jpg'], receiptReference: 'TEST', idempotencyKey: crypto.randomUUID(),
+  ...(changes.paymentType === 'exchange' ? {receiptFileUris:['private/fixture.jpg'],receiptReference:'TEST'} : {receiptFileUris:fixtureSaleSlip(user.id)}),
+  idempotencyKey: crypto.randomUUID(),
   lines: [{ product_id: 'product-a', quantity: 2, unit_price: 500 }], ...changes });
 
 export function matches(row, query) {
@@ -56,7 +58,7 @@ export function fixtureRows() {
 }
 
 export const receiptValidator = async uris => {
-  if (!Array.isArray(uris) || !uris.length || uris.some(uri => uri !== 'private/fixture.jpg')) throw Error('Upload a valid private receipt photograph');
+  if (!Array.isArray(uris) || !uris.length || uris.some(uri => uri !== 'private/fixture.jpg')) fixtureSaleSlipFiles(uris);
   return uris;
 };
 
@@ -85,7 +87,7 @@ export function fixture() {
   }));
   const client = { entities: { Employee: { filter: async () => [tables.Employee[0]] } },
     asServiceRole: { entities }, auth: { me: async () => user }, validateReceiptPhotos: receiptValidator };
-  return { client, tables };
+  return { client:bindFixtureSaleSlips(client), tables };
 }
 
 let handlerPromise;

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {fixtureSaleSlip} from './helpers/sale-slip.mjs';
 import assert from 'node:assert/strict';
 import {fixture,date} from './helpers/cashier.mjs';
 import {staff,driver,user} from './helpers/commercial-supply.mjs';
@@ -21,7 +22,10 @@ async function setup(){
     if(!value.id)return create(value);
     const row={...structuredClone(value),audit_source:'server_verified'};f.rows.AuditLog.push(row);return structuredClone(row);
   };
-  const result=await salesOrderAction(f.client,admin,{action:'recordSuppliedOrder',requestKey:crypto.randomUUID(),receiptReference:'RCPT-ADMIN',sourceType:'issued',dispatchId:'run-a',sellerId:staff.id,customerId:'customer-a',date,paymentType:'cash',expectedTotal:1000,lines:[{product_id:'product-a',quantity:2,unit_price:500,discount_pct:0}]});
+  const originalActor=f.client.auth.me;
+  f.client.auth.me=async()=>admin;
+  const result=await salesOrderAction(f.client,admin,{action:'recordSuppliedOrder',requestKey:crypto.randomUUID(),receiptFileUris:fixtureSaleSlip(admin.id),sourceType:'issued',dispatchId:'run-a',sellerId:staff.id,customerId:'customer-a',date,paymentType:'cash',expectedTotal:1000,lines:[{product_id:'product-a',quantity:2,unit_price:500,discount_pct:0}]});
+  f.client.auth.me=originalActor;
   f.client.entities.Employee.filter=async()=>[f.rows.Employee.find(employee=>employee.id===staff.id)];
   return {...f,result};
 }

@@ -3,7 +3,7 @@ import {loadInvoiceDocument} from './sales-invoices.js';
 
 const notFound = () => Object.assign(Error('Invoice not found.'), {status: 404});
 
-export async function customerInvoicePrintDocument(client, customerId, invoiceId, {original=false}={}) {
+export async function customerInvoicePrintDocument(client, customerId, invoiceId, {original=false,staffDetail=false}={}) {
   client.auth.assertModule('customers');
 
   // These reads use the same authenticated entity scope as the invoice history.
@@ -21,7 +21,8 @@ export async function customerInvoicePrintDocument(client, customerId, invoiceId
     if (!billedThroughHeadquarters && !billedToDirectBranch) throw notFound();
   }
 
-  const document = await loadInvoiceDocument(client.asServiceRole.entities, invoiceId, invoice, {original});
+  const reviewer = staffDetail ? {user:await client.auth.me(), employee:await client.auth.staff()} : undefined;
+  const document = await loadInvoiceDocument(client.asServiceRole.entities, invoiceId, invoice, {original,reviewer});
   if (!document.accounting_verified) {
     throw Object.assign(Error('The original invoice journal is missing, reversed or does not match this sale. Accounting review is required before printing or sharing an issued invoice.'), {status: 409});
   }

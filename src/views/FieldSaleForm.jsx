@@ -36,6 +36,7 @@ import { validateSaleReplacements,validateReplacementDeclaration } from '@/lib/s
 import SaleReversalDialog from '@/components/sales/SaleReversalDialog';
 import {ReversedSaleGuidance} from '@/components/sales/SaleCorrectionChooser';
 import OutletReplacementPanel from '@/components/sales/OutletReplacementPanel';
+import SaleSlipPhotos from '@/components/sales/SaleSlipPhotos';
 import SaleReplacements from '@/components/field/SaleReplacements';
 import MobileInfo from '@/components/shared/MobileInfo';
 import { businessDate } from '@/lib/business-date';
@@ -224,7 +225,7 @@ export default function FieldSaleForm({ embedded = false, commercialId: selected
         dispatchId: form.dispatch_id || undefined,
         customerId: form.customer_id, locationId: form.location_id || undefined, transactionDate: form.transaction_date,
         paymentType: exchangeOnly?'exchange':form.payment_type, amountCollected: exchangeOnly?0:form.amount_collected, collectionDate: form.transaction_date,
-        paymentTermsDays: form.payment_terms_days, notes: form.notes, receiptReference: form.receipt_reference.trim(),
+        paymentTermsDays: form.payment_terms_days, notes: form.notes, ...(exchangeOnly ? { receiptReference: form.receipt_reference.trim() } : {}),
         receiptFileUris: form.receipt_file_uris,
         stockReplacements: form.stock_replacements,
         replacementsDeclared:form.replacements_declared,
@@ -248,6 +249,7 @@ export default function FieldSaleForm({ embedded = false, commercialId: selected
 
   return <div className="mx-auto w-full min-w-0 max-w-3xl pb-8">
     <ExchangePackagingNotice record={sale}/>
+    {locked && sale && <SaleSlipPhotos fileUris={sale.receipt_file_uris} reference={sale.receipt_reference} />}
     <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0">
         <div data-page-heading className="flex min-w-0 items-start gap-2"><PageBackButton onClick={back} disabled={busy} label={ui('My field sales')}/><div className="flex min-w-0 flex-wrap items-center gap-2 self-center"><h1 className="break-words text-2xl font-bold tracking-tight text-slate-900">{sale ? sale.sale_number : ui("Record sale / supply")}</h1><span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-800">{ui("Field POS")}</span>{sale && <StatusPill map={SALE_STATUS} value={sale.status} />}</div></div>
@@ -258,7 +260,7 @@ export default function FieldSaleForm({ embedded = false, commercialId: selected
     <Dialog open={registerOpen} onOpenChange={(open) => { if (!registrationBusy) setRegisterOpen(open); }}><DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto" onPointerDownOutside={(e) => e.preventDefault()}><DialogHeader><DialogTitle>{ui("Register a field customer")}</DialogTitle></DialogHeader>
       {registerOpen && <FieldCustomerRegistration commercialId={commercialId} onBusyChange={setRegistrationBusy} onCancel={() => setRegisterOpen(false)} onSaved={(customer) => {
         setCustomers((rows) => [customer, ...rows.filter((c) => c.id !== customer.id)]);
-        set({ customer_id: customer.id, location_id: '',stock_replacements:[],replacements_declared:null }); setRegisterOpen(false);
+        set({ customer_id: customer.id, location_id: '',receipt_file_uris:[],stock_replacements:[],replacements_declared:null }); setRegisterOpen(false);
         toast({ title: 'Customer registered', description: 'This customer and delivery location are now traced to your employee account.' });
       }} />}
     </DialogContent></Dialog>
@@ -293,7 +295,7 @@ export default function FieldSaleForm({ embedded = false, commercialId: selected
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4"><h2 className="flex items-center gap-2 font-semibold"><ShoppingBag size={18} />{ui("Current sale")}</h2><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-600">{form.lines.length}{ui(" products")}</span></div>
         <div className="space-y-5 p-4 sm:p-5">
           {(!wizard||step==='customer')&&<>
-          <CustomerPicker customers={customers} value={form.customer_id} fallbackName={sale?.customer_name} disabled={disabled} onChange={(value) => { set({ customer_id: value, location_id: '',...(value!==form.customer_id?{stock_replacements:[],replacements_declared:null}:{}) }); if (value === form.customer_id && outletError) setOutletRetry((n) => n + 1); }} />
+          <CustomerPicker customers={customers} value={form.customer_id} fallbackName={sale?.customer_name} disabled={disabled} onChange={(value) => { set({ customer_id: value, location_id: '',...(value!==form.customer_id?{receipt_file_uris:[],stock_replacements:[],replacements_declared:null}:{}) }); if (value === form.customer_id && outletError) setOutletRetry((n) => n + 1); }} />
           <Button type="button" variant="outline" className="w-full" disabled={disabled} onClick={() => setRegisterOpen(true)}>{ui("+ Register a new customer")}</Button>
           {!locked && <p className="-mt-3 text-[11px] leading-5 text-slate-500">{ui("Customers you register remain linked to you for follow-up and acquisition goals.")}</p>}
           {form.customer_id && <CustomerMapLinks customer={outlets.find((o) => o.id === form.location_id) || customers.find((c) => c.id === form.customer_id)} />}
@@ -316,10 +318,10 @@ export default function FieldSaleForm({ embedded = false, commercialId: selected
           {!exchangeOnly&&form.payment_type === 'credit' && <div><Label htmlFor="pos-terms" className="text-xs">{ui("Payment terms (days)")}</Label><Input id="pos-terms" type="number" min="0" step="1" inputMode="numeric" disabled={disabled} value={form.payment_terms_days} onChange={(e) => set({ payment_terms_days: e.target.value })} placeholder={ui("Customer's agreed terms")} /><p className="mt-1 text-[11px] text-slate-500">{ui("No cash collected. The full supply total is recorded as customer credit.")}</p></div>}
           {!locked && !exchangeOnly && form.payment_type && <SaleBillingPreview customerName={customers.find(c=>c.id===form.customer_id)?.business_name} amountDue={due}/>}
           {form.payment_type && due !== 0 && (locked || due < 0) && <div className={`flex justify-between rounded-lg p-3 text-sm ${due > 0 ? 'bg-slate-50 text-slate-800' : 'bg-red-50 text-red-700'}`}><span>{ui("Customer balance due")}</span><strong>{formatXAF(due)}</strong></div>}
-          <details className="rounded-xl border border-slate-200 p-3" open><summary className="min-h-8 cursor-pointer text-sm font-semibold">{ui("Receipt & notes ")}{form.receipt_file_uris.length > 0 && `(${form.receipt_file_uris.length} attached)`}</summary><div className="mt-3 space-y-4"><ReceiptUploader fileUris={form.receipt_file_uris} onChange={(uris) => set({ receipt_file_uris: uris })} reference={form.receipt_reference} onReferenceChange={(value) => set({ receipt_reference: value })} disabled={disabled} onBusyChange={setUploading} /><div><Label htmlFor="pos-notes" className="text-xs">{ui("Notes")}</Label><Textarea id="pos-notes" rows={2} disabled={disabled} value={form.notes} onChange={(e) => set({ notes: e.target.value })} placeholder={ui("Delivery instructions or comments")} /></div></div></details>
+          <details className="rounded-xl border border-slate-200 p-3" open><summary className="min-h-8 cursor-pointer text-sm font-semibold">{ui("Receipt & notes ")}{form.receipt_file_uris.length > 0 && `(${form.receipt_file_uris.length} attached)`}</summary><div className="mt-3 space-y-4">{!locked && <ReceiptUploader purpose={exchangeOnly ? 'sale' : 'sale-slip'} fileUris={form.receipt_file_uris} onChange={(uris) => set({ receipt_file_uris: uris })} reference={form.receipt_reference} onReferenceChange={(value) => set({ receipt_reference: value })} disabled={disabled} onBusyChange={setUploading} />}<div><Label htmlFor="pos-notes" className="text-xs">{ui("Notes")}</Label><Textarea id="pos-notes" rows={2} disabled={disabled} value={form.notes} onChange={(e) => set({ notes: e.target.value })} placeholder={ui("Delivery instructions or comments")} /></div></div></details>
           {!locked && <><MobileInfo title={ui("Recording this sale")} desktopClassName="text-xs leading-relaxed text-slate-500"><p>{ui("Recording this supply posts the sale and reduces your delivery stock immediately. Exact quantities, a cash or credit declaration and a receipt photo are required.")}</p></MobileInfo>
             {(saveError || (form.lines.length > 0 && validation)) && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{uiMessage(saveError || validation)}</p>}
-            <div className="grid grid-cols-1 gap-2"><Button variant="outline" className="h-12" disabled={busy || uploading || Boolean(validation)} onClick={() => save(false)}>{ui("Save draft")}</Button><Button className="order-first h-12 w-full bg-primary font-semibold text-primary-foreground hover:bg-primary/90" disabled={busy || uploading || runLoading || Boolean(validation)} onClick={() => save(true)}>{busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}{uploading ? ui("Uploading…") : busy ? ui("Saving…") : ui(exchangeOnly?'Record exchange':'Record supply')}{!busy && !uploading && <ArrowRight size={16} className="ml-2" />}</Button></div></>}
+            <div className="grid grid-cols-1 gap-2"><Button variant="outline" className="h-12" disabled={busy || uploading || Boolean(validation)} onClick={() => save(false)}>{ui("Save draft")}</Button><Button className="order-first h-12 w-full bg-primary font-semibold text-primary-foreground hover:bg-primary/90" disabled={busy || uploading || runLoading || !form.receipt_file_uris.length || Boolean(validation)} onClick={() => save(true)}>{busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}{uploading ? ui("Uploading…") : busy ? ui("Saving…") : ui(exchangeOnly?'Record exchange':'Record supply')}{!busy && !uploading && <ArrowRight size={16} className="ml-2" />}</Button></div></>}
           </>}
         </div>
       </section>

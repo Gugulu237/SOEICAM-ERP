@@ -10,12 +10,13 @@ async function bundle(){
     b.onResolve({filter:/^react$/},a=>(/(?:SalesOrderForm|SaleReplacements|MobileSaleFlow|CashSaleDepositSelect)\.jsx$/.test(a.importer))?{path:'hooks',namespace:'fixture'}:undefined);
     b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:"import React from "+JSON.stringify(require.resolve('react'))+";export default {...React,createElement:(tag,props,...children)=>{globalThis.__suppliedOrderUI.capture(tag,props,children);return React.createElement(tag,props,...children);}};export const useState=v=>globalThis.__suppliedOrderUI.state('form',v),useRef=v=>globalThis.__suppliedOrderUI.ref('form',v),useMemo=fn=>fn(),useEffect=(f,d)=>globalThis.__suppliedOrderUI.effect('form',f,d);",resolveDir:process.cwd()}));
     const mocks={
+      '@/components/field/ReceiptUploader':"export default function Slip(props){globalThis.__suppliedOrderUI.slip=props;return null;}",
       '@/components/sales/SaleStockPicker':"import React from 'react';export const vehicleSaleLabel=r=>r.vehicle_registration||r.vehicle_name||r.dispatch_number;export default function Picker(p){globalThis.__suppliedOrderUI.sourcePicker=p;return React.createElement('button',{'aria-label':'Stock source',onClick:()=>p.onOpenChange(true)},p.options.find(o=>o.id===p.value)?.label||p.fallbackLabel);}",
       '@/hooks/usePhoneLayout':"export const usePhoneLayout=()=>!!globalThis.__suppliedOrderUI.phone;",
       '@/components/field/CustomerPicker':"import React from 'react';export default function Picker(p){globalThis.__suppliedOrderUI.customerPicker=p;const props={'aria-label':'Customer',value:p.value,onChange:e=>p.onChange(e.target.value)};globalThis.__suppliedOrderUI.capture('select',props,[]);return React.createElement('select',props,p.customers.map(c=>React.createElement('option',{key:c.id,value:c.id},c.business_name)));}",
       '@/components/sales/SaleProductPicker':"export default function Picker(p){if(p.purpose==='replacement')globalThis.__suppliedOrderUI.replacementPicker=p;else globalThis.__suppliedOrderUI.productPicker=p;return null;}",
       '@/api/erpClient':"export const erp=new Proxy({},{get:(_,k)=>globalThis.__suppliedOrderUI.client[k]});",
-      '@/lib/field-ops':"export const invokeFieldOps=body=>globalThis.__suppliedOrderUI.invoke(body);",
+      '@/lib/field-ops':"export const invokeFieldOps=body=>globalThis.__suppliedOrderUI.invoke(body);export const receiptUrl=async uri=>uri;",
       '@/lib/router':"export const useParams=()=>({id:globalThis.__suppliedOrderUI.routeId});export const useNavigate=()=>path=>globalThis.__suppliedOrderUI.navigation.push(path);export const useBack=()=>()=>{};",
       '@/components/ui/use-toast':"export const useToast=()=>({toast:()=>{}});",
       '@/components/shared/LearnMore':"export default ()=>null;",
@@ -41,7 +42,8 @@ function setup(render,workspace=options,stockData=stock){
 async function selectCustomer(f){if(f.r.phone){f.control('Search customers').onChange({target:{value:'Customer'}});f.paint();f.r.buttons.find(b=>b['aria-label']==='Choose customer Customer').onClick();}else f.control('Customer').onChange({target:{value:'customer'}});for(let i=0;i<3;i++){f.paint();await f.r.flush();}f.paint();}
 async function productsStep(f){await selectCustomer(f);return f.paint();}
 function quantity(f,value){f.r.productPicker.onQuantityChange(f.r.productPicker.products[0],value);return f.paint();}
-function reviewStep(f,reference='RCPT-001'){f.button('No replacements').onClick();f.paint();f.button('Review sale').onClick();f.paint();if(reference!==null){f.control('Receipt reference number').onChange({target:{value:reference}});f.paint();}}
+function attachSlip(f,id){assert.equal(f.r.slip.purpose,'sale-slip');f.r.slip.onChange(['private/'+id]);f.paint();}
+function reviewStep(f,photo='slip-001'){f.button('No replacements').onClick();f.paint();f.button('Review sale').onClick();f.paint();if(photo!==null)attachSlip(f,photo);}
 
 for(const device of ['tablet','desktop'])test(device+' uses two stages, one product chooser, signed-in seller and mandatory receipt without premature posting',async()=>{
   const {render}=await bundle(),f=setup(render,{...options,defaultSource:'company',currentSeller:{id:'seller',name:'Salesperson A'}});f.r.phone=device==='phone';
@@ -56,14 +58,14 @@ for(const device of ['tablet','desktop'])test(device+' uses two stages, one prod
     quantity(f,'6');assert.equal(f.control('Qty 1').value,'6');assert.equal(f.control('Qty 2'),undefined);
     f.r.productPicker.onOpenChange(false);f.paint();reviewStep(f,null);assert.match(f.paint(),/Step 2 of 2/);
     assert.equal(f.calls.filter(c=>c.action==='recordSuppliedOrder').length,0);
-    await f.button('Record sale & deduct stock').onClick();assert.match(f.paint(),/reference number of the receipt/);assert.equal(f.calls.filter(c=>c.action==='recordSuppliedOrder').length,0);
-    f.control('Receipt reference number').onChange({target:{value:'  RECEIPT-007  '}});f.paint();
+    assert.equal(f.button('Record sale & deduct stock').disabled,true);await f.button('Record sale & deduct stock').onClick();assert.match(f.paint(),/clear supply receipt photo/);assert.equal(f.calls.filter(c=>c.action==='recordSuppliedOrder').length,0);
+    assert.equal(f.control('Receipt reference number'),undefined);attachSlip(f,'receipt-007');
     const save=f.button('Record sale & deduct stock').onClick;await Promise.all([save(),save()]);assert.match(f.paint(),/Connection interrupted/);
-    assert.equal(f.calls.filter(c=>c.action==='recordSuppliedOrder').length,1);assert.equal(f.control('Receipt reference number').value,'  RECEIPT-007  ');
-    f.button('Edit products').onClick();f.paint();assert.equal(f.control('Qty 1').value,'6');reviewStep(f,'  RECEIPT-007  ');
+    assert.equal(f.calls.filter(c=>c.action==='recordSuppliedOrder').length,1);assert.deepEqual(f.r.slip.fileUris,['private/receipt-007']);
+    f.button('Edit products').onClick();f.paint();assert.equal(f.control('Qty 1').value,'6');reviewStep(f,'receipt-007');
     f.r.fail=false;await f.button('Record sale & deduct stock').onClick();
     const writes=f.calls.filter(c=>c.action==='recordSuppliedOrder');assert.equal(writes.length,2);assert.equal(writes[0].requestKey,writes[1].requestKey);
-    assert.equal(writes[1].sellerId,undefined,'server resolves the signed-in seller');assert.equal(writes[1].receiptReference,'RECEIPT-007');assert.equal(writes[1].lines[0].quantity,'6');assert.deepEqual(f.r.navigation,['/sales/invoices/invoice']);
+    assert.equal(writes[1].sellerId,undefined,'server resolves the signed-in seller');assert.deepEqual(writes[1].receiptFileUris,['private/receipt-007']);assert.equal(writes[1].receiptReference,undefined);assert.equal(writes[1].lines[0].quantity,'6');assert.deepEqual(f.r.navigation,['/sales/invoices/invoice']);
   }finally{f.close();}
 });
 
@@ -89,7 +91,7 @@ test('company stock remains automatic without individual warehouse choices, whil
   try{await f.ready();await productsStep(f);assert.equal(f.r.sourcePicker.value,'company');assert.equal(f.r.sourcePicker.options.some(o=>o.id==='warehouse:main'),false);quantity(f,1);reviewStep(f);f.r.fail=false;await f.button('Record sale & deduct stock').onClick();assert.equal(f.calls.find(c=>c.action==='recordSuppliedOrder').sourceType,'company');}finally{f.close();}
   const g=setup(render,{...options,defaultSource:'company'});g.r.routeId='old';
   g.r.client.entities.SalesOrder={get:async()=>({id:'old',status:'draft',warehouse_id:'main',warehouse_name:'Main Cold Room',customer_id:'customer',order_date:'2026-10-25',salesperson_id:'other',receipt_reference:'OLD-REF'})};g.r.client.entities.SalesOrderLine={filter:async()=>[]};
-  try{await g.ready();assert.equal(g.control('Person making the sale').value,'Salesperson A');g.paint();assert.match(g.paint(),/Main Cold Room/);assert.equal(g.r.sourcePicker.value,'warehouse:main');quantity(g,1);reviewStep(g,null);assert.equal(g.control('Receipt reference number').value,'OLD-REF');g.r.fail=false;await g.button('Record sale & deduct stock').onClick();assert.equal(g.calls.find(c=>c.action==='recordSuppliedOrder').sellerId,undefined);}finally{g.close();}
+  try{await g.ready();assert.equal(g.control('Person making the sale').value,'Salesperson A');g.paint();assert.match(g.paint(),/Main Cold Room/);assert.equal(g.r.sourcePicker.value,'warehouse:main');quantity(g,1);reviewStep(g,null);assert.equal(g.button('Record sale & deduct stock').disabled,true);attachSlip(g,'draft');g.r.fail=false;await g.button('Record sale & deduct stock').onClick();assert.equal(g.calls.find(c=>c.action==='recordSuppliedOrder').sellerId,undefined);}finally{g.close();}
 });
 
 test('direct quantity editing merges rows and cannot advance with excessive, blank, zero or invalid amounts',async()=>{
@@ -116,7 +118,7 @@ test('replacement question is required, product picker preserves free quantities
     f.r.replacementPicker.onQuantityChange(f.r.replacementPicker.products[0],9);f.r.replacementPicker.onOpenChange(false);f.paint();
     f.r.controls.find(c=>c.id==='exchange-expiry-0').onChange({target:{value:'2000-01-01'}});f.paint();f.button('Review sale').onClick();assert.match(f.paint(),/exceed the available/);
     f.r.controls.find(c=>c.id==='exchange-qty-0').onChange({target:{value:'3'}});f.paint();assert.equal(f.r.productPicker.products[0].available,7,'paid picker reserves the three replacement units');f.button('Review sale').onClick();assert.match(f.paint(),/Free spoilage replacements/);
-    f.control('Receipt reference number').onChange({target:{value:'WITH-EXCHANGE'}});f.paint();await f.button('Record sale & deduct stock').onClick();assert.match(f.paint(),/Connection interrupted/);
+    attachSlip(f,'mixed-sale');await f.button('Record sale & deduct stock').onClick();assert.match(f.paint(),/Connection interrupted/);
     const body=f.calls.find(c=>c.action==='recordSuppliedOrder');assert.equal(body.replacementsDeclared,true);assert.equal(body.stockReplacements[0].quantity,'3');assert.equal(body.expectedTotal,1000);assert.equal(body.lines[0].quantity,2);
     f.button('Edit products').onClick();f.paint();assert.equal(f.r.controls.find(c=>c.id==='exchange-qty-0').value,'3');
   }finally{f.close();}
@@ -311,7 +313,7 @@ for(const language of ['English','French'])test('a changed destination refreshes
   await f.ready();await productsStep(f);quantity(f,2);reviewStep(f,'PRESERVED-RECEIPT');await f.button('Record sale & deduct stock').onClick();
   assert.match(f.paint(),/Step 1 of 2/);await f.r.flush();f.paint();await f.r.flush();f.paint();assert.equal(f.control('Customer').value,'customer');
   f.control('Delivered To (Branch)').onChange({target:{value:'new-b'}});f.paint();f.paint();f.paint();assert.equal(f.control('Qty 1').value,2);
-  reviewStep(f,null);assert.equal(f.control('Receipt reference number').value,'PRESERVED-RECEIPT');f.r.fail=false;await f.button('Record sale & deduct stock').onClick();
+  reviewStep(f,null);assert.deepEqual(f.r.slip.fileUris,['private/PRESERVED-RECEIPT']);f.r.fail=false;await f.button('Record sale & deduct stock').onClick();
   const writes=f.calls.filter(c=>c.action==='recordSuppliedOrder');assert.equal(writes[1].locationId,'new-b');assert.equal(writes[0].requestKey,writes[1].requestKey);
  }finally{f.close();}
 });
@@ -334,7 +336,7 @@ test('an administrator attributes stock checks and sale retries to the selected 
   await f.button('Record sale & deduct stock').onClick();assert.match(f.paint(),/Connection interrupted/);
   const first=f.calls.find(c=>c.action==='recordSuppliedOrder');assert.equal(first.sellerId,'other');assert.equal(first.dispatchId,'run-b');
   f.button('Customer & products').onClick();f.paint();assert.equal(f.control('Person making the sale').value,'other');
-  f.paint();f.paint();assert.equal(f.control('Qty 1').value,2);reviewStep(f,null);assert.equal(f.control('Receipt reference number').value,'SELLER-B-RECEIPT');
+  f.paint();f.paint();assert.equal(f.control('Qty 1').value,2);reviewStep(f,null);assert.deepEqual(f.r.slip.fileUris,['private/SELLER-B-RECEIPT']);
   f.r.fail=false;await f.button('Record sale & deduct stock').onClick();const writes=f.calls.filter(c=>c.action==='recordSuppliedOrder');
   assert.equal(writes.length,2);assert.equal(writes[1].requestKey,writes[0].requestKey);assert.equal(writes[1].sellerId,'other');assert.equal(writes[1].lines[0].quantity,2);
  }finally{f.close();}
@@ -402,7 +404,7 @@ test('an administrator editing a draft retains its selected salesperson, saved s
  f.r.client.entities.SalesOrderLine={filter:async()=>[{id:'line',product_id:'yola',product_name:'YOLA 500 g',quantity:3,unit_price:500,tax_rate:0,discount_pct:0}]};
  try{
   await f.ready();assert.equal(f.control('Person making the sale').value,'other');f.paint();f.paint();assert.equal(f.r.sourcePicker.value,'company');assert.equal(f.control('Qty 1').value,3);
-  reviewStep(f,null);assert.equal(f.control('Receipt reference number').value,'DRAFT-SELLER-REF');f.r.fail=false;await f.button('Record sale & deduct stock').onClick();const body=f.calls.find(c=>c.action==='recordSuppliedOrder');assert.equal(body.sellerId,'other');assert.equal(body.sourceType,'company');assert.equal(body.orderId,'draft');
+  reviewStep(f,null);assert.equal(f.button('Record sale & deduct stock').disabled,true);attachSlip(f,'draft-seller');f.r.fail=false;await f.button('Record sale & deduct stock').onClick();const body=f.calls.find(c=>c.action==='recordSuppliedOrder');assert.equal(body.sellerId,'other');assert.equal(body.sourceType,'company');assert.equal(body.orderId,'draft');
  }finally{f.close();}
 });
 
@@ -447,7 +449,7 @@ test('central activation converts only an unposted draft stock choice while reta
  f.r.client.entities.SalesOrder={get:async()=>({id:'draft',status:'draft',dispatch_id:'run-b',warehouse_id:'old-custody',customer_id:'customer',order_date:'2026-10-25',salesperson_id:'other',receipt_reference:'CENTRAL-DRAFT'})};f.r.client.entities.SalesOrderLine={filter:async()=>[{id:'line',product_id:'yola',product_name:'YOLA 500 g',quantity:3,unit_price:500,tax_rate:0,discount_pct:0}]};
  try{
   await f.ready();assert.equal(f.control('Person making the sale').value,'other');f.paint();const html=f.paint();assert.match(html,/Company stock/);assert.equal(f.r.sourcePicker,undefined);assert.equal(f.control('Qty 1').value,3);
-  assert.equal(f.calls.filter(call=>call.action==='salesOrderStock').at(-1).sourceType,'company');reviewStep(f,null);assert.equal(f.control('Receipt reference number').value,'CENTRAL-DRAFT');f.r.fail=false;await f.button('Record sale & deduct stock').onClick();const body=f.calls.find(call=>call.action==='recordSuppliedOrder');assert.equal(body.orderId,'draft');assert.equal(body.sourceType,'company');assert.equal(body.sellerId,'other');
+  assert.equal(f.calls.filter(call=>call.action==='salesOrderStock').at(-1).sourceType,'company');reviewStep(f,null);assert.equal(f.button('Record sale & deduct stock').disabled,true);attachSlip(f,'central-draft');f.r.fail=false;await f.button('Record sale & deduct stock').onClick();const body=f.calls.find(call=>call.action==='recordSuppliedOrder');assert.equal(body.orderId,'draft');assert.equal(body.sourceType,'company');assert.equal(body.sellerId,'other');
  }finally{f.close();}
 });
 
@@ -493,10 +495,10 @@ test('phone sale flow defaults to cash in hand and carries a chosen account thro
   assert.equal(f.control('Cash deposited to').value,'till');
   f.control('Cash deposited to').onChange({target:{value:'wallet'}});f.paint();
   assert.equal(f.calls.filter(call=>call.action==='recordSuppliedOrder').length,0);
-  await confirm().onClick();assert.match(f.paint(),/reference number of the receipt/);
-  f.control('Receipt reference number').onChange({target:{value:'  PHONE-007  '}});f.paint();const save=confirm().onClick;await Promise.all([save(),save()]);assert.match(f.paint(),/Connection interrupted/);
-  assert.equal(f.calls.filter(call=>call.action==='recordSuppliedOrder').length,1);assert.equal(f.control('Receipt reference number').value,'  PHONE-007  ');
+  assert.equal(confirm().disabled,true);await confirm().onClick();assert.match(f.paint(),/clear supply receipt photo/);
+  assert.equal(f.control('Receipt reference number'),undefined);attachSlip(f,'phone-007');const save=confirm().onClick;await Promise.all([save(),save()]);assert.match(f.paint(),/Connection interrupted/);
+  assert.equal(f.calls.filter(call=>call.action==='recordSuppliedOrder').length,1);assert.deepEqual(f.r.slip.fileUris,['private/phone-007']);
   f.r.buttons.find(button=>button['aria-label']==='Back').onClick();f.paint();assert.equal(f.control('Units sold for YOLA 500 g').value,'6');f.button('Review sale').onClick();f.paint();
-  f.r.fail=false;await confirm().onClick();const writes=f.calls.filter(call=>call.action==='recordSuppliedOrder');assert.equal(writes.length,2);assert.equal(writes[0].requestKey,writes[1].requestKey);assert.deepEqual(writes.map(write=>write.treasuryAccountId),['wallet','wallet']);assert.equal(writes[1].receiptReference,'PHONE-007');assert.equal(writes[1].lines[0].quantity,'6');assert.deepEqual(f.r.navigation,['/sales/invoices/invoice']);
+  f.r.fail=false;await confirm().onClick();const writes=f.calls.filter(call=>call.action==='recordSuppliedOrder');assert.equal(writes.length,2);assert.equal(writes[0].requestKey,writes[1].requestKey);assert.deepEqual(writes.map(write=>write.treasuryAccountId),['wallet','wallet']);assert.deepEqual(writes[1].receiptFileUris,['private/phone-007']);assert.equal(writes[1].receiptReference,undefined);assert.equal(writes[1].lines[0].quantity,'6');assert.deepEqual(f.r.navigation,['/sales/invoices/invoice']);
  }finally{f.close();}
 });

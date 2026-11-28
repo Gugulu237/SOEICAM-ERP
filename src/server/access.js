@@ -7,6 +7,7 @@ import { canRecordAccountantStock } from '../lib/accountant-stock-access.js';
 import { CASH_ACCOUNT_TYPES } from '../lib/treasury-access.js';
 import { guardEmployeeAttribution } from './domain/employee-action-access.js';
 import { ledgerStatuses } from './domain/journal-validation.js';
+import { canReviewSaleSlip } from './domain/sale-slip-evidence.js';
 
 const readRoles = {
   Account:['cashier'], AccountingPeriod:['cashier','production_manager','warehouse_manager','procurement','employee'], AuditLog:[],
@@ -71,7 +72,7 @@ export async function recordScope(context, entity, operation, stores) {
     const native=principalRole(context.user,context.employee);
     const modules=native==='admin'?context.roleCatalogue?.roles?.admin?.modules:context.employee?.allowed_modules;
     if ((native==='admin' && context.user.role!=='admin') || !canRecordAccountantStock(native,context.employee,modules) || native!=='admin' && context.employee?.user_id!==context.user.id) {
-      if(entity==='AuditLog')return {module:{$nin:['outlet_expiry','outlet_replacements']}};
+      if(entity==='AuditLog')return {module:{$nin:['outlet_expiry','outlet_replacements','sale_slips']}};
       return {record_type:{$nin:['outlet_expiry_receipt','outlet_replacement_delivery']},
         outlet_expiry_receipt_id:{$exists:false},outlet_replacement_batch_id:{$exists:false}};
     }
@@ -112,6 +113,11 @@ export function guardMutation(context, entity, operation, payload, existing) {
   const role = assertEntityAccess(context,entity,operation);
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Object.keys(payload).some(key=>key.startsWith('$'))) throw forbidden('Only direct field changes are accepted.');
   const value = payload;
+  // The posting transaction binds the verified private file to its source document.
+  if ([value,existing].some(row=>row && (Object.keys(row).some(key=>key.startsWith('sale_slip_')) ||
+      entity==='AuditLog' && (row.module==='sale_slips' || row.action==='claim_sale_slip_photo' || String(row.id||'').startsWith('SLP-')))) ||
+      entity==='SalesOrder' && Object.hasOwn(value,'receipt_file_uris'))
+    throw forbidden('Attach a sales slip through the checked Sales workflow.');
   const outletReceipt = row=>row && (
     Object.keys(row).some(key=>key.startsWith('outlet_expiry_')) ||
     row.record_type==='outlet_expiry_receipt' || row.action==='record_outlet_expiry_receipt' ||
@@ -276,6 +282,14 @@ export function guardMutation(context, entity, operation, payload, existing) {
   if (entity === 'ExpenseRequest' && !['production_manager','cashier'].includes(role) && (['approved','paid','rejected'].includes(value.status) || ['approved_by','approved_at'].some(key=>key in value))) throw forbidden('This expense decision requires a manager.');
 }
 export function visibleRecord(context, entity, row) {
+  if (row && ['SalesOrder','FieldSale','Invoice'].includes(entity) && 'receipt_file_uris' in row &&
+      !canReviewSaleSlip(context.user, context.employee, {
+        recordedBy:row.sales_supply_recorded_by || row.recorded_by,
+        employeeId:row.salesperson_id || row.commercial_id,
+      })) {
+    const {receipt_file_uris, ...sale} = row;
+    return sale;
+  }
   if (!row || effectiveRole(context.user,context.employee) === 'admin' && (!context.user?.[FEATURE_AUTHORITY] || context.user[FEATURE_AUTHORITY].module==='employees' || !['Employee','User'].includes(entity))) return row;
   if (entity === 'Employee' && row.id !== context.employee?.id) return Object.fromEntries(['id','full_name','role','status'].map(key=>[key,row[key]]));
   if (entity === 'User') { const { auth_user_id, ...profile } = row; return profile; }

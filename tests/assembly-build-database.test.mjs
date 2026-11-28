@@ -1,3 +1,4 @@
+import {claimFixtureSaleSlips, fixtureSaleSlip} from './helpers/sale-slip.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -17,7 +18,7 @@ async function runtime(){
     const mocks={
       'auth.js':"export const authenticateRequest=async()=>globalThis.__assemblyDatabase.context;export const checkOrigin=()=>{};export const apiError=e=>Response.json({error:e.message},{status:e.status||400});",
       'db.js':"export const database=()=>globalThis.__assemblyDatabase.database();export const transaction=fn=>globalThis.__assemblyDatabase.transaction(fn);",
-      'files.js':'export const validateReceiptPhotos=async()=>{},validateExpenseReceipt=async()=>{};',
+      'files.js':'export const validateReceiptPhotos=async()=>{},validateExpenseReceipt=async()=>{},claimSaleSlipPhotos=(...args)=>globalThis.__assemblyDatabase.claimFixtureSaleSlips(...args);',
     };
     b.onResolve({filter:/server-only|(?:auth|db|files)\.js$|^@\/server\/(?:auth|db)$/},args=>{
       if(args.path==='server-only')return {path:'empty',namespace:'database-mock'};
@@ -31,7 +32,7 @@ async function runtime(){
 
 async function fixture(role='production_manager',{openingStock=true}={}){
   const db=new PGlite({parsers:{1700:Number}}),date=businessDate();let current=null;
-  const state={queries:[],database:()=>({unsafe:async(sql,params)=>{state.queries.push(sql);state.checkQuery?.(sql,params);return (await (current||db).query(sql,params)).rows;}}),transaction:fn=>current?fn():db.transaction(async tx=>{current=tx;try{return await fn();}finally{current=null;}})};
+  const state={claimFixtureSaleSlips,queries:[],database:()=>({unsafe:async(sql,params)=>{state.queries.push(sql);state.checkQuery?.(sql,params);return (await (current||db).query(sql,params)).rows;}}),transaction:fn=>current?fn():db.transaction(async tx=>{current=tx;try{return await fn();}finally{current=null;}})};
   globalThis.__assemblyDatabase=state;
   const ddl=await readFile('supabase/migrations/202610170001_erp_schema.sql','utf8');
   await db.exec([...ddl.matchAll(/create table if not exists public\."[^"]+" \([\s\S]*?\);/g)].map(match=>match[0]).join('\n'));
@@ -334,7 +335,7 @@ test('audited inventory and accounting reconcile across purchasing, physical cou
     assert.equal((await stock()).products.find(row => row.id === 'nature').available, 100);
     const order = {
       action: 'recordSuppliedOrder', requestKey: crypto.randomUUID(), sourceType: 'company', customerId: 'customer', date,
-      receiptReference: 'SALE-01', paymentType: 'credit', expectedTotal: 2000,
+      receiptFileUris: fixtureSaleSlip(admin.user.id), paymentType: 'credit', expectedTotal: 2000,
       lines: [{ product_id: 'nature', quantity: 2, unit_price: 1000, discount_pct: 0 }],
     };
     const sale = await invoke(order);
@@ -350,7 +351,7 @@ test('audited inventory and accounting reconcile across purchasing, physical cou
 
     const exchange = {
       action: 'recordSuppliedOrder', requestKey: crypto.randomUUID(), sourceType: 'company', customerId: 'customer',
-      originalInvoiceId: sale.invoiceId, date, paymentType: 'exchange', expectedTotal: 0, lines: [], replacementsDeclared: true,
+      originalInvoiceId: sale.invoiceId, receiptReference: 'EXCHANGE-1', date, paymentType: 'exchange', expectedTotal: 0, lines: [], replacementsDeclared: true,
       stockReplacements: [{ product_id: 'nature', quantity: 1, reason: 'damaged', lot_number: madeLot.lot_number,
         replacement_product_id: 'small', replacement_quantity: 1,
         recovered_packaging: [{ product_id: cups.id, quantity: 1, disposition: 'reuse_review' }] }],

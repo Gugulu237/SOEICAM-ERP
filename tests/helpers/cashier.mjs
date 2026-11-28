@@ -1,4 +1,5 @@
 import { matches as baseMatches, fixtureRows, request } from './commercial-supply.mjs';
+import {bindFixtureSaleSlips} from './sale-slip.mjs';
 import { build } from 'esbuild';
 import path from 'node:path';
 import { businessDate } from '../../src/lib/business-date.js';
@@ -48,7 +49,9 @@ export async function fixture(db) {
     const all = async () => db ? (await db.query('SELECT data FROM fixture_entity WHERE entity=$1 ORDER BY id', [name])).rows.map(r => r.data) : structuredClone(data);
     const get = async id => (await all()).find(r => r.id === id);
     const create = async value => {
-      const row = { ...structuredClone(value), id: 'cash-fixture-' + ++sequence };
+      const id = name === 'AuditLog' && value.id?.startsWith('SLP-') ? value.id : 'cash-fixture-' + ++sequence;
+      const row = { ...structuredClone(value), id };
+      if (!db && data.some(existing => existing.id === id)) throw Error('Duplicate fixture key ' + id);
       if (db) await db.query('INSERT INTO fixture_entity VALUES($1,$2,$3)', [name, row.id, JSON.stringify(row)]); else data.push(row);
       return structuredClone(row);
     };
@@ -60,7 +63,7 @@ export async function fixture(db) {
     };
     return [name, { list: all, get, create, update, deleteMany: async query => { for(const row of (await all()).filter(r=>matches(r,query))) { if(db) await db.query('DELETE FROM fixture_entity WHERE entity=$1 AND id=$2',[name,row.id]); else data.splice(data.findIndex(r=>r.id===row.id),1); } }, bulkCreate: async values => { const out = []; for (const v of values) out.push(await create(v)); return out; }, filter: async (query, sort, limit, skip = 0) => (await all()).filter(r => matches(r, query)).slice(skip, limit ? skip + limit : undefined) }];
   }));
-  return { rows, entities, client: { auth: { me: async () => user }, entities: { Employee: { filter: async () => [await entities.Employee.get('cashier')] } }, asServiceRole: { entities } } };
+  return { rows, entities, client:bindFixtureSaleSlips({ auth: { me: async () => user }, entities: { Employee: { filter: async () => [await entities.Employee.get('cashier')] } }, asServiceRole: { entities } }) };
 }
 export async function functionRoute() {
   const output = await build({ entryPoints: ['src/app/api/functions/[name]/route.js'], bundle: true, format: 'esm', platform: 'node', write: false,

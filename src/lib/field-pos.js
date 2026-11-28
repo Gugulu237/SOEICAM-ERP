@@ -70,7 +70,6 @@ export function validateSale(form, stock, { isAdmin = false, submit = false } = 
   }
   if (form.payment_type === 'credit' && Number(form.amount_collected || 0) !== 0) return 'Choose cash to report money collected, or zero cash for a credit supply.';
   if (form.payment_type === 'credit' && form.payment_terms_days !== '' && (!Number.isInteger(Number(form.payment_terms_days)) || Number(form.payment_terms_days) < 0)) return 'Payment terms must be a whole number of days, zero or greater.';
-  if (submit && !form.receipt_reference.trim()) return 'Add the receipt reference before submitting.';
   if (submit && !form.receipt_file_uris.length) return 'Attach a clear supply receipt photo before recording the sale.';
   return '';
 }

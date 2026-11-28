@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {fixtureSaleSlip} from './helpers/sale-slip.mjs';
 import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
 import {fixture,functionRoute,request,date,user} from './helpers/cashier.mjs';
@@ -10,8 +11,9 @@ import {assertModule,catalogueFromStored,decorateEmployee} from '../src/server/d
 import {effectiveRole,FEATURE_AUTHORITY} from '../src/server/domain/roles.js';
 
 const gm={id:'gm',role:'admin',full_name:'General Manager'};
-async function setup(db,{enabled=true}={}){
+async function setup(db,{enabled=true,recorder=user}={}){
  const f=await fixture(db),s=f.entities;
+ f.client.auth.me=async()=>recorder;
  for(const name of ['Warehouse','AuditLog']){const create=s[name].create;s[name].create=async value=>{if(!value.id)return create(value);const row=structuredClone(value);if(db)await db.query('INSERT INTO fixture_entity VALUES($1,$2,$3)',[name,row.id,JSON.stringify(row)]);else{assert.ok(!f.rows[name].some(other=>other.id===row.id));f.rows[name].push(row);}return row;};}
  await s.Employee.update('cashier',{role:'commercial'});
  await s.CompanySettings.update('settings',{company_name:'SOEICAM',next_invoice_number:1});
@@ -26,7 +28,7 @@ async function setup(db,{enabled=true}={}){
  if(enabled)await enable();
  const factory=await s.StockBalance.create({product_id:'product-a',warehouse_id:'factory',quantity:10,total_value:2531.79,unit_cost:253.18,lot_number:'FACTORY',expiry_date:'2099-01-01',qc_status:'approved'});
  const pooled=await s.StockBalance.create({product_id:'product-a',warehouse_id:central.id,quantity:5,total_value:700.13,unit_cost:140.03,lot_number:'CENTRAL',expiry_date:'2098-01-01',qc_status:'approved'});
- const body={action:'employeeRecordSupply',requestKey:crypto.randomUUID(),customerId:'customer-a',date,paymentType:'cash',receiptReference:'CENTRAL-R1',expectedTotal:3000,lines:[{product_id:'product-a',quantity:6,unit_price:500}]};
+ const body={action:'employeeRecordSupply',requestKey:crypto.randomUUID(),customerId:'customer-a',date,paymentType:'cash',receiptFileUris:fixtureSaleSlip(recorder.id),expectedTotal:3000,lines:[{product_id:'product-a',quantity:6,unit_price:500}]};
  const state=async()=>Object.fromEntries(await Promise.all(Object.keys(f.rows).map(async name=>[name,await s[name].list()])));
  return {...f,s,config,enable,factory,pooled,body,state,call:body=>employeeStockAction(f.client,user,body)};
 }
@@ -68,7 +70,7 @@ test('central profile rejects unknown sellers, issued sources, warehouses, old o
   const f=await setup(),before=await f.state();await assert.rejects(f.call({...f.body,...change}));assert.deepEqual(await f.state(),before);
  }
  const driver=await setup();await driver.s.Employee.update('cashier',{role:'driver'});const before=await driver.state();await assert.rejects(driver.call(driver.body),/Drivers cannot record/);assert.deepEqual(await driver.state(),before);
- const admin=await setup();await assert.rejects(salesOrderAction(admin.client,gm,{...admin.body,action:'recordSuppliedOrder',sourceType:'issued',dispatchId:'run-a'}),/Centralized sales/);
+ const admin=await setup(undefined,{recorder:gm});await assert.rejects(salesOrderAction(admin.client,gm,{...admin.body,action:'recordSuppliedOrder',sourceType:'issued',dispatchId:'run-a'}),/Centralized sales/);
 });
 
 test('central staff attribute sales to any active employee without a login while retaining recorder, acquisition and exact stock cost',async()=>{
@@ -115,7 +117,7 @@ test('commercial-only PM and Supply Chain staff can record their own central sal
 
 test('Sales-enabled staff and an actually linked General Manager retain their own central sale access',async()=>{
  const staff=await setup(),{calls}=await moduleRole(staff,'employee',['inventory','sales']);await staff.call(staff.body);assert.deepEqual(calls,['sales']);
- const manager=await setup();await manager.s.Employee.update('cashier',{user_id:gm.id,role:'admin'});const access=await moduleRole(manager,'admin',['inventory'],gm);
+ const manager=await setup(undefined,{recorder:gm});await manager.s.Employee.update('cashier',{user_id:gm.id,role:'admin'});const access=await moduleRole(manager,'admin',['inventory'],gm);
  const result=await salesOrderAction(manager.client,gm,{...manager.body,action:'recordSuppliedOrder'},{ownIssuedStock:true});assert.equal(result.order.salesperson_id,'cashier');assert.equal(result.order.sales_supply_recorded_by,gm.id);assert.deepEqual(access.calls,[]);
 });
 
@@ -140,7 +142,7 @@ test('central mode requires matching protected activation, valid warehouse and a
 });
 
 test('administrators retain actual Commercial attribution while explicit empty acquisition snapshots remain empty',async()=>{
- const f=await setup();await f.s.Customer.update('customer-a',{acquired_by_id:'',registered_employee_id:'',salesperson_id:'cashier'});
+ const f=await setup(undefined,{recorder:gm});await f.s.Customer.update('customer-a',{acquired_by_id:'',registered_employee_id:'',salesperson_id:'cashier'});
  const result=await salesOrderAction(f.client,gm,{...f.body,action:'recordSuppliedOrder',sourceType:'company',sellerId:'cashier'}),invoice=await f.s.Invoice.get(result.invoiceId);
  assert.equal(result.order.salesperson_id,'cashier');assert.equal(result.order.sales_supply_recorded_by,gm.id);assert.equal(invoice.sales_supply_acquisition_agent_id,'');assert.equal(Object.hasOwn(invoice,'sales_supply_acquisition_agent_id'),true);assert.equal(invoice.recorded_by,gm.id);
  const before=await f.state();await assert.rejects(invoiceAction(f.client,user,{action:'invoiceWorkspace'},{ownIssuedStock:true}),/Only your/);assert.deepEqual(await f.state(),before);

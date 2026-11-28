@@ -37,6 +37,8 @@ export async function entityOperation(context,name,operation,args = []) {
   if (operation === 'count') return store.count(queryWithScope(args[0]));
   if (operation === 'aggregate') {
     if (['Employee','User'].includes(name) && context.role !== 'admin') throw forbidden('Staff aggregate reports require the General Manager.');
+    if (['SalesOrder','FieldSale','Invoice'].includes(name) && [args[0]?.groupBy].flat().includes('receipt_file_uris'))
+      throw forbidden('Open the sale to view its private slip photos.');
     return store.aggregate({ ...args[0],query:queryWithScope(args[0]?.query) });
   }
   // A journal is one document: its lines, balances, numbering and audit must

@@ -1,5 +1,6 @@
 import {usePhoneLayout} from '@/hooks/usePhoneLayout';
 import MobileInvoiceDetail from '@/components/sales/MobileInvoiceDetail';
+import SaleSlipPhotos from '@/components/sales/SaleSlipPhotos';
 import SaleCorrectionChooser,{ReversedSaleGuidance} from '@/components/sales/SaleCorrectionChooser';
 import SaleReversalDialog from '@/components/sales/SaleReversalDialog';
 import CustomerCollectionDialog from '@/components/customers/CustomerCollectionDialog';
@@ -93,6 +94,7 @@ export default function SalesInvoice({fromCustomer=false}) {
     {!data&&!error&&<p role="status" className="py-12 text-sm text-slate-500">{ui("Loading invoice…")}</p>}
     {data&&<>
       {originalVersion}
+      <SaleSlipPhotos fileUris={data.sale_slip_photos} reference={data.invoice.receipt_reference} />
       {data.invoice.sale_reversal&&<div role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm"><strong>{ui('Sale reversed')} · {data.invoice.sale_reversal.date}</strong><p>{data.invoice.sale_reversal.reason}</p><p>{ui('Customer credit')}: {formatXAF(data.invoice.sale_reversal.customer_credit)} · {data.invoice.sale_reversal.journal_number}</p></div>}
       {!edit&&issued&&(canCorrect||canCollect)&&<div className="flex flex-wrap gap-2">{canCollect&&<Button onClick={()=>setCollecting(true)}>{ui('Receive Payment')}</Button>}{canCorrect&&<Button variant="outline" onClick={()=>setCorrecting(true)}>{ui('Correct sale')}</Button>}</div>}
       {paymentDialog}

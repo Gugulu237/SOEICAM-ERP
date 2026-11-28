@@ -76,7 +76,7 @@ test('blocked submissions leave stock, cash, customer balances and ledgers untou
 
 test('same sale retry is safe; changed payloads and duplicate customer receipts cannot post twice', async () => {
   await withSaleFixture(async ({ send, tables }) => {
-    const body = validSupply({ dispatchId: '' });
+    const body = validSupply({ dispatchId: '', receiptReference:'TEST' });
     const saved = await send(body); assert.equal(saved.status, 200, saved.error);
     const before = structuredClone(tables);
     const replay = await send({ ...body, dispatchId: 'run-a', saleId: saved.sale.id });
