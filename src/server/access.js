@@ -65,12 +65,16 @@ export function assertEntityAccess(context, entity, operation) {
 }
 export async function recordScope(context, entity, operation, stores) {
   const role = assertEntityAccess(context,entity,operation), employeeId = context.employee?.id;
-  if (entity==='SpoilageRecord' && ['get','list','filter','count','aggregate'].includes(operation)) {
-    // A full Quality/Distribution grant does not grant access to source COGS.
+  if (['SpoilageRecord','AuditLog'].includes(entity) && ['get','list','filter','count','aggregate'].includes(operation)) {
+    // Operational staff receive outstanding quantities through the supply
+    // workspace. Receipt and fulfillment evidence includes original ledger costs.
     const native=principalRole(context.user,context.employee);
     const modules=native==='admin'?context.roleCatalogue?.roles?.admin?.modules:context.employee?.allowed_modules;
-    if ((native==='admin' && context.user.role!=='admin') || !canRecordAccountantStock(native,context.employee,modules) || native!=='admin' && context.employee?.user_id!==context.user.id)
-      return {record_type:{$ne:'outlet_expiry_receipt'},outlet_expiry_receipt_id:{$exists:false}};
+    if ((native==='admin' && context.user.role!=='admin') || !canRecordAccountantStock(native,context.employee,modules) || native!=='admin' && context.employee?.user_id!==context.user.id) {
+      if(entity==='AuditLog')return {module:{$nin:['outlet_expiry','outlet_replacements']}};
+      return {record_type:{$nin:['outlet_expiry_receipt','outlet_replacement_delivery']},
+        outlet_expiry_receipt_id:{$exists:false},outlet_replacement_batch_id:{$exists:false}};
+    }
   }
   if (role === 'admin') return {};
   if (['production_manager','warehouse_manager'].includes(role) && canReadManagementAccounting(role,context.employee)) {
@@ -116,6 +120,14 @@ export function guardMutation(context, entity, operation, payload, existing) {
     [row.id,row.document_id,row.source_document_id].some(id=>typeof id==='string' && id.startsWith('OER-'))
   );
   if (outletReceipt(value) || outletReceipt(existing)) throw forbidden('Use the checked outlet expiry receipt workflow.');
+  const outletReplacement = row=>row && (
+    Object.keys(row).some(key=>key.startsWith('outlet_replacement_')) ||
+    row.record_type==='outlet_replacement_delivery' || row.action==='record_outlet_replacement_delivery' || row.action==='review_outlet_replacement' ||
+    [row.document_type,row.entity_type,row.source_document_type].includes('OutletReplacementDelivery') ||
+    [row.module,row.source_module].includes('outlet_replacements') ||
+    [row.id,row.entity_id,row.document_id,row.source_document_id].some(id=>/^ORD-[a-f0-9]{64}$/.test(id))
+  );
+  if (outletReplacement(value) || outletReplacement(existing)) throw forbidden('Use the checked outlet replacement workflow.');
   if('invoice_payment_type_correction' in value||entity==='AuditLog'&&[value,existing].some(row=>row&&(
     row.action==='correct_invoice_payment_type'||'invoice_payment_type_correction' in row||String(row.id||'').startsWith('IPTC-')
   )))throw forbidden('Invoice payment type corrections are managed by Accounting.');

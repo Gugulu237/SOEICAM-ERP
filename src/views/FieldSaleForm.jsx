@@ -35,6 +35,7 @@ import { useToast } from '@/components/ui/use-toast';
 import { validateSaleReplacements,validateReplacementDeclaration } from '@/lib/sale-replacements';
 import SaleReversalDialog from '@/components/sales/SaleReversalDialog';
 import {ReversedSaleGuidance} from '@/components/sales/SaleCorrectionChooser';
+import OutletReplacementPanel from '@/components/sales/OutletReplacementPanel';
 import SaleReplacements from '@/components/field/SaleReplacements';
 import MobileInfo from '@/components/shared/MobileInfo';
 import { businessDate } from '@/lib/business-date';
@@ -59,7 +60,7 @@ export default function FieldSaleForm({ embedded = false, commercialId: selected
   const [runProducts, setRunProducts] = useState([]), [runBalances, setRunBalances] = useState([]);
   const [runs, setRuns] = useState([]), [runLoading, setRunLoading] = useState(false), [runError, setRunError] = useState('');
   const [customers, setCustomers] = useState([]);
-  const [outlets, setOutlets] = useState([]);
+  const [outlets, setOutlets] = useState([]), [pointOwner,setPointOwner]=useState('');
   const [registerOpen, setRegisterOpen] = useState(false);
   const [registrationBusy, setRegistrationBusy] = useState(false);
   const [sale, setSale] = useState(null);
@@ -122,9 +123,9 @@ export default function FieldSaleForm({ embedded = false, commercialId: selected
 
   useEffect(() => {
     let active = true;
-    setOutlets([]); setOutletError('');setOutletLoading(Boolean(form.customer_id));
+    setPointOwner(''); setOutlets([]); setOutletError('');setOutletLoading(Boolean(form.customer_id));
     if (form.customer_id) readAll(erp.entities.CustomerLocation, { customer_id: form.customer_id }).then((locations) => {
-      if (active) {const points=locations.filter(location=>location.is_active!==false);setOutlets(points);if(points.length===1&&points[0].customer_reporting_point)setForm(previous=>({...previous,location_id:previous.location_id||points[0].id}));}
+      if (active) {const points=locations.filter(location=>location.is_active!==false);setOutlets(points);setPointOwner(form.customer_id);if(points.length===1&&points[0].customer_reporting_point)setForm(previous=>({...previous,location_id:previous.location_id||points[0].id}));}
     }).catch(() => { if (active) setOutletError(ui("Outlets could not be loaded. Choose the customer again to retry.")); }).finally(()=>{if(active)setOutletLoading(false);});
     return () => { active = false; };
   }, [form.customer_id, outletRetry]);
@@ -298,6 +299,9 @@ export default function FieldSaleForm({ embedded = false, commercialId: selected
           {form.customer_id && <CustomerMapLinks customer={outlets.find((o) => o.id === form.location_id) || customers.find((c) => c.id === form.customer_id)} />}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2"><div><Label htmlFor="pos-outlet" className="text-xs text-slate-500">{ui("Outlet")}</Label><select id="pos-outlet" value={form.location_id} disabled={disabled || !form.customer_id || Boolean(outletError)} onChange={(e) => set({ location_id: e.target.value })} className="mt-1 h-10 w-full rounded-md border border-slate-200 bg-white px-2 text-sm"><option value="">{trackedOutlet ? ui("Choose supplied point of sale") : ui("Head office")}</option>{outlets.map((outlet) => <option value={outlet.id} key={outlet.id}>{outlet.name}</option>)}</select></div>
             <div><Label htmlFor="pos-date" className="text-xs text-slate-500">{ui("Delivery date")}</Label><Input id="pos-date" className="mt-1 min-w-0" type="date" max={businessDate()} value={form.transaction_date} disabled={disabled} onChange={(e) => { if (e.target.value !== form.transaction_date && (!form.lines.length || window.confirm('Change delivery date? Products in this unsaved supply will be cleared.'))) set({ transaction_date: e.target.value, dispatch_id: '', lines: [], stock_replacements: [] }); }} /></div></div>
+          {!locked && form.customer_id && pointOwner===form.customer_id && !outletLoading && !outletError && (!trackedOutlet || outlets.some(o=>o.id===form.location_id)) &&
+            <OutletReplacementPanel key={JSON.stringify([form.customer_id,form.location_id])} customerId={form.customer_id} locationId={form.location_id} headOffice={!form.location_id}
+              deliveryDate={form.transaction_date} allowWrites={!busy} onDelivered={()=>setRunReload(n=>n+1)}/>}
           {outletError && <p role="alert" className="text-xs text-red-600">{outletError}</p>}
           </>}
           {(!wizard||step==='checkout')&&<>

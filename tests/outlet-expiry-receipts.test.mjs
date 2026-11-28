@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { fixture, date, user, functionRoute, request } from './helpers/cashier.mjs';
 import { recordOutletExpiryReceipt } from '../src/server/domain/outlet-expiry-receipts.js';
@@ -109,6 +110,8 @@ test('only physically recovered containers enter designated stock; returns never
   assert.equal((await f.s.Account.get('cogs')).balance,before.Account.find(a=>a.id==='cogs').balance-450);
   assert.equal(loss.balance,412.5);assert.equal((await f.s.Account.get(f.packGl.id)).balance,37.5);
   for(const line of response.record.lines) {
+    assert.equal(line.replacement_due_quantity,line.quantity);
+    assert.equal((await f.s.SpoilageRecord.get(line.spoilage_id)).replacement_due_quantity,line.quantity);
     assert.equal(line.cost_allocations.reduce((n,a)=>n+a.value,0),line.original_cost);
     assert.ok(line.cost_allocations.every(a=>a.journal_id===f.eastDelivery.journal.id && a.source_id===f.eastDelivery.order.id));
   }
@@ -141,6 +144,43 @@ test('same request replays one receipt; changed contents and a new key for the s
   await assert.rejects(f.post({...f.body,lines:[{product_id:'product-a',quantity:1,recovered:[]}]}));
   await assert.rejects(f.post({...f.body,requestKey:crypto.randomUUID()}));
   assert.deepEqual(await snapshot(f.s),committed);
+});
+
+test('replacement decisions at collection are bounded, auditable and create no extra stock issue',async()=>{
+  const f=await setup(),lines=f.body.lines.map((line,i)=>({...line,replacement_due_quantity:i?0:3})),before=await snapshot(f.s);
+  for(const invalid of [-1,5,1.5,null,'']){
+    await assert.rejects(f.post({...f.body,lines:[{...lines[0],replacement_due_quantity:invalid},lines[1]]}));
+  }
+  assert.deepEqual(await snapshot(f.s),before);
+  const {record}=await f.post({...f.body,lines});
+  for(const row of record.lines){
+    const due=row.product_id==='product-a'?3:0;
+    assert.equal(row.replacement_due_quantity,due);
+    assert.equal((await f.s.SpoilageRecord.get(row.spoilage_id)).replacement_due_quantity,due);
+  }
+  assert.ok((await f.post({...f.body,lines})).reused);
+  await assert.rejects(f.post({...f.body,lines:[{...lines[0],replacement_due_quantity:1},lines[1]]}),e=>e.status===409);
+  const posted=await snapshot(f.s);
+  assert.deepEqual(posted.StockMovement.filter(m=>m.movement_type!=='packaging_recovery_receipt'),before.StockMovement);
+  await f.s.SpoilageRecord.update(record.lines[0].spoilage_id,{replacement_due_quantity:1});
+  await assert.rejects(f.post({...f.body,lines}),e=>e.status===409);
+});
+
+test('retrying a pre-tracking receipt preserves its original fingerprint and unknown replacement status',async()=>{
+  const f=await setup(),{record}=await f.post(),audit=await f.s.AuditLog.get(record.id);
+  const proof=audit.outlet_expiry_proof;
+  proof.record.policy='outlet-expiry-receipt-v1';
+  for(const row of [...proof.record.lines,...proof.spoilage,...f.rows.SpoilageRecord])delete row.replacement_due_quantity;
+  const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
+  const hash=value=>createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
+  const {action,...originalRequest}=f.body;
+  originalRequest.lines=[...originalRequest.lines].sort((a,b)=>a.product_id.localeCompare(b.product_id));
+  await f.s.AuditLog.update(audit.id,{outlet_expiry_proof:proof,outlet_expiry_checksum:hash(proof),outlet_expiry_fingerprint:hash(originalRequest)});
+  const before=await snapshot(f.s),retry=await f.post();
+  assert.equal(retry.reused,true);
+  assert.ok(retry.record.lines.every(line=>!Object.hasOwn(line,'replacement_due_quantity')));
+  await assert.rejects(f.post({...f.body,lines:f.body.lines.map(line=>({...line,replacement_due_quantity:line.quantity}))}),e=>e.status===409);
+  assert.deepEqual(await snapshot(f.s),before);
 });
 
 test('the accountant register shows separate verified expenses and matching journal references for a return and a tasting',async()=>{

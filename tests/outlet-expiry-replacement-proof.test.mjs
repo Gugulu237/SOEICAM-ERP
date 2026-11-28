@@ -75,6 +75,18 @@ test('modern expense postings cannot lose the original posting payload even when
   assert.equal(await f.load(), undefined);
 });
 
+test('a deferred delivery requires its completed batch even when its receipt, issues and journal agree', async () => {
+  const f = await replacement({ recovered: false });
+  const point = { customer_id: 'customer-a', location_id: 'branch-a', point_key: 'location:branch-a' };
+  const original = await f.s.SpoilageRecord.create({ ...point, record_type: 'outlet_expiry_receipt', status: 'written_off',
+    product_id: 'fresh', quantity: 5, journal_id: 'prior-loss-journal', outlet_expiry_receipt_id: 'prior-receipt', reported_date: date });
+  const deferred = { ...point, record_type: 'outlet_replacement_delivery', reported_date: date, product_id: 'fresh',
+    quantity: 3, outlet_replacement_receipt_id: original.outlet_expiry_receipt_id, outlet_replacement_receipt_line_id: original.id,
+    outlet_replacement_batch_id: 'delivery-batch' };
+  await f.s.SpoilageRecord.update(f.source.id, deferred);
+  assert.equal(await f.load(), undefined);
+});
+
 const conflictingEvidence = {
   'changed posting payload': f => f.s.JournalEntry.update(f.header.id, { posting_payload: 'stale' }),
   'reversed original': f => f.s.JournalEntry.update(f.header.id, { reversed_by_journal: 'reversal' }),

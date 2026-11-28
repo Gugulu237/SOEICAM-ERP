@@ -15,6 +15,7 @@ import {promotionCustomerSummary} from '@/lib/promotion-customer-summary';
 import {initialPromotionPeriod, promotionPeriodRange} from '@/lib/promotion-period';
 import {useNavigate} from '@/lib/router';
 import PromotionCustomerRow, {customerLabel, historyAmount, historyTypes} from './PromotionCustomerRow';
+import OutletReplacementPanel from './OutletReplacementPanel';
 import PromotionPeriodSelector from './PromotionPeriodSelector';
 
 const emptyRecords = [];
@@ -125,6 +126,8 @@ export default function PromotionExchangeHistory({readOnly = false, accountingEn
         onClick={() => openForm('degustation')}/>
     </div>}
 
+    {user && !authLoading && <OutletReplacementPanel key={JSON.stringify([user.id,employee?.id,nativeRole,canGive])}
+      allowWrites={canGive} refreshToken={reload} onDelivered={refresh}/>}
     <section className="overflow-hidden rounded-2xl border bg-white">
       <div className="space-y-4 border-b p-4 sm:p-5">
         <div className="flex items-center justify-between gap-3">

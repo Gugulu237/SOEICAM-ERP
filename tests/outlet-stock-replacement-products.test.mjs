@@ -53,3 +53,28 @@ test('same-product historic replacements and branch ownership are preserved', ()
   }
   assert.equal(snapshot([collection]).deliveries.some(d => d.replacement), false);
 });
+
+test('collect once, deliver later, and track only the fresh goods actually issued to this branch on each date', () => {
+  const original = { record_type: 'outlet_expiry_receipt', status: 'written_off', point_key: 'location:branch-a',
+    outlet_expiry_receipt_id: 'receipt', customer_id: point.customer_id, location_id: point.id, product_id: 'returned',
+    id: 'receipt-line', quantity: 3, reported_date: '2026-11-21' };
+  const first = { ...original, id: 'first-partial', record_type: 'outlet_replacement_delivery', status: 'replaced',
+    outlet_replacement_receipt_id: 'receipt', outlet_replacement_receipt_line_id: original.id, outlet_replacement_batch_id: 'first-batch',
+    replacement_warehouse_id: 'finished', quantity: 2, replacement_date: date, reported_date: date };
+  const second = { ...first, id: 'second-partial', quantity: 1, replacement_date: '2026-11-25',
+    reported_date: '2026-11-25', outlet_replacement_batch_id: 'second-batch' };
+  const rows = [original, first, second];
+  const issued = { ...freshIssue, document_id: first.id, product_id: 'returned' };
+  const moves = [issued, { ...issued, id: 'release-2', lot_number: 'lot-b' },
+    { ...issued, id: 'release-3', document_id: second.id, movement_date: second.replacement_date },
+    { ...collection, document_id: first.id, quantity: 2 }, { ...issued, id: 'bad-date', movement_date: '2026-11-18' }];
+  const supplied = asOf => snapshot(moves, rows, point, asOf);
+  assert.equal(supplied('2026-11-21').products[0].display_quantity, 2);
+  assert.equal(supplied(date).products[0].display_quantity, 4);
+  assert.equal(supplied('2026-11-25').products[0].display_quantity, 5);
+  assert.equal(supplied(date).physical_returns.length, 0);
+  assert.deepEqual(supplied(date).deliveries.find(d => d.replacement).lines.map(l => [l.lot_number, l.quantity]), [['lot-a', 1], ['lot-b', 1]]);
+  for (const change of [{ status: 'pending' }, { point_key: 'location:other' }, { customer_id: 'other' }, { sale_reversal: true }]) {
+    assert.equal(snapshot(moves, [original, { ...first, ...change }]).products[0].display_quantity, 2);
+  }
+});

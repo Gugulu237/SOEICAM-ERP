@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fixture, date } from './helpers/cashier.mjs';
+import { fixture, date, user as seller } from './helpers/cashier.mjs';
 import { salesOrderAction } from '../src/server/domain/sales-orders.js';
 import { outletExpiryWorkspace } from '../src/server/domain/outlet-expiry-workspace.js';
 import { recordOutletExpiryReceipt } from '../src/server/domain/outlet-expiry-receipts.js';
 import { promotionExchangeReport } from '../src/server/domain/promotion-exchange-report.js';
+import { recordOutletReplacementDelivery } from '../src/server/domain/outlet-replacement-fulfillment.js';
 
 const manager = { id: 'gm', role: 'admin', full_name: 'Test Manager' };
 const productId = 'product-a';
@@ -77,8 +78,86 @@ async function priorExchange({ priorRecovery, ordinaryUnits }) {
   await s.Product.update(productId, { current_cost: 123, cost_price: 133, standard_cost: 177, components });
   const [replacementRule] = await s.PostingRule.filter({ rule_key: 'customer_replacement_expense' });
   await s.PostingRule.update(replacementRule.id, { account_id: 'expense' });
-  return { ...env, s, warehouse, cup, packaging, sale, exchange, issue, expense };
+  return { ...env, s, warehouse, cup, packaging, sale, exchange, issue, expense, stock };
 }
+
+test('a deferred replacement returns to its sales point and can itself expire at its own posted lot cost', async () => {
+  const f = await priorExchange({ priorRecovery: true, ordinaryUnits: 0 });
+  const pointKey = 'customer:' + customerId;
+  const shelf = async () => (await outletExpiryWorkspace(f.client, manager, { pointKey, date })).products.find(p => p.id === productId);
+  const collect = (quantity, due, reference) => recordOutletExpiryReceipt(f.client, manager, {
+    customerId, date, reference, requestKey: crypto.randomUUID(),
+    lines: [{ product_id: productId, quantity, replacement_due_quantity: due, recovered: [] }],
+  });
+  const { record: initial } = await collect(2, 2, 'LATER-OWED');
+  assert.equal((await shelf())?.available_quantity || 0, 0);
+  const cost = 88.55;
+  const balance = await f.stock(2, cost, 'FRESH-ON-NEXT-SUPPLY');
+  const { id, lines } = await recordOutletReplacementDelivery(f.client, manager, {
+    requestKey: crypto.randomUUID(), pointKey, reference: 'NEXT-DELIVERY',
+    lines: [{ receipt_line_id: initial.lines[0].spoilage_id, quantity: 2 }],
+  });
+  assert.equal((await f.s.StockBalance.get(balance.id))?.quantity || 0, 0);
+  assert.equal((await shelf())?.available_quantity, 2);
+  const supplied = await f.s.SpoilageRecord.get(lines[0].id);
+  assert.equal(supplied.outlet_replacement_batch_id, id);
+  const audit = await f.s.AuditLog.get(id);
+  await f.s.AuditLog.update(id, { outlet_replacement_checksum: 'changed' });
+  assert.equal((await shelf())?.available_quantity, 0, 'a changed batch cannot support another cost posting');
+  await f.s.AuditLog.update(id, { outlet_replacement_checksum: audit.outlet_replacement_checksum });
+  const original = await f.s.SpoilageRecord.get(initial.lines[0].spoilage_id);
+  await f.s.SpoilageRecord.update(original.id, { point_key: 'location:another-branch' });
+  const disputed = await shelf();
+  assert.equal(disputed.shelf_quantity - disputed.available_quantity, 2, 'a receipt belonging to a different point cannot substantiate the new delivery');
+  await f.s.SpoilageRecord.update(original.id, { point_key: pointKey });
+  const priorStock = await f.s.StockMovement.list(), priorSales = await f.s.Invoice.list(), priorPackaging = await f.s.Account.get(f.packaging.id);
+  const { record: next } = await collect(1, 0, 'RE-RETURN');
+  assert.equal(next.original_cost, cost);
+  const [allocation] = next.lines[0].cost_allocations;
+  assert.deepEqual([allocation.source_type, allocation.source_id, allocation.journal_id, allocation.lot_number, allocation.value],
+    ['SpoilageRecord', supplied.id, supplied.journal_id, 'FRESH-ON-NEXT-SUPPLY', cost]);
+  const posted = await f.s.JournalLine.filter({ journal_id: next.journal_id });
+  assert.ok(posted.some(l => l.account_id === allocation.basis_account_id && l.credit === cost));
+  assert.ok(posted.some(l => l.account_id === next.loss_account_id && l.debit === cost));
+  assert.equal((await shelf())?.available_quantity, 1);
+  assert.deepEqual(await f.s.StockMovement.list(), priorStock);
+  assert.deepEqual(await f.s.Invoice.list(), priorSales);
+  assert.deepEqual(await f.s.Account.get(f.packaging.id), priorPackaging);
+});
+
+test('period history groups a multi-receipt replacement delivery once and only its seller sees personal quantities', async () => {
+  const f = await priorExchange({ priorRecovery:true, ordinaryUnits:0 });
+  const labels = ['HISTORY-RETURN-1','HISTORY-RETURN-2'], requested = [];
+  for (const reference of labels) {
+    const {record} = await recordOutletExpiryReceipt(f.client,manager,{customerId,date,reference,requestKey:crypto.randomUUID(),
+      lines:[{product_id:productId,quantity:1,replacement_due_quantity:1,recovered:[]}]});
+    requested.push({receipt_line_id:record.lines[0].spoilage_id,quantity:1});
+  }
+  await f.stock(2,51.25,'FRESH-HISTORY');
+  await f.s.Employee.update('cashier',{role:'employee',allowed_modules:['sales'],status:'active'});
+  const batch = await recordOutletReplacementDelivery(f.client,seller,{pointKey:'customer:'+customerId,requestKey:crypto.randomUUID(),
+    reference:'SUPPLY-SLIP',lines:requested});
+  const report = (actor,day=date) => promotionExchangeReport(f.client,actor,{from:day,to:day});
+  const group = r => r.records.filter(item=>item.source==='replacement_delivery');
+  const managerRecords = await report(manager), items = group(managerRecords);
+  assert.equal(items.length,1);
+  const [row] = items;
+  assert.deepEqual([row.id,row.kind,row.quantity,row.value,row.reference,row.date,row.employee_id],[batch.id,'exchange',2,102.5,'SUPPLY-SLIP',date,'cashier']);
+  assert.deepEqual(row.lines.map(l=>l.return_reference).sort(),labels);
+  assert.deepEqual(row.lines.map(l=>l.value),[51.25,51.25]);
+  assert.equal(new Set(row.lines.map(l=>l.journal_id)).size,2);
+  assert.ok(row.lines.every(l=>l.journal_number && !l.recovered && !l.replacement_quantity));
+  assert.equal(managerRecords.records.filter(r=>r.kind==='return').length,2);
+  const personal = group(await report(seller));
+  assert.equal(personal.length,1); assert.equal(personal[0].quantity,2); assert.equal(personal[0].value,null);
+  assert.doesNotMatch(JSON.stringify(personal),/journal_|51\.25|102\.5/);
+  const colleague={id:'another-login',role:'user'};
+  await f.s.Employee.create({user_id:colleague.id,role:'employee',allowed_modules:['sales'],status:'active'});
+  assert.deepEqual(group(await report(colleague)),[]);
+  assert.deepEqual(group(await report(manager,'2000-01-01')),[]);
+  await f.s.JournalEntry.update(row.lines[1].journal_id,{status:'reversed'});
+  await assert.rejects(report(manager),{status:409});
+});
 
 for (const scenario of [
   { name: 'a replacement whose earlier exchange recovered two cups', priorRecovery: true, ordinaryUnits: 0, returnedCups: 1 },

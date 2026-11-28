@@ -46,6 +46,7 @@ export default function OutletExpiryReceiptForm({onClose,onSaved}) {
   const [pointList,setPointList]=useState([]);
   const [workspace,setWorkspace]=useState(null),[reload,setReload]=useState(0),[loading,setLoading]=useState(true),[loadError,setLoadError]=useState('');
   const [rows,setRows]=useState([]),[warehouse,setWarehouse]=useState(''),[reference,setReference]=useState(''),[review,setReview]=useState(false);
+  const [replacementMode,setReplacementMode]=useState('all');
   const [busy,setBusy]=useState(false),[saveError,setSaveError]=useState(''),[receipt,setReceipt]=useState(null);
   const [pointChange,setPointChange]=useState(null);
   const pending=useRef(null),lock=useRef(false),packagingSection=useRef(null),directory=useRef(null);
@@ -74,18 +75,19 @@ export default function OutletExpiryReceiptForm({onClose,onSaved}) {
   const indexed=new Map(products.map(p=>[p.id,p]));
   const entered=rows.map(row=>({...row,product:indexed.get(row.id)}));
   const recoverQty=row=>readyPacks(row.product).reduce((sum,p)=>sum+(Number(row.counts[p.product_id])||0),0);
+  const dueQty=row=>replacementMode==='none'?0:replacementMode==='custom'?(row.due??row.qty):row.qty;
   const returned=entered.reduce((s,r)=>s+(Number(r.qty)||0),0),recovered=entered.reduce((s,r)=>s+recoverQty(r),0);
   const destination=locations.find(l=>l.id===warehouse);
-  const ready=Boolean(data?.date&&point&&rows.length&&rows.length<=50&&(!recovered||destination)&&entered.every(row=>
-    row.product&&whole(row.qty,1,row.product.available_quantity)&&
-    (readyPacks(row.product).length?readyPacks(row.product).every(pack=>whole(row.counts[pack.product_id],0,cap(row.qty,pack))):row.none)
-  ));
-  const needsPackaging = !ready && !pointChange && rows.length>0 &&
-    entered.every(row=>row.product && whole(row.qty,1,row.product.available_quantity));
+  const validReturns=entered.every(row=>row.product&&whole(row.qty,1,row.product.available_quantity));
+  const validPackaging=(!recovered||destination)&&entered.every(row=>
+    readyPacks(row.product).length?readyPacks(row.product).every(pack=>whole(row.counts[pack.product_id],0,cap(row.qty,pack))):row.none);
+  const ready=Boolean(data?.date&&point&&rows.length&&rows.length<=50&&validReturns&&validPackaging&&entered.every(row=>whole(dueQty(row),0,Number(row.qty))));
+  const needsPackaging = !validPackaging && !pointChange && rows.length>0 && validReturns;
   const editRow=(id,update)=>{if(lock.current||pending.current||review)return;setRows(list=>list.map(row=>row.id===id?update(row):row));setSaveError('');};
   function choosePoint(next) {
     setSelection(next);
     setRows([]);
+    setReplacementMode('all');
     setWarehouse('');
     setReference('');
     setSaveError('');
@@ -115,7 +117,7 @@ export default function OutletExpiryReceiptForm({onClose,onSaved}) {
     if(lock.current||receipt||(!pending.current&&(!ready||!review)))return;
     const body=pending.current||{action:'recordOutletExpiryReceipt',requestKey:crypto.randomUUID(),
       customerId:point.customer_id,locationId:point.location_id||'',warehouseId:recovered?warehouse:'',date:data.date,reference:reference.trim(),
-      usableConfirmed:recovered>0,lines:entered.map(row=>({product_id:row.id,quantity:Number(row.qty),
+      usableConfirmed:recovered>0,lines:entered.map(row=>({product_id:row.id,quantity:Number(row.qty),replacement_due_quantity:Number(dueQty(row)),
         recovered:readyPacks(row.product).filter(p=>Number(row.counts[p.product_id])>0).map(p=>({product_id:p.product_id,quantity:Number(row.counts[p.product_id])}))}))};
     pending.current=body;lock.current=true;setBusy(true);setSaveError('');
     let record;
@@ -143,6 +145,9 @@ export default function OutletExpiryReceiptForm({onClose,onSaved}) {
         <p className="flex items-center gap-2 font-semibold text-emerald-900"><CheckCircle2 size={20} aria-hidden/>{receipt.reference||t('Return received','Retour réceptionné')}</p>
         <p className="text-sm">{pointLabel(point)} · {receipt.date}</p>
         {Array.isArray(receipt.lines)&&<p className="text-sm"><strong>{receipt.lines.reduce((s,l)=>s+l.quantity,0)}</strong> {t('expired units','unité(s) périmée(s)')} · <strong>{receipt.lines.reduce((s,l)=>s+(l.recovered||[]).reduce((n,p)=>n+p.quantity,0),0)}</strong> {t('reusable packages','emballage(s) réutilisable(s)')}{receipt.warehouse_name&&' → '+receipt.warehouse_name}</p>}
+        {receipt.lines?.every(line=>line.replacement_due_quantity!=null)&&<p className="text-sm font-medium">
+          {t('Replacements owed at collection','Unités à remplacer à la collecte')} · {receipt.lines.reduce((total,line)=>total+line.replacement_due_quantity,0)}
+        </p>}
         <dl className="space-y-1 text-sm">{[
           [t('Original production cost','Coût de production initial'),receipt.original_cost],
           [t('Packaging added to inventory','Emballages remis en stock'),receipt.recovered_value],
@@ -197,6 +202,21 @@ export default function OutletExpiryReceiptForm({onClose,onSaved}) {
               {!locations.length&&<span className="mt-1 block text-xs text-amber-800">{t('Configure a packaging warehouse before receiving these items.','Paramétrez un magasin d’emballages pour réceptionner ces articles.')}</span>}
             </label>}
           </Step>}
+          {!!rows.length&&<Step n="4" title={t('Replacements owed','Produits à remplacer')}>
+            <label className="block text-sm">{t('What does this sales point still need?','Que reste-t-il à livrer à ce point de vente ?')}
+              <select aria-label={t('Replacements owed','Produits à remplacer')} className={selectStyle} value={replacementMode}
+                onChange={e=>setReplacementMode(e.target.value)}>
+                <option value="all">{t('Replace all returned units','Remplacer toutes les unités retournées')}</option>
+                <option value="none">{t('No replacements owed','Aucun remplacement dû')}</option>
+                <option value="custom">{t('Set quantities by product','Choisir les quantités par produit')}</option>
+              </select>
+            </label>
+            <p className="text-xs text-slate-600">{t('Enter zero for replacements already recorded or waived. Confirm each delivery when fresh goods are supplied.','Indiquez zéro pour les remplacements déjà enregistrés ou non dus. Confirmez chaque livraison au moment de remettre les produits frais.')}</p>
+            {replacementMode==='custom'&&entered.map(row=><Count key={row.id}
+              label={t('Still owed','Reste à livrer')+' · '+(row.product?.name||row.name)}
+              min={0} max={Number(row.qty)} value={dueQty(row)} invalid={!whole(dueQty(row),0,Number(row.qty))}
+              onChange={due=>editRow(row.id,current=>({...current,due}))}/>)}
+          </Step>}
           {!!rows.length&&<label className="block text-sm">{t('Paper receipt reference (optional)','Référence du reçu papier (facultatif)')}
             <Input aria-label={t('Paper receipt reference','Référence du reçu papier')} className="mt-1 h-11" maxLength={120} value={reference} onChange={e=>setReference(e.target.value)}/></label>}
         </fieldset>}
@@ -205,6 +225,7 @@ export default function OutletExpiryReceiptForm({onClose,onSaved}) {
           {reference.trim()&&<p className="break-words text-sm">{reference.trim()}</p>}
           <ul className="divide-y border-y text-sm">{entered.map(row=><li className="py-2" key={row.id}>
             <p className="flex justify-between gap-3"><strong>{row.product?.name}</strong><span className="tabular-nums">{row.qty}</span></p>
+            <p className="text-slate-600">{t('Still owed','Reste à livrer')} · {dueQty(row)}</p>
             {readyPacks(row.product).filter(p=>Number(row.counts[p.product_id])>0).map(p=><p key={p.product_id} className="text-slate-600">{p.product_name} · {row.counts[p.product_id]} {t('recovered','récupéré(s)')}</p>)}
           </li>)}</ul>
           <p className="text-sm"><strong>{returned}</strong> {t('expired units','unité(s) périmée(s)')} · <strong>{recovered}</strong> {t('reusable packages','emballage(s) réutilisable(s)')}{recovered>0&&destination?' → '+destination.name:''}</p>

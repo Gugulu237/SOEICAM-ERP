@@ -9,6 +9,10 @@ import { Label } from '@/components/ui/label';
 import SaleProductPicker from '@/components/sales/SaleProductPicker';
 import MobileInfo from '@/components/shared/MobileInfo';
 
+function ExchangeHint() {
+  return <p className="text-xs leading-5 text-slate-600">{ui('Use this for goods collected and replaced together. For an earlier collection, use Outstanding replacements.')}</p>;
+}
+
 export default function SaleReplacements(props) {
   return props.central?<CentralReplacements {...props}/>:<LegacyReplacements {...props}/>;
 }
@@ -62,7 +66,7 @@ function CentralReplacements({rows=[],stock,lines,disabled,onChange,declared,onD
     else if(!rows.length&&!cannotChoose)setPicker(true);
   };
   return <section aria-label={ui('Stock replacements')} className="min-w-0 space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
-    <h3 className="flex gap-2 text-sm font-semibold"><RotateCcw size={17} aria-hidden="true"/>{ui('Product exchanges')}</h3>
+    <h3 className="flex gap-2 text-sm font-semibold"><RotateCcw size={17} aria-hidden="true"/>{ui('Product exchanges')}</h3><ExchangeHint/>
     <div role="group" aria-label={ui('Spoilage replacement answer')} className="grid grid-cols-2 gap-2">{[[false,'No replacements'],[true,'Yes, goods replaced']].map(([value,label])=><Button key={label} type="button" variant={declared===value?'default':'outline'} className="min-h-11 whitespace-normal" aria-pressed={declared===value} disabled={disabled} onClick={()=>declare(value)}>{ui(label)}</Button>)}</div>
     {declared===true&&<>{locationConfigured===false&&<p role="alert" className="text-sm text-red-700">{ui('A central finished goods location is not configured. Please contact the administrator.')}</p>}
       <p className="text-xs text-slate-600">{ui('Select expired products returned with their cups or bottles. Mark any line where no packaging was recovered.')}</p>
@@ -120,7 +124,7 @@ function LegacyReplacements({ rows = [], stock, lines, date, disabled, onChange,
   const quantity=(p,value)=>{const at=rows.findIndex(row=>row.product_id===p.id);if(value===null){onChange(rows.filter((_,i)=>i!==at));return;}if(at>=0)update(at,{quantity:value});else onChange([...rows,{product_id:p.id,quantity:value,reason:'expired',expiry_date:'',lot_number:''}]);};
   const update = (index, patch) => onChange(rows.map((row, i) => i === index ? { ...row, ...patch } : row));
   return <section className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3" aria-label={ui('Stock replacements')}>
-<h3 className="flex items-center gap-2 text-sm font-semibold"><RotateCcw size={17} aria-hidden="true"/>{ui('Replace damaged or expired products')}</h3><p className="mt-2 text-xs leading-5 text-slate-600">{ui('Add products to sell, replace, or both. With replacements only, this record is an exchange with no customer charge.')}</p><div role="group" aria-label={ui('Spoilage replacement answer')} className="mt-3 grid grid-cols-2 gap-3">{[[false,'No replacements'],[true,'Yes, goods replaced']].map(([value,label])=><Button key={label} type="button" variant={answer===value?'default':'outline'} className="min-h-11 whitespace-normal" aria-pressed={answer===value} disabled={disabled} onClick={()=>choose(value)}>{ui(label)}</Button>)}</div>
+<h3 className="flex items-center gap-2 text-sm font-semibold"><RotateCcw size={17} aria-hidden="true"/>{ui('Replace damaged or expired products')}</h3><ExchangeHint/><div role="group" aria-label={ui('Spoilage replacement answer')} className="mt-3 grid grid-cols-2 gap-3">{[[false,'No replacements'],[true,'Yes, goods replaced']].map(([value,label])=><Button key={label} type="button" variant={answer===value?'default':'outline'} className="min-h-11 whitespace-normal" aria-pressed={answer===value} disabled={disabled} onClick={()=>choose(value)}>{ui(label)}</Button>)}</div>
     {answer===true && <div className="mt-2 space-y-3">
       <MobileInfo title={ui('Stock replacements')} desktopClassName="text-xs leading-5 text-slate-600"><p>{ui('Free like-for-like replacements reduce the selected stock and do not increase the customer bill. Collected goods are quarantined. Include these exchanges on this supply receipt; do not enter replacements already recorded separately.')}</p></MobileInfo>
       {rows.map((row, index) => {

@@ -105,18 +105,34 @@ test('branch first; validate proven returnable units, counted packages and chose
   f.change('Paper receipt reference','  RET-5  ');const shown=f.click(review);
   assert.match(shown,/Cup warehouse/);assert.match(shown,/original production cost/);assert.match(shown,/500g cup/);
   await f.button(confirm).onClick();const receipt=f.draw();
-  assert.deepEqual(f.r.calls.at(-1),{action:'recordOutletExpiryReceipt',requestKey:f.r.calls.at(-1).requestKey,customerId:'lowe',locationId:'west',date:'2026-11-28',warehouseId:'packs',usableConfirmed:true,reference:'RET-5',lines:[{product_id:'yog',quantity:4,recovered:[{product_id:'cup',quantity:2}]},{product_id:'milk',quantity:1,recovered:[]}]});
+  assert.deepEqual(f.r.calls.at(-1),{action:'recordOutletExpiryReceipt',requestKey:f.r.calls.at(-1).requestKey,customerId:'lowe',locationId:'west',date:'2026-11-28',warehouseId:'packs',usableConfirmed:true,reference:'RET-5',lines:[{product_id:'yog',quantity:4,replacement_due_quantity:4,recovered:[{product_id:'cup',quantity:2}]},{product_id:'milk',quantity:1,replacement_due_quantity:1,recovered:[]}]});
   assert.ok(f.r.calls.at(-1).requestKey);assert.deepEqual(f.r.saved,[f.result]);assert.equal(f.r.closed,0);
   assert.match(receipt,/Original production cost/);assert.match(receipt,/1200 FCFA/);assert.match(receipt,/200 FCFA/);
   assert.match(receipt,/Expired Loss expense/);assert.match(receipt,/1000 FCFA/);assert.match(receipt,/>5<\/strong> expired units/);assert.match(receipt,/Cup warehouse/);assert.match(receipt,/href="\/accounting\/journals\/j1"/);
+});
+
+test('set different replacement quantities, review them and keep them separate from packaging counts',async ctx=>{
+  const f=fixture(ctx);await f.branch();
+  f.change(f.amount(),'4');f.change(f.amount('Milk'),'2');f.click('No packaging recovered');
+  f.change('Replacements owed','custom');
+  const label='Still owed · Yogurt 500g';
+  assert.equal(f.field(label).value,'4');
+  f.change(label,'5');assert.ok(f.field(label)['aria-invalid']);assert.ok(f.button(review).disabled);
+  f.change(label,'3');f.change('Still owed · Milk','0');
+  const summary=f.click(review);assert.match(summary,/Still owed · 3/);assert.match(summary,/Still owed · 0/);
+  await f.button('Confirm return').onClick();
+  assert.deepEqual(f.r.calls.at(-1).lines.map(row=>[row.product_id,row.quantity,row.replacement_due_quantity,row.recovered]),[['yog',4,3,[]],['milk',2,0,[]]]);
+  assert.match(f.draw(),/Replacements owed at collection · 3/);
 });
 
 test('zero recovery is explicit, needs no destination and supports a French-language return',async ctx=>{
   const f=fixture(ctx,'fr');await f.branch();assert.match(f.draw(),/Contrôlez sa sortie de stock/);
   f.change(f.amount(),'2');f.click('Aller aux emballages');assert.equal(f.button('Vérifier le retour'),undefined);
   f.click('Aucun emballage récupéré');assert.equal(f.field(cup).value,'0');assert.equal(f.field('Magasin des emballages'),undefined);
+  f.change('Produits à remplacer','none');
   f.click('Vérifier le retour');await f.button('Confirmer le retour').onClick();
   const post=f.r.calls.at(-1);assert.equal(post.warehouseId,'');assert.equal(post.usableConfirmed,false);assert.deepEqual(post.lines[0].recovered,[]);
+  assert.equal(post.lines[0].replacement_due_quantity,0);
   assert.match(f.draw(),/Charge de perte sur périmés/);
 });
 
@@ -146,7 +162,7 @@ test('a late outlet response cannot replace the selected branch catalogue or cha
   assert.equal(f.field(f.amount()),undefined);assert.equal(f.field(f.amount('Juice bottle')).value,'2');
   f.click('No packaging recovered');f.click(review);await f.button('Confirm return').onClick();
   const post=f.r.calls.at(-1);assert.equal(post.customerId,'east');assert.equal(post.locationId,'');
-  assert.deepEqual(post.lines,[{product_id:'juice',quantity:2,recovered:[]}]);
+  assert.deepEqual(post.lines,[{product_id:'juice',quantity:2,replacement_due_quantity:2,recovered:[]}]);
 });
 
 test('validation rejection preserves counts; uncertain network response and double tap retry the identical receipt only',async ctx=>{
