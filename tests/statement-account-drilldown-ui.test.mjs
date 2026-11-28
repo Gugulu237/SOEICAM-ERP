@@ -61,9 +61,38 @@ test('Balance Sheet account and cumulative earnings details show opening history
  }finally{r.cleanup();globalThis.window=previousWindow;delete globalThis.__statementAccountUI;}
 });
 
-test('Cash Flow drill-down uses applied report dates even after unapplied date edits and needs no new request',async()=>{
- const render=await renderer(),r=runtime();globalThis.__statementAccountUI=r;
- try{paint(r,render,'cash');await r.flush();paint(r,render,'cash');r.controls.find(p=>p.id==='cashflow-from').onChange({target:{value:'2026-10-01'}});paint(r,render,'cash');await r.elements.find(e=>e.tag==='form').props.onSubmit({preventDefault(){}});await r.flush();paint(r,render,'cash');r.controls.find(p=>p.id==='cashflow-from').onChange({target:{value:'2026-10-15'}});paint(r,render,'cash');const calls=r.requests.length;accountButton(r,'Vehicle fuel').onClick();paint(r,render,'cash');assert.equal(r.drilldown.detail.fromDate,'2026-10-01');assert.equal(r.drilldown.detail.toDate,'2026-10-31');assert.equal(r.drilldown.detail.periodTotal,-100);assert.deepEqual(r.drilldown.detail.rows.map(row=>row.journalId),['fuel']);assert.equal(r.requests.length,calls);
+test('a cash operation opens a single journal row per posting across accounts, using the applied dates',async()=>{
+ const render=await renderer(),r=runtime();
+ globalThis.__statementAccountUI=r;
+ r.journals.push({id:'split',entry_date:'2026-10-07',journal_number:'JV-split',status:'posted',description:'Consolidated dispatch costs'});
+ r.lines.push(
+  {journal_id:'split',account_id:'cash',credit:10.25,debit:0},
+  {journal_id:'split',account_id:'fuel',credit:0,debit:7.15},
+  {journal_id:'split',account_id:'child',credit:0,debit:3.10}
+ );
+ r.accounts.find(a=>a.id==='cash').balance-=10.25;
+ const draw=()=>paint(r,render,'cash');
+ const setFrom=date=>r.controls.find(p=>p.id==='cashflow-from').onChange({target:{value:date}});
+ const apply=async()=>{await r.elements.find(e=>e.tag==='form').props.onSubmit({preventDefault(){}});await r.flush();return draw();};
+ const operation=()=>accountButton(r,'Distribution, transport and fuel');
+ try{
+  draw();await r.flush();draw();setFrom('2026-10-01');draw();let html=await apply();
+  assert.doesNotMatch(html,/href="\/accounting\/journals\/|Consolidated dispatch costs/);
+  setFrom('2026-10-15');draw();
+  const calls=r.requests.length;
+  assert.equal(operation().type,'button');assert.equal(operation()['aria-haspopup'],'dialog');
+  operation().onClick();html=draw();
+  const detail=r.drilldown.detail;
+  assert.equal(detail.fromDate,'2026-10-01');assert.equal(detail.toDate,'2026-10-31');
+  assert.equal(detail.periodTotal,-150.25);assert.equal(detail.outflow,150.25);
+  assert.deepEqual(detail.rows.map(row=>[row.journalId,row.effect]),[['fuel',-100],['child',-40],['split',-10.25]]);
+  assert.match(html,/href="\/accounting\/journals\/split"/);assert.match(html,/Consolidated dispatch costs/);
+  assert.doesNotMatch(html,/JV-old-fuel|JV-sales/);
+  assert.equal(r.requests.length,calls);
+  r.drilldown.onClose();html=draw();assert.doesNotMatch(html,/href="\/accounting\/journals\//);
+  operation().onDoubleClick();html=draw();assert.match(html,/Consolidated dispatch costs/);
+  html=await apply();assert.doesNotMatch(html,/Consolidated dispatch costs|JV-split/);
+  assert.equal(operation(),undefined);assert.equal(r.requests.length,calls+1);
  }finally{r.cleanup();delete globalThis.__statementAccountUI;}
 });
 

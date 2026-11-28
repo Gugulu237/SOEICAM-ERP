@@ -1,4 +1,12 @@
 {
+  "Cash flow by operation": "Flux de trésorerie par opération",
+  "Select an operation to see the receipts and payments included in its total.": "Sélectionnez une opération pour voir les encaissements et décaissements compris dans son total.",
+  "Expand an operation under Needs classification to review its journal entries.": "Ouvrez une opération dans « Classification nécessaire » pour examiner ses écritures.",
+  "Operation": "Opération",
+  "Fixed asset purchases": "Acquisitions d’immobilisations",
+  "Proceeds from fixed asset disposals": "Encaissements sur cessions d’immobilisations",
+  "Other fixed asset receipts": "Autres encaissements liés aux immobilisations",
+  "This report uses posted journals and their dated reversals. Unpaid invoices and depreciation do not generate cash movements.": "Cet état utilise les écritures comptabilisées et leurs extournes datées. Les factures impayées et les dotations aux amortissements ne génèrent pas de flux de trésorerie.",
   "The receipt service did not return a result.": "Le service de réception n’a renvoyé aucun résultat.",
   "Reconcile the original deliveries and earlier returns at this sales point.": "Rapprochez les livraisons d’origine et les retours précédents de ce point de vente.",
   "The next delivery has no verifiable posted cost of goods sold. Review its stock issue and original sale journal.": "Le coût comptabilisé des produits vendus pour la prochaine livraison ne peut pas être vérifié. Contrôlez sa sortie de stock et l’écriture de vente d’origine.",

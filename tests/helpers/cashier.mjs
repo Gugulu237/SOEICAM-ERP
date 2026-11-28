@@ -13,6 +13,7 @@ export function records() {
   rows.Account.push({ id: 'payable', account_number: '4010', name: 'Payable', account_type:'liability', is_active: true, is_posting: true, normal_balance: 'credit', balance: 0 });
   rows.TreasuryAccount = ['till', 'float', 'bank'].map((id, i) => ({ id, name: id, account_type: ['cash', 'petty_cash', 'bank'][i], is_active: true, balance: 100000, gl_account_id: id + '-gl' }));
   rows.TreasuryTransaction = []; rows.Payment = []; rows.PaymentAllocation = []; rows.Invoice = []; rows.InvoiceLine = [];
+  rows.FixedAsset = [];
   rows.CashHandover = [{ id: 'handover', handover_number: 'HOV-01', commercial_id: 'agent-a', commercial_name: 'Agent A', handover_date: date, expected_amount: 1000, offered_amount: 1000, received_amount: 0, status: 'submitted' }];
   rows.CashHandoverAllocation = [{ id: 'allocation', handover_id: 'handover', collection_id: 'collection', amount_allocated: 1000 }];
   rows.CashCollection = [{ id: 'collection', commercial_id: 'agent-a', commercial_name: 'Agent A', customer_name: 'Customer A', customer_id: 'customer-a', collection_date: date, amount_collected: 1000, received_amount: 0, outstanding_amount: 1000, method: 'cash', status: 'handover_submitted' }];

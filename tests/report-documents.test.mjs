@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { reportSnapshot, reportPrintHtml, reportWorkbook, showPrintReport } from '../src/lib/report-document.js';
 import { tableReport, cashFlowDocument, companySalesDocument, auditDocument, stockDocument, warehouseAdjustmentDocument, salesInvoiceDocument } from '../src/lib/report-models.js';
 import { loadReportPages } from '../src/lib/report-pages.js';
+import { buildCashFlow, cashFlowCsv } from '../src/lib/cash-flow.js';
 
 const fixture=()=>({title:'Balance sheet',generatedAt:'2026-10-21T12:00:00.000Z',metadata:[['As at','2026-10-20']],notes:['Difference: 25.25 XAF. Review before relying on these figures.'],sections:[{title:'Assets',columns:['Account','Name',{label:'Amount',type:'money'}],rows:[['0010','Lait & café',150.75],['0011','=HYPERLINK("https://example.test")',-25.5]],totals:[['','Total assets',125.25]]},{title:'Equity',columns:['Description',{label:'Amount',type:'money'}],rows:[['Current earnings',100]]}]});
 function inspectWorkbook(bytes) {
@@ -75,6 +76,36 @@ test('filtered table exports preserve values and exclude UI actions, while suppo
 test('cash flow export preserves reconciliation, all review issues, unfiltered history and internal transfer markers',()=>{
   const r=cashFlowDocument({from:'2026-10-01',to:'2026-10-21',generated_at:'2026-10-21T12:00:00Z',opening:100,inflow:50,outflow:25,net:25,closing:125,reconciliation_difference:0,issues:Array.from({length:23},(_,i)=>`Review ${i}`),activities:[],components:[],history:[{date:'2026-10-21',journal_number:'JV1',cash_accounts:['Cash'],counterpart_accounts:['Bank'],inflow:20,outflow:0,internal_transfer:20,review:'Check reference'}]});
   assert.equal(r.notes.filter(n=>n.startsWith('Review')).length,23);assert.ok(r.sections[0].rows.some(row=>row[0]==='Closing cash'&&row[1]===125));assert.equal(r.sections[3].rows[0][9],20);reportWorkbook(r);
+});
+test('cash flow print, workbook and CSV show one operation and retain its posted payments',()=>{
+  const accounts = [
+    {id:'cash', account_number:'C', name:'Cash', account_type:'asset', normal_balance:'debit', is_treasury:true, balance:-27.75},
+    {id:'fixed', account_number:'F', name:'Capital assets', account_type:'asset', normal_balance:'debit', subtype:'fixed_asset', is_posting:false},
+    ...['one','two'].map(id=>({id, parent_id:'fixed', account_number:id, name:'Test '+id, account_type:'asset', normal_balance:'debit'})),
+  ];
+  const day = '2025-04-14';
+  const journals = ['one','two'].map(id=>({id, journal_number:'JV-'+id, status:'posted', entry_date:day}));
+  const lines = journals.flatMap(({id},index)=>{
+    const paid = [15.25,12.50][index];
+    return [{journal_id:id,account_id:id,debit:paid}, {journal_id:id,account_id:'cash',credit:paid}];
+  });
+  const report = buildCashFlow({accounts, journals, from:day, to:day, periodLines:lines, cashLines:lines.filter(l=>l.account_id==='cash')});
+  const doc = cashFlowDocument(report);
+  const operation = ['Investing activities','Fixed asset purchases',0,27.75,-27.75];
+  assert.deepEqual(doc.sections[1].rows.filter(row=>row[1]==='Fixed asset purchases'),[operation]);
+  assert.match(reportPrintHtml(doc), /Fixed asset purchases<\/td><td class="number">0\.00<\/td><td class="number">27\.75/);
+  const exported = inspectWorkbook(reportWorkbook(doc)).sheets;
+  const activities = Object.values(exported[1].cells);
+  assert.equal(activities.filter(cell=>cell.value==='Fixed asset purchases').length,1);
+  assert.ok(activities.some(cell=>cell.value===-27.75 && cell.type==='n'));
+  const csv = cashFlowCsv(report);
+  assert.ok(csv.includes(operation.map(v=>'"'+v+'"').join(',')));
+  for (const [index, journal] of journals.entries()) {
+    const history = doc.sections[3].rows[index];
+    assert.equal(history[1],journal.journal_number);
+    assert.ok(history.at(-1).includes('Fixed asset purchases'));
+    assert.ok(csv.includes(journal.journal_number));
+  }
 });
 test('sales report keeps selected-period figures separate from current all-date unpaid balances',()=>{
   const r=companySalesDocument({totals:{sales:105,net:100,tax:5,count:1},unverified_documents:2,overview:{cash_sales:20,credit_sales:85,pending_amount:500,overdue_amount:200,pending:[{document_number:'Old unpaid',balance:500}]},rows:[{document_number:'INV1',total:105}]},{from:'2026-10-01',to:'2026-10-21'});
