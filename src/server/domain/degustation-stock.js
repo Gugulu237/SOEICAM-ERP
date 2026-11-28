@@ -1,4 +1,5 @@
 import { readRecords } from './commercial-workspace.js';
+import { journalCents } from './journal-validation.js';
 const round = value => Math.round(Number(value) * 1000) / 1000;
 export function degustationQuantity(value = 0) {
   if (!['number', 'string'].includes(typeof value) || String(value).trim() === '' || !Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > 1e9 || round(value) !== Number(value)) throw Error('Enter a valid Dégustation quantity with at most three decimals.');
@@ -27,16 +28,20 @@ export const degustationMovements = (svc, dispatchId, warehouseId) => readRecord
 export function degustationHistory(movements, { costs = true } = {}) {
   const groups = new Map();
   for (const m of movements) {
-    let row = groups.get(m.document_id);
+    const document = m.document_id || m.id;
+    let row = groups.get(document);
     if (!row) {
-      row = { id: m.document_id, reference: m.degustation_reference || m.document_id, date: m.movement_date, customer_id: m.customer_id, customer_name: m.customer_name, employee_name: m.employee_name, recorded_by: m.recorded_by, recorded_at: m.recorded_at, notes: m.degustation_notes || '', lines: [] };
+      row = { id: document, reference: m.degustation_reference || m.document_id, date: m.movement_date, customer_id: m.customer_id, customer_name: m.customer_name, employee_name: m.employee_name, recorded_by: m.recorded_by, recorded_at: m.recorded_at, notes: m.degustation_notes || '', lines: [] };
       if (costs) Object.assign(row, { cost: 0, journal_id: m.journal_id || '', journal_number: m.journal_number || '' });
-      groups.set(m.document_id, row);
+      groups.set(document, row);
     }
     const line = row.lines.find(l => l.product_id === m.product_id);
     if (line) line.quantity = round(line.quantity + Number(m.quantity));
     else row.lines.push({ product_id: m.product_id, product_name: m.product_name, quantity: Number(m.quantity) });
-    if (costs) row.cost = Math.round((row.cost + Number(m.total_value || 0)) * 100) / 100;
+    if (costs && row.cost !== null) {
+      try { row.cost = m.total_value == null ? null : (journalCents(row.cost) + journalCents(m.total_value)) / 100; }
+      catch { row.cost = null; }
+    }
   }
   return [...groups.values()].sort((a, b) => String(b.recorded_at || b.date).localeCompare(String(a.recorded_at || a.date)));
 }

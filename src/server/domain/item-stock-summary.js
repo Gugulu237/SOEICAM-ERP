@@ -1,5 +1,6 @@
 import { readRecords } from './commercial-workspace.js';
-import { inventoryReadScopes } from './inventory-overview.js';
+import { canReadInventoryMargins, inventoryReadScopes } from './inventory-overview.js';
+import { finishedGoodsMargin } from '../../lib/finished-goods-margin.js';
 import { stockUnit } from '../../lib/item-units.js';
 import { businessDate } from '../../lib/business-date.js';
 import { recordedStockQuantity, stockLotHoldReason, validStockQuantity } from '../../lib/stock-balance.js';
@@ -52,6 +53,10 @@ export async function itemStockSummary(context, stores, productId, now = new Dat
   ]);
   if (!products[0]) throw Object.assign(new Error('Record not found in your permitted scope.'), { status: 404 });
   const summary = summarizeItemStock(products[0], balances, warehouses, now);
+  if (canReadInventoryMargins(context)) {
+    const margin = finishedGoodsMargin(products[0], balances, warehouses);
+    if (margin) summary.finished_goods_margin = margin;
+  }
   if(central&&commercial) {
     summary.stock_value=null;
     summary.warehouses=summary.warehouses.map(row=>({...row,stock_value:null}));

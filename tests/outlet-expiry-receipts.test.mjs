@@ -6,6 +6,7 @@ import { recordOutletExpiryReceipt } from '../src/server/domain/outlet-expiry-re
 import { outletExpiryWorkspace } from '../src/server/domain/outlet-expiry-workspace.js';
 import { postJournal } from '../src/server/domain/field-ops.js';
 import { centralDegustationAction } from '../src/server/domain/central-degustation.js';
+import { promotionExchangeReport } from '../src/server/domain/promotion-exchange-report.js';
 
 // A supplier, retailer and two branches whose receipts have already left FG.
 // No recovery test relies on a quantity remaining in the dispatch warehouse.
@@ -158,10 +159,20 @@ test('the accountant register shows separate verified expenses and matching jour
   assert.equal(expiry.kind,'return');assert.equal(expiry.date,date);assert.equal(expiry.expense,412.5);assert.equal(expiry.recovered_value,37.5);
   assert.equal(expiry.original_cost,450);assert.equal(expiry.journal_id,returned.journal_id);assert.equal(expiry.quantity,6);assert.match(expiry.point,/East/);
   assert.equal(issue.kind,'tasting');assert.equal(issue.expense,129);assert.equal(issue.quantity,2);assert.equal(issue.journal_id,tasting.journal_id);
+  const report = await promotionExchangeReport(f.client,user,{from:date,to:date});
+  assert.equal(report.allEmployees,true);assert.equal(report.costs_visible,true);
+  assert.deepEqual(report.records.map(r => [r.kind,r.value,r.quantity]).sort(),[['degustation',129,2],['return',412.5,6]]);
+  const collection=report.records.find(r => r.kind==='return');
+  assert.equal(collection.group_id,'customer-a');assert.equal(collection.location_id,f.shop.id);
+  assert.equal(collection.original_cost,450);assert.equal(collection.recovered_value,37.5);
+  assert.equal(collection.lines.length,2);assert.deepEqual(collection.lines.flatMap(r=>r.recovered).map(r=>[r.product_id,r.quantity,r.value]),[[f.cup.id,2,37.5]]);
+  assert.equal(report.records.find(r=>r.kind==='degustation').group_id,'');
+  assert.deepEqual((await promotionExchangeReport(f.client,user,{from:'1999-01-01',to:'2000-12-31'})).records,[]);
   assert.deepEqual(await snapshot(s),before);
   const posted=(await s.JournalLine.filter({journal_id:returned.journal_id,account_id:returned.loss_account_id}))[0];
   await s.JournalLine.update(posted.id,{debit:posted.debit+1});
   const flagged=(await accountantStockRegister(f.client,user,{action:'accountantStockRegister'})).records;
+  await assert.rejects(promotionExchangeReport(f.client,user,{from:date,to:date}),error=>error.status===409);
   assert.deepEqual(flagged.find(r=>r.id===returned.id),{id:returned.id,kind:'return',needs_review:true});
   assert.equal(flagged.find(r=>r.id===tasting.id).expense,129);
 });

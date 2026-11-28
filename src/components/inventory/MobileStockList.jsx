@@ -2,7 +2,7 @@ import React,{useMemo} from 'react';
 import { ChevronRight } from 'lucide-react';
 import ProductThumb from '@/components/shared/ProductThumb';
 import { inventoryDisplayName } from '@/lib/inventory-groups';
-import { formatDate,formatQuantity,formatXAF } from '@/lib/formatters';
+import { formatDate,formatQuantity,formatXAF,formatAccountingXAF } from '@/lib/formatters';
 import { stockUnit } from '@/lib/item-units';
 import { ui } from '@/lib/i18n';
 import { businessDate } from '@/lib/business-date';
@@ -25,7 +25,7 @@ export default function MobileStockList({ rows, quantities, balances=[], expande
           <span className="flex items-start justify-between gap-2"><span className="min-w-0 break-words text-sm font-semibold leading-5 text-foreground">{inventoryDisplayName(item,{includeSize:false})}</span>{Number(item.selling_price)>0&&<span className="shrink-0 text-right text-xs font-bold leading-5 tabular-nums">{formatXAF(item.selling_price)}</span>}</span>
           <span className="mt-1 block text-xs leading-4 text-muted-foreground">{variant.size || item.sku || stockUnit(item)}</span>
           {item.inventory_type!=='service'&&<span aria-label={ui('Quantity for {0}',item.name)} className="mt-2 block text-xs font-bold tabular-nums text-foreground">{formatQuantity(quantities.get(item.id)||0)} {ui(stockUnit(item))} <span className="font-normal text-muted-foreground">{ui('On hand')}</span></span>}
-          {item.finished_goods_margin?item.finished_goods_margin.production_unit_cost>0&&<span className="mt-1 block text-[10px] leading-4 text-muted-foreground">{ui('Production cost / unit')}: {formatXAF(item.finished_goods_margin.production_unit_cost)}</span>:Number(item.current_cost||item.purchase_price)>0&&<span className="mt-1 block text-[10px] leading-4 text-muted-foreground">{ui('Cost')}: {formatXAF(item.current_cost||item.purchase_price)}</span>}
+          {finished?item.finished_goods_margin?.production_unit_cost>0&&<span className="mt-1 block text-[10px] leading-4 text-muted-foreground">{ui('Production cost / unit')}: {formatAccountingXAF(item.finished_goods_margin.production_unit_cost)}</span>:Number(item.current_cost||item.purchase_price)>0&&<span className="mt-1 block text-[10px] leading-4 text-muted-foreground">{ui('Cost')}: {formatXAF(item.current_cost||item.purchase_price)}</span>}
           <FinishedGoodsMargin value={item.finished_goods_margin} compact/>
           {item.inventory_type!=='service'&&showExpiry&&<span className={'mt-1.5 block text-[10px] leading-4 '+(!packaging&&expiry?.expired?'font-semibold text-red-700':'text-muted-foreground')}>
             {packaging?ui('No expiry required'):expiry?.date?<>{ui(expiry.expired?'Expired':'Nearest recorded expiry')}: <time dateTime={expiry.date}>{formatDate(expiry.date)}</time></>:expiry?ui('Expiry unknown'):ui('No current batch expiry')}

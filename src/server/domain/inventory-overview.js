@@ -7,6 +7,10 @@ import {companySalesWarehouse} from '../../lib/sales-stock.js';
 import {principalRole} from './roles.js';
 import {canReadManagementAccounting} from '../../lib/management-access.js';
 import {finishedGoodsMargins} from '../../lib/finished-goods-margin.js';
+export function canReadInventoryMargins(context) {
+  return canReadManagementAccounting(principalRole(context.user,context.employee), context.employee ?? {});
+}
+
 export async function inventoryReadScopes(context, stores, names) {
   const scopes=await Promise.all(names.map(name=>recordScope(context,name,'filter',stores)));
   const central=await centralInventoryMode(stores),commercial=principalRole(context.user,context.employee)==='commercial';
@@ -35,8 +39,7 @@ export async function inventoryOverview(context, stores, {compact=false,includeR
   try{assertModule(context,'inventory');assertEntityAccess(context,'Product','update');canManageItems=true;}catch(error){if(error.status!==403)throw error;}
   const visibleProductIds=new Set(records[0].map(row=>row.id));
   const balanceRows=central&&commercial?records[1].filter(row=>visibleProductIds.has(row.product_id)).map(row=>Object.fromEntries(['id','product_id','product_name','warehouse_id','warehouse_name','quantity','qc_status','lot_number','batch_number','expiry_date'].filter(key=>Object.hasOwn(row,key)).map(key=>[key,row[key]]))):records[1];
-  const canReadCosts=canReadManagementAccounting(principalRole(context.user,context.employee),context.employee);
-  const margins=canReadCosts?finishedGoodsMargins(records[0],balanceRows,records[2]):null;
+  const margins=canReadInventoryMargins(context)?finishedGoodsMargins(records[0],balanceRows,records[2]):null;
   // Never trust a similarly named persisted/custom product field or expose a
   // derived cost through the margin to a reader without cost authority.
   const products=pricedAssemblyProducts(records[0]).filter(p=>!p.item_removed_at).map(({finished_goods_margin:ignored,...row})=>margins?.has(row.id)?{...row,finished_goods_margin:margins.get(row.id)}:row);

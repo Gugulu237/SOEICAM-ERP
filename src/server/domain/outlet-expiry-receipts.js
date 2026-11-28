@@ -71,12 +71,12 @@ const movementFields='id product_id product_name quantity total_value unit_cost 
 const spoilageFields='id record_type status product_id quantity original_cost expired_loss recovered_value cost_allocations recovered reported_date recorded_by outlet_expiry_receipt_id point_key customer_id location_id receipt_reference journal_id';
 const proofOf=(rows,fields)=>sorted(rows).map(row=>pick(row,fields));
 
-async function verifyReceipt(s,event,userId,fingerprint){
+async function verifyReceipt(s,event,userId,fingerprint,evidence){
  if(event.action!=='record_outlet_expiry_receipt'||event.module!==sourceModule||event.entity_type!==documentType||event.entity_id!==event.id||event.audit_source!=='server_verified'||event.user_id!==userId)throw reconcile();
  if(event.outlet_expiry_fingerprint!==fingerprint)throw fail('This request key belongs to another outlet expiry receipt. Refresh before recording a different return.',409);
  const proof=event.outlet_expiry_proof,record=proof?.record;
  if(!record||event.outlet_expiry_checksum!==digest(proof)||record.id!==event.id||record.policy!==policy||record.recorded_by!==userId)throw reconcile();
- const [journals,moves,spoilage,lines]=await Promise.all([readRecords(s.JournalEntry,{source_document_id:event.id,source_document_type:documentType}),readRecords(s.StockMovement,{document_id:event.id,document_type:documentType}),readRecords(s.SpoilageRecord,{outlet_expiry_receipt_id:event.id}),readRecords(s.JournalLine,{journal_id:record.journal_id})]);
+ const [journals,moves,spoilage,lines]=evidence??await Promise.all([readRecords(s.JournalEntry,{source_document_id:event.id,source_document_type:documentType}),readRecords(s.StockMovement,{document_id:event.id,document_type:documentType}),readRecords(s.SpoilageRecord,{outlet_expiry_receipt_id:event.id}),readRecords(s.JournalLine,{journal_id:record.journal_id})]);
  const journal=journals[0];
  if(journals.length!==1||journal.id!==record.journal_id||journal.status!=='posted'||journal.reversed_by_journal||journal.entry_date!==record.date||journal.source_module!==sourceModule||journal.posted_by!==userId||journal.journal_number!==record.journal_number||lines.some(row=>row.status!=='posted'))throw reconcile();
  try {
@@ -189,7 +189,7 @@ export async function recordOutletExpiryReceipt(client,user,body) {
  return {record,reused:false};
 }
 
-export async function verifyOutletExpiryEvent(stores,event) {
- const {record}=await verifyReceipt(stores,event,event.user_id,event.outlet_expiry_fingerprint);
+export async function verifyOutletExpiryEvent(stores,event,evidence) {
+ const {record}=await verifyReceipt(stores,event,event.user_id,event.outlet_expiry_fingerprint,evidence);
  return record;
 }

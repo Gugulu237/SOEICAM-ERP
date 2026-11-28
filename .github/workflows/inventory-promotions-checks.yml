@@ -3,9 +3,16 @@ on:
   pull_request:
     paths:
       - 'src/components/distribution/CentralDegustationForm.jsx'
-      - 'src/components/sales/PromotionExchangeHistory.jsx'
+      - 'src/components/sales/Promotion*.jsx'
+      - 'src/lib/promotion-*.js'
+      - 'src/server/domain/promotion-exchange-report.js'
       - 'src/components/inventory/**'
       - 'src/components/items/FinishedGoodsMargin.jsx'
+      - 'src/components/items/QuickItemPanel.jsx'
+      - 'src/components/items/InventoryFields.jsx'
+      - 'src/components/items/MobileItemOverview.jsx'
+      - 'src/views/ItemForm.jsx'
+      - 'src/server/domain/item-stock-summary.js'
       - 'src/components/accounting/IncomeStatement.jsx'
       - 'src/components/accounting/StatementSection.jsx'
       - 'src/components/accounting/mobile/MobileIncomeStatementBody.jsx'
@@ -16,7 +23,7 @@ on:
       - 'src/server/domain/central-degustation.js'
       - 'tests/finished-goods-margin*.test.mjs'
       - 'tests/central-degustation*.test.mjs'
-      - 'tests/promotion-history-ui.test.mjs'
+      - 'tests/promotion-*.test.mjs'
       - 'tests/inventory-workspace.test.mjs'
       - 'tests/income-statement*.test.mjs'
       - 'tests/statement-account-drilldown*.test.mjs'
@@ -41,7 +48,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Verify inventory costs, margins and promotional issues
-        run: node --test --test-concurrency=2 tests/finished-goods-margin.test.mjs tests/finished-goods-margin-ui.test.mjs tests/inventory-workspace.test.mjs tests/inventory-streamlined-ui.test.mjs tests/current-stock-ui.test.mjs tests/promotion-history-ui.test.mjs tests/central-degustation.test.mjs tests/central-degustation-ui.test.mjs tests/degustation.test.mjs tests/degustation-appropriation.test.mjs tests/assembly-pricing.test.mjs
+        run: node --test --test-concurrency=2 tests/finished-goods-margin.test.mjs tests/finished-goods-margin-ui.test.mjs tests/inventory-workspace.test.mjs tests/inventory-streamlined-ui.test.mjs tests/current-stock-ui.test.mjs tests/promotion-*.test.mjs tests/commercial-returns.test.mjs tests/outlet-expiry-receipts.test.mjs tests/item-stock-summary.test.mjs tests/central-degustation.test.mjs tests/central-degustation-ui.test.mjs tests/degustation.test.mjs tests/degustation-appropriation.test.mjs tests/assembly-pricing.test.mjs
       - name: Verify VAT-inclusive P&L, ledger reconciliation and exports
         run: node --test --test-concurrency=2 tests/income-statement-basis.test.mjs tests/income-statement-basis-ui.test.mjs tests/income-statement-sources.test.mjs tests/income-statement-sources-ui.test.mjs tests/financial-statements-ledger.test.mjs tests/statement-account-drilldown.test.mjs tests/statement-account-drilldown-ui.test.mjs
       - name: Lint changed interfaces

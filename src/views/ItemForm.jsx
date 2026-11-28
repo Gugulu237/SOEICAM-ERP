@@ -1,5 +1,6 @@
 import {usePhoneLayout} from '@/hooks/usePhoneLayout';
 import MobileItemOverview from '@/components/items/MobileItemOverview';
+import { fetchItemStockSummary } from '@/lib/item-stock-summary';
 import { assemblyEstimate } from '@/lib/assembly-pricing';
 import { watchItemCatalogue } from '@/lib/item-catalogue-sync';
 import ItemMaintenance from '@/components/items/ItemMaintenance';
@@ -66,7 +67,13 @@ export default function ItemForm({ embedded = false, itemId, initialType = "inve
   const [itemType, setItemType] = useState(requestedType);
   const [products, setProducts] = useState([]), [assets, setAssets] = useState([]), [accounts, setAccounts] = useState([]), [suppliers, setSuppliers] = useState([]), [units, setUnits] = useState(DEFAULT_ITEM_UNITS);
   const [loading, setLoading] = useState(true), [loadError, setLoadError] = useState(""), [reload, setReload] = useState(0);
-  const [components, setComponents] = useState([]), [quantityOnHand, setQuantityOnHand] = useState(0);
+  const [components, setComponents] = useState([]);
+  const [stockSummary, setStockSummary] = useState(null);
+  const currentStock = stockSummary?.product_id === id ? stockSummary : null;
+  const quantityOnHand = currentStock?.quantity_on_hand ?? 0;
+  const margin = currentStock?.finished_goods_margin;
+  const loadedItemId = savedItem?.id;
+  const savedAssembly = isAssemblyInventoryType(savedItem?.inventory_type);
   const [stockLoading, setStockLoading] = useState(isEdit), [stockError, setStockError] = useState(""), [stockReload, setStockReload] = useState(0);
   const [legacyUnits, setLegacyUnits] = useState(null);
   const [saving, setSaving] = useState(false), [unitBusy, setUnitBusy] = useState(false);
@@ -103,7 +110,7 @@ export default function ItemForm({ embedded = false, itemId, initialType = "inve
           inventory_type: type === "assembly" ? "assembly" : item.inventory_type,
           is_purchasable: item.is_purchasable ?? null,
           attributes: itemAttributes(item), unit_of_measure: unit, purchase_price: item.purchase_price ?? Number(item.current_cost || 0) * Number(item.purchase_to_storage_factor || 1),
-          ...(catalogueDraft ? { selling_price: item.selling_price ?? "" } : {}),
+          ...(catalogueDraft || type === "assembly" ? { selling_price: item.selling_price ?? (catalogueDraft ? "" : 0) } : {}),
         }; originalForm.current = {...loaded,components:item.components || []}; return loaded; });
       } else if (copySourceId) {
         const blueprint=copyAssemblyBlueprint(source);
@@ -119,13 +126,17 @@ export default function ItemForm({ embedded = false, itemId, initialType = "inve
   // editor become usable while this independent, read-only value is loading.
   useEffect(() => {
     let active = true;
-    setStockError(""); setStockLoading(isEdit); setQuantityOnHand(0);
-    if (isEdit) erp.entities.StockBalance.aggregate({ query: { product_id: id }, sum: ['quantity'] })
-      .then(total => { if (active) setQuantityOnHand(Math.round(Number(total.sum_quantity || 0) * 1000) / 1000); })
+    setStockError(""); setStockLoading(isEdit); setStockSummary(null);
+    if (!isEdit || loadedItemId !== id) return;
+    const controller = new AbortController();
+    const request = savedAssembly ? fetchItemStockSummary(id, {signal: controller.signal})
+      : erp.entities.StockBalance.aggregate({query: {product_id: id}, sum: ['quantity']})
+        .then(total => ({product_id: id, quantity_on_hand: Math.round(Number(total.sum_quantity || 0) * 1000) / 1000}));
+    request.then(summary => { if (active) setStockSummary(summary); })
       .catch(error => { if (active) setStockError(error.message || ui("Stock quantity could not load")); })
       .finally(() => { if (active) setStockLoading(false); });
-    return () => { active = false; };
-  }, [id, embedded, reload, stockReload]);
+    return () => { active = false; controller.abort(); };
+  }, [id, isEdit, loadedItemId, savedAssembly, embedded, reload, stockReload]);
 
   useEffect(() => {
     if(loading || itemType!=='assembly')return;
@@ -242,7 +253,7 @@ export default function ItemForm({ embedded = false, itemId, initialType = "inve
   return <div data-sleek-screen="item-form">
     {!embedded && <PageHeader title={isEdit ? phone&&!allSettings?form.name:ui("Edit Item") : ui("New Item")} subtitle={ui(phone&&isEdit&&!allSettings?"Item details and pricing":"Set up the item, its accounts and its stock settings.")} back={{onClick:cancel,label:ui("Back"),disabled:saving || unitBusy}} />}
     {phone&&isEdit&&!embedded&&!allSettings&&saveError&&!pendingSave&&<p role="alert" className="mb-3 text-sm text-red-700">{uiMessage(saveError)}</p>}
-    {phone&&isEdit&&!embedded&&!allSettings&&savedItem&&<MobileItemOverview item={savedItem} form={form} set={set} cost={itemType==='assembly'?estimatedCost:form.current_cost||form.purchase_price} quantity={quantityOnHand} stockLoading={stockLoading} stockError={stockError} saving={saving||unitBusy} onSave={handleSave} onSettings={()=>setAllSettings(true)} readOnly={!!savedItem.item_removed_at}/>}
+    {phone&&isEdit&&!embedded&&!allSettings&&savedItem&&<MobileItemOverview margin={margin} item={savedItem} form={form} set={set} cost={itemType==='assembly'?estimatedCost:form.current_cost||form.purchase_price} quantity={quantityOnHand} stockLoading={stockLoading} stockError={stockError} saving={saving||unitBusy} onSave={handleSave} onSettings={()=>setAllSettings(true)} readOnly={!!savedItem.item_removed_at}/>}
     {phone&&allSettings&&!embedded&&<Button variant="outline" className="mb-4" onClick={()=>setAllSettings(false)}>{ui('Back to item details')}</Button>}
     <fieldset disabled={saving || blueprintLoading || Boolean(savedItem?.item_removed_at)} className={(phone&&isEdit&&!embedded&&!allSettings?"hidden ":"")+(embedded ? "space-y-5" : "max-w-5xl space-y-5 rounded-xl border border-slate-200 bg-white p-4 sm:p-6")}>
       {savedItem&&(savedItem.configuration_status==='draft'||savedItem.is_active===false)&&<div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-900"><strong>{ui(itemAvailabilityLabel(savedItem))}</strong><p className="mt-1">{ui('Complete the required details and turn on Active item before saving.')}</p>{finishedItemSetupIssues({...form,components}).length>0&&<p className="mt-1">{ui('Still needed')}: {finishedItemSetupIssues({...form,components}).map(label=>ui(label)).join(', ')}</p>}</div>}
@@ -260,7 +271,7 @@ export default function ItemForm({ embedded = false, itemId, initialType = "inve
       </div>}
       {itemType==='assembly' && <AssemblyYieldFields item={savedItem || {}} values={form} onChange={set} disabled={saving}/>}
       {itemType!=="service" && <div className="rounded-xl border border-slate-200 p-4"><ItemAttributesEditor value={form.attributes} onChange={value=>set("attributes",value)} disabled={saving} suggestions={attributeOptions}/></div>}
-      {itemType === "service" ? <ServiceFields form={form} set={set} accounts={accounts} /> : <InventoryFields form={form} set={set} accounts={accounts} suppliers={suppliers} isAssembly={itemType === "assembly"} estimatedCost={Number.isFinite(estimatedCost) ? estimatedCost : 0} quantityOnHand={stockLoading ? "Loading…" : stockError ? "Unavailable" : quantityOnHand} purchaseUnit={legacyUnits?.stock === form.unit_of_measure ? legacyUnits.purchase : form.unit_of_measure} />}
+      {itemType === "service" ? <ServiceFields form={form} set={set} accounts={accounts} /> : <InventoryFields margin={margin} isEdit={isEdit} form={form} set={set} accounts={accounts} suppliers={suppliers} isAssembly={itemType === "assembly"} estimatedCost={Number.isFinite(estimatedCost) ? estimatedCost : 0} quantityOnHand={stockLoading ? "Loading…" : stockError ? "Unavailable" : quantityOnHand} purchaseUnit={legacyUnits?.stock === form.unit_of_measure ? legacyUnits.purchase : form.unit_of_measure} />}
       {itemType !== "service" && stockError && <p role="alert" className="text-xs text-slate-800">{stockError}.<button type="button" className="ml-2 underline" onClick={() => setStockReload(value => value + 1)}>{ui("Retry stock quantity")}</button></p>}
       {catalogueError && itemType === "assembly" && <p role="alert" className="text-xs text-red-700">{uiMessage(catalogueError)} <button type="button" className="underline" onClick={()=>catalogueRefresh.current?.()}>{ui("Retry")}</button></p>}
       {itemType === "assembly" && <AssemblyFields components={pricedComponents} setComponents={setComponents} products={products} assets={assets} units={units} excludedProductIds={exclusions} onCatalogChange={catalogChanged} onRefreshCatalogue={()=>catalogueRefresh.current?.()} refreshing={catalogueRefreshing} disabled={saving} />}

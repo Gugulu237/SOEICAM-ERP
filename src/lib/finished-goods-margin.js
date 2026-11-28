@@ -5,6 +5,23 @@ import {companySalesWarehouse} from './sales-stock.js';
 const amount=value=>['number','string'].includes(typeof value)&&String(value).trim()!==''&&Number.isFinite(Number(value))&&Number(value)>=0&&Number(value)<=1e12?Number(value):null;
 const money=value=>Math.round(value*100)/100;
 
+// A draft price can change the margin, but only the stock projection supplies
+// its cost. Missing, restricted, or invalid valuations must stay unavailable.
+export function finishedGoodsMarginAtPrice(valuation, sellingPrice) {
+  if (!valuation) return null;
+  const selling = amount(sellingPrice);
+  const cost = valuation.production_unit_cost;
+  const status = valuation.status === 'invalid_stock' ? 'invalid_stock'
+    : !(Number.isFinite(cost) && cost > 0) ? 'missing_cost'
+    : !(selling > 0) ? 'missing_price' : 'available';
+  const profit = status === 'available' ? selling - cost : null;
+  return {
+    ...valuation, status, selling_price: selling,
+    gross_profit_per_unit: profit == null ? null : money(profit),
+    gross_margin_percent: profit == null ? null : profit / selling * 100,
+  };
+}
+
 // A catalogue-price estimate: current company stock's carrying cost is the
 // authority. Promotional stock already expensed and recovery stock never dilute
 // that basis. No stock writes or component/production-cost updates occur here.
@@ -22,12 +39,16 @@ export function finishedGoodsMargins(products,balances,warehouses){
  const result=new Map();
  for(const product of products){
   if(!isAssemblyInventoryType(product.inventory_type))continue;
-  const current=stock.get(product.id),recorded=amount(product.current_cost),selling=amount(product.selling_price);
+  const current=stock.get(product.id),recorded=amount(product.current_cost);
   const cost=current?.quantity>0?current.value/current.quantity:recorded;
   const costBasis=current?.quantity>0?'company_stock':'registered_cost';
   const validCost=!current?.invalid&&cost!=null&&Number.isFinite(cost)&&cost>0;
-  const profit=validCost&&selling>0?selling-cost:null;
-  result.set(product.id,{status:current?.invalid?'invalid_stock':!validCost?'missing_cost':!(selling>0)?'missing_price':'available',cost_basis:validCost?costBasis:null,unit:stockUnit(product),selling_price:selling,production_unit_cost:validCost?cost:null,gross_profit_per_unit:profit==null?null:money(profit),gross_margin_percent:profit==null?null:profit/selling*100});
+  result.set(product.id, finishedGoodsMarginAtPrice({
+    status: current?.invalid ? 'invalid_stock' : undefined,
+    cost_basis: validCost ? costBasis : null,
+    production_unit_cost: validCost ? cost : null,
+    unit: stockUnit(product),
+  }, product.selling_price));
  }
  return result;
 }

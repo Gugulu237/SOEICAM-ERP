@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {finishedGoodsMargin,finishedGoodsMargins} from '../src/lib/finished-goods-margin.js';
 import {inventoryOverview} from '../src/server/domain/inventory-overview.js';
+import {itemStockSummary} from '../src/server/domain/item-stock-summary.js';
 import {FEATURE_AUTHORITY} from '../src/server/domain/roles.js';
 import {fixture,user} from './helpers/cashier.mjs';
 
@@ -61,7 +62,9 @@ test('inventory overview projects real margins for authorized management without
  const f=await overviewFixture(),before=structuredClone(f.rows);
  const value=await inventoryOverview({user:{id:'gm',role:'admin'},role:'admin'},f.entities,{compact:true});
  const margin=value.products.find(p=>p.id==='product-a').finished_goods_margin;
- assert.equal(margin.production_unit_cost,600);assert.equal(margin.gross_margin_percent,592.5/1192.5*100);assert.equal(margin.cost_basis,'company_stock');assert.deepEqual(f.rows,before);
+ assert.equal(margin.production_unit_cost,600);assert.equal(margin.gross_margin_percent,592.5/1192.5*100);assert.equal(margin.cost_basis,'company_stock');
+ const details=await itemStockSummary({user:{id:'gm',role:'admin'}},f.entities,'product-a');
+ assert.deepEqual(details.finished_goods_margin,margin);assert.deepEqual(f.rows,before);
 });
 test('inventory readers cannot infer costs from a margin even through a feature admin override or a forged stored margin',async()=>{
  for(const override of [false,true]){
@@ -71,5 +74,7 @@ test('inventory readers cannot infer costs from a margin even through a feature 
   const result=await inventoryOverview({user:actor,employee,role:'employee'},f.entities,{compact:true,includeRemoved:true});
   assert.ok(result.products.length);assert.ok(result.products.every(p=>!Object.hasOwn(p,'finished_goods_margin')));
   assert.ok(result.removedProducts.every(p=>!Object.hasOwn(p,'finished_goods_margin')));
+  const details=await itemStockSummary({user:actor,employee,role:'employee'},f.entities,'product-a');
+  assert.equal(Object.hasOwn(details,'finished_goods_margin'),false);
  }
 });

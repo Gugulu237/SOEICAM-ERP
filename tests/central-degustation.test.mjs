@@ -43,7 +43,7 @@ test('accounting-only tasting books issued lots to marketing with no recipient o
  const workspace=await f.run({action:'centralDegustationWorkspace',accountingEntry:true});
  assert.deepEqual(workspace.products.map(p=>[p.id,p.available]),[['product-a',6]]);
  assert.equal(workspace.employeeId,'cashier');assert.equal(workspace.products[0].selling_price,undefined);
- for(const key of ['history','previously_expensed','employees','customers'])assert.equal(workspace[key],undefined);
+ for(const key of ['history','previously_expensed','employees'])assert.equal(workspace[key],undefined);
  const before=await state(s);
  await assert.rejects(f.run({...body,lines:[{product_id:'product-a',quantity:1.5}]}),/whole quantities/);
  assert.deepEqual(await state(s),before);
@@ -55,6 +55,33 @@ test('accounting-only tasting books issued lots to marketing with no recipient o
  const after=await state(s);assert.deepEqual(await f.run(body),{record,reused:true});assert.deepEqual(await state(s),after);
  await assert.rejects(f.run({...body,lines:[{product_id:'product-a',quantity:2}]}),/different details/);
  await assert.rejects(f.run({...body,requestKey:crypto.randomUUID(),lines:[{product_id:'product-a',quantity:4}]}),/available company stock/);
+ assert.deepEqual(await state(s),after);
+});
+
+test('accounting may attribute a company giveaway to an active recipient with only accounting access',async()=>{
+ const f=await setup(),s=f.s;
+ await s.Employee.update('cashier',{role:'warehouse_manager',assigned_role:'accountant',allowed_modules:['accounting']});
+ f.client.auth.assertModule=module=>assert.equal(module,'accounting');
+ const inactive=await s.Customer.create({business_name:'Inactive customer',is_active:false});
+ const removed=await s.Customer.create({business_name:'Removed customer',is_active:true,customer_removed_at:new Date().toISOString()});
+ const workspace=await f.run({action:'centralDegustationWorkspace',accountingEntry:true});
+ assert.deepEqual(new Set(workspace.customers.map(row=>row.id)),new Set(['customer-a',f.customer.id]));
+ assert.ok(workspace.customers.every(row=>Object.keys(row).sort().join(',')==='business_name,id'));
+ const body={...f.body,accountingEntry:true,customerId:f.customer.id};
+ const before=await state(s);
+ for(const customerId of ['unknown',inactive.id,removed.id]){
+  await assert.rejects(f.run({...body,customerId}),/active customer/);
+ }
+ assert.deepEqual(await state(s),before);
+ const {record}=await f.run(body);
+ assert.equal(record.customer_id,f.customer.id);assert.equal(record.customer_name,f.customer.business_name);
+ assert.equal(record.recorded_by,user.id);assert.equal(record.employee_id,'cashier');
+ const [movement]=await s.StockMovement.filter({central_degustation_id:record.id});
+ assert.equal(movement.customer_id,f.customer.id);assert.equal(movement.customer_name,f.customer.business_name);
+ await s.Customer.update(f.customer.id,{is_active:false});
+ const after=await state(s);
+ assert.deepEqual(await f.run(body),{record,reused:true});
+ await assert.rejects(f.run({...body,customerId:'customer-a'}),/different details/);
  assert.deepEqual(await state(s),after);
 });
 
