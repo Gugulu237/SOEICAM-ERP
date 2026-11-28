@@ -7,7 +7,7 @@ import { buildCashFlow } from '../src/lib/cash-flow.js';
 const require = createRequire(import.meta.url);
 
 async function renderer() {
-  const output = await build({ stdin: { contents: `import React from 'react'; import {renderToStaticMarkup} from 'react-dom/server'; import Report from './src/components/accounting/CashFlowStatement.jsx'; export const render=()=>renderToStaticMarkup(React.createElement(Report));`, resolveDir: process.cwd(), loader: 'jsx' }, bundle: true, platform: 'node', format: 'cjs', write: false, plugins: [{ name: 'cash-flow-ui', setup(b) {
+  const output = await build({ stdin: { contents: `import React from 'react'; import {renderToStaticMarkup} from 'react-dom/server'; import Report from './src/components/accounting/CashFlowStatement.jsx'; import {setLanguage} from './src/lib/i18n.js'; export const render=(language='en')=>{setLanguage(language);return renderToStaticMarkup(React.createElement(Report));};`, resolveDir: process.cwd(), loader: 'jsx' }, bundle: true, platform: 'node', format: 'cjs', write: false, plugins: [{ name: 'cash-flow-ui', setup(b) {
     b.onResolve({ filter: /^react$/ }, args => args.importer.endsWith('CashFlowStatement.jsx') ? { path: 'hooks', namespace: 'fixture' } : undefined);
     b.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: `import React from ${JSON.stringify(require.resolve('react'))};
       export default {...React,createElement:(tag,props,...children)=>{globalThis.__flowUI.capture(tag,props,children);return React.createElement(tag,props,...children);}};
@@ -39,15 +39,28 @@ test('report screen runs dates, filters history without changing totals, paginat
   r.invoke = async (name, body) => { calls++; assert.equal(name, 'fieldOps'); assert.equal(body.action, 'cashFlowReport'); if (fail) throw Error('Connection unavailable'); return { data: buildCashFlow({ accounts, journals, cashLines: lines.filter(l => l.account_id === 'cash'), periodLines: lines, from: body.from, to: body.to }) }; };
   globalThis.__flowUI = r;
   const render = await renderer();
-  const paint = () => { r.beforeRender(); r.elements = []; return render(); };
+  const paint = language => { r.beforeRender(); r.elements = []; return render(language); };
   const prop = name => r.elements.find(e => e.props.id === name || e.props['aria-label'] === name)?.props;
   const button = text => r.elements.find(e => e.props.onClick && e.children.flat().includes(text))?.props;
   try {
-    paint(); await r.flush(); let html = paint(); assert.equal(calls, 1); assert.match(html, /Operating activities/); assert.match(html, /Cash account reconciliation/); assert.match(html, /Page 1 of 2/); assert.ok(!html.includes('/accounting/journals/j50'));
+    paint(); await r.flush(); let html = paint(); assert.equal(calls, 1); assert.match(html, /Operating activities/);
+    assert.doesNotMatch(html, /JV-000|\/accounting\/journals\/j0|Page 1 of 2/);
+    assert.equal(r.elements.filter(e => e.props['aria-label'] === 'View journal entries for Sales and customer collections / refunds').length, 1);
+    assert.equal(prop('Search cash history'), undefined);
+    const french = paint('fr');
+    assert.doesNotMatch(french, /Cash movement history|View journal entries for|Sales and customer collections \/ refunds/);
+    assert.match(french, /tr.sorerie/i);
+    paint();
+    const history = () => r.elements.find(e => e.props.onClick && e.props['aria-expanded'] !== undefined && e.children.flat().includes('Cash movement history'))?.props;
+    assert.equal(history()['aria-expanded'], false);
+    history().onClick(); html = paint();
+    assert.equal(history()['aria-expanded'], true); assert.match(html, /Page 1 of 2/); assert.ok(!html.includes('/accounting/journals/j50'));
     button('Next').onClick(); html = paint(); assert.match(html, /Page 2 of 2/); assert.match(html, /\/accounting\/journals\/j50/); assert.equal(calls, 1);
     prop('Search cash history').onChange({ target: { value: 'Receipt 50' } }); html = paint(); assert.match(html, /1 movements/); assert.match(html, /51 XAF/); assert.equal(calls, 1);assert.equal(r.reportExport.getReport().sections.at(-1).rows.length,51);
     prop('cashflow-from').onChange({ target: { value: '2026-10-02' } }); html = paint(); assert.match(html, /Dates changed/); assert.equal(r.reportExport.disabled, true);
-    const submit = r.elements.find(e => e.tag === 'form').props.onSubmit; submit({ preventDefault() {} }); await r.flush(); html = paint(); assert.match(html, /No cash movements match/); assert.equal(calls, 2); assert.equal(r.reportExport.disabled, false);
+    const submit = r.elements.find(e => e.tag === 'form').props.onSubmit; submit({ preventDefault() {} }); await r.flush(); html = paint();
+    assert.equal(history()['aria-expanded'], false); history().onClick(); html = paint();
+    assert.match(html, /No cash movements match/); assert.equal(calls, 2); assert.equal(r.reportExport.disabled, false);
     fail = true; r.elements.find(e => e.tag === 'form').props.onSubmit({ preventDefault() {} }); await r.flush(); html = paint(); assert.match(html, /Connection unavailable/); assert.ok(!html.includes('Cash account reconciliation')); assert.equal(r.reportExport.disabled, true);
   } finally { r.cleanup(); delete globalThis.__flowUI; }
 });
