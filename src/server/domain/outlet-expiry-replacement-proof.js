@@ -1,5 +1,6 @@
 import { rowsByIds } from './commercial-workspace.js';
 import { checkedJournalLines, journalCents, journalDate, journalPayload } from './journal-validation.js';
+import { verifyOutletReplacementEvidence } from './outlet-replacement-evidence.js';
 
 const sourceType = 'SpoilageRecord';
 const expenseDescriptions = ['Cost of no-charge replacement', 'Net cost of no-charge replacement'];
@@ -81,11 +82,29 @@ function verifyOriginalRecovery(record, header, debits, movements, accounts, tre
   return recovered;
 }
 
-function prove(record, delivery, headers, lines, issues, recoveredMoves, accounts, treasury) {
-  requireEvidence(record?.record_type === 'field_expired_return' && record.status === 'replaced' &&
+function verifyCollectionLink(record, original) {
+  requireEvidence(original && original.record_type === 'outlet_expiry_receipt' && original.status === 'written_off' &&
+    original.journal_id && original.outlet_expiry_receipt_id === record.outlet_replacement_receipt_id &&
+    record.outlet_replacement_receipt_id && record.outlet_replacement_batch_id && record.customer_id &&
+    original.customer_id === record.customer_id && (original.location_id || '') === (record.location_id || '') &&
+    original.point_key === record.point_key && record.point_key === (record.location_id ? 'location:' + record.location_id : 'customer:' + record.customer_id) &&
+    original.product_id === record.product_id && quantity(record.quantity) <= quantity(original.quantity) &&
+    original.reported_date <= record.replacement_date && record.reported_date === record.replacement_date);
+}
+
+function prove(record, delivery, sourceHeaders, lines, moves, recoveredMoves, accounts, treasury, original, batch) {
+  const laterDelivery = record?.record_type === 'outlet_replacement_delivery';
+  const headers = sourceHeaders.filter(j => j.source_module === 'field_returns' && ['posted','reversed'].includes(j.status));
+  const issues = moves.filter(m => m.movement_type === 'promotional_issue');
+  requireEvidence((laterDelivery || record?.record_type === 'field_expired_return') && record.status === 'replaced' &&
     !record.sale_reversal && record.replacement_date === delivery.date && headers.length === 1);
   const journal = headers[0];
   verifyJournal(record, journal, lines);
+  if (laterDelivery) {
+    verifyCollectionLink(record, original);
+    try { verifyOutletReplacementEvidence(record, batch, moves, sourceHeaders, lines); }
+    catch (error) { if (error.status === 409) throw new Unproved(); throw error; }
+  }
   const credits = lines.filter(line => Number(line.credit) > 0);
   const expenses = lines.filter(line => expenseDescriptions.includes(line.description) && Number(line.debit) > 0);
   requireEvidence(credits.length === 1 && credits[0].description === 'Fresh inventory issued for replacement' && expenses.length === 1);
@@ -98,6 +117,9 @@ function prove(record, delivery, headers, lines, issues, recoveredMoves, account
   requireEvidence(basis.is_active !== false && basis.is_posting !== false &&
     (!record.exchange_packaging_replacement_expense_account_id || record.exchange_packaging_replacement_expense_account_id === expense.account_id));
   const recovery = verifyOriginalRecovery(record, journal, lines.filter(line => line !== credit && line !== expense), recoveredMoves, accounts, treasury);
+  if (laterDelivery) requireEvidence(journal.posting_payload && !recovery && !record.exchange_packaging_result &&
+    (!record.exchange_packaging_replacement_product_id || record.exchange_packaging_replacement_product_id === record.product_id) &&
+    quantity(record.exchange_packaging_replacement_quantity ?? record.quantity) === quantity(record.quantity));
   const gross = money(credit.credit);
   requireEvidence(gross === money(expense.debit) + recovery && gross === money(record.replacement_cost) &&
     (record.total_value == null || money(record.total_value) === gross) && expense.description === expenseDescriptions[recovery ? 1 : 0]);
@@ -114,6 +136,7 @@ function prove(record, delivery, headers, lines, issues, recoveredMoves, account
       !move.destination_warehouse_id && (!move.qc_status || move.qc_status === 'approved') &&
       (!record.replacement_dispatch_id || move.dispatch_id === record.replacement_dispatch_id) &&
       (!move.journal_id || move.journal_id === journal.id) && (!move.inventory_account_id || move.inventory_account_id === credit.account_id));
+    if (laterDelivery) requireEvidence(move.journal_id === journal.id && move.inventory_account_id === credit.account_id);
     const qty = quantity(move.quantity), value = money(move.total_value), key = lotKey(move);
     requireEvidence(move.id && value > 0);
     lots.set(key, (lots.get(key) || 0) + qty); issuedQuantity += qty; issuedValue += value;
@@ -135,21 +158,29 @@ export async function loadReplacementLayers(stores, deliveries, accounts) {
   if (!ids.length) return result;
   const [records, journals, issueRows, recoveryRows] = await Promise.all([
     rowsByIds(stores.SpoilageRecord, 'id', ids),
-    rowsByIds(stores.JournalEntry, 'source_document_id', ids, { source_module: 'field_returns', source_document_type: sourceType }),
-    rowsByIds(stores.StockMovement, 'document_id', ids, { document_type: sourceType, movement_type: 'promotional_issue' }),
+    rowsByIds(stores.JournalEntry, 'source_document_id', ids, { source_document_type: sourceType }),
+    rowsByIds(stores.StockMovement, 'document_id', ids, { document_type: sourceType }),
     rowsByIds(stores.StockMovement, 'exchange_return_record_id', ids, { document_type: 'ExpiryRecovery', movement_type: 'packaging_recovery' }),
   ]);
-  const posted = journals.filter(j => ['posted', 'reversed'].includes(j.status));
-  const lineRows = await rowsByIds(stores.JournalLine, 'journal_id', posted.map(j => j.id));
+  const posted = journals.filter(j => j.source_module === 'field_returns' && ['posted', 'reversed'].includes(j.status));
+  const deferred = records.filter(r => r.record_type === 'outlet_replacement_delivery');
+  const [lineRows, originalReturns, events] = await Promise.all([
+    rowsByIds(stores.JournalLine, 'journal_id', posted.map(j => j.id)),
+    rowsByIds(stores.SpoilageRecord, 'id', deferred.map(r => r.outlet_replacement_receipt_line_id)),
+    rowsByIds(stores.AuditLog, 'id', deferred.map(r => r.outlet_replacement_batch_id)),
+  ]);
+  const originals = new Map(originalReturns.map(row => [row.id, row]));
+  const batches = new Map(events.map(row => [row.id, row]));
   const treasury = new Set((await rowsByIds(stores.TreasuryAccount, 'gl_account_id', lineRows.map(l => l.account_id))).map(t => t.gl_account_id));
-  const headers = group(posted, 'source_document_id'), lines = group(lineRows, 'journal_id');
+  const headers = group(journals, 'source_document_id'), lines = group(lineRows, 'journal_id');
   const issues = group(issueRows, 'document_id'), recoveries = group(recoveryRows, 'exchange_return_record_id');
   for (const record of records) {
     const deliveriesForRecord = candidates.get(record.id);
     if (deliveriesForRecord?.length !== 1) continue;
     try {
       result.set(record.id, prove(record, deliveriesForRecord[0], headers.get(record.id) || [], lines.get(record.journal_id) || [],
-        issues.get(record.id) || [], recoveries.get(record.id) || [], accounts, treasury));
+        issues.get(record.id) || [], recoveries.get(record.id) || [], accounts, treasury, originals.get(record.outlet_replacement_receipt_line_id),
+        batches.get(record.outlet_replacement_batch_id)));
     } catch (error) { if (!(error instanceof Unproved)) throw error; }
   }
   return result;

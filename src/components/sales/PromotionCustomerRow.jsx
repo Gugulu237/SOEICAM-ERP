@@ -28,13 +28,14 @@ export function customerLabel(group, t) {
 
 function RecordDetails({row, costs, customerName, formatDay, t}) {
   const Icon = icons[row.kind];
+  const delivery = row.source === 'replacement_delivery';
   // A branch can be its own customer record or a location attached to a customer.
   const branch = row.location_name || (row.customer_name !== customerName ? row.customer_name : '');
   return <article className="rounded-xl border bg-white p-3 text-sm sm:p-4">
     <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
       <div className="min-w-0">
         <span className={'inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs font-semibold ' + colors[row.kind]}>
-          <Icon size={14} aria-hidden="true"/>{t(...historyTypes[row.kind])}
+          <Icon size={14} aria-hidden="true"/>{delivery ? t('Replacement delivery','Livraison de remplacement') : t(...historyTypes[row.kind])}
         </span>
         <p className="mt-2 break-words font-semibold"><time dateTime={row.date}>{formatDay(row.date)}</time>{row.reference && <span className="ml-2 font-normal text-muted-foreground">{row.reference}</span>}</p>
       </div>
@@ -53,6 +54,10 @@ function RecordDetails({row, costs, customerName, formatDay, t}) {
         </div>
         {line.replacement_product_name && (line.replacement_product_id !== line.product_id || line.replacement_quantity !== line.quantity) &&
           <p className="mt-1 text-xs text-muted-foreground">{t('Replacement', 'Remplacement')} · {line.replacement_product_name} × {formatQuantity(line.replacement_quantity)}</p>}
+        {delivery && line.return_reference && <p className="mt-1 text-xs text-muted-foreground">{t('Collection receipt','Bon de collecte')} · {line.return_reference}</p>}
+        {delivery && costs && line.journal_id && <Link className="mt-1 inline-block text-xs font-semibold text-primary underline" to={'/accounting/journals/' + encodeURIComponent(line.journal_id)}>
+          {t('View journal', "Voir l’écriture")} {line.journal_number}
+        </Link>}
         {costs && row.kind === 'return' && row.lines.length > 1 && line.value != null &&
           <p className="mt-1 text-xs text-muted-foreground">{t('Expired loss', 'Perte sur périmés')} · {formatAccountingXAF(line.value)}</p>}
         {(line.recovered || []).map((pack, i) => <div key={(pack.product_id || 'pack') + '-' + i} className="mt-1 flex justify-between gap-3 pl-3 text-xs text-muted-foreground">

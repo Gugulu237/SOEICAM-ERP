@@ -6,6 +6,7 @@ import {readRecords, rowsByIds} from './commercial-workspace.js';
 import {requireStaff} from './field-ops.js';
 import {checkedJournalLines, journalCents, journalDate} from './journal-validation.js';
 import {verifyOutletExpiryEvent} from './outlet-expiry-receipts.js';
+import {checkedReplacementBatch, verifyOutletReplacementEvidence} from './outlet-replacement-evidence.js';
 import {principalRole} from './roles.js';
 
 const roles = ['admin','commercial','employee','warehouse_manager','procurement','cashier','production_manager'];
@@ -155,6 +156,50 @@ async function exchanges(s, scope, user, period) {
   });
 }
 
+// A subsequent supply may fulfill several collected return lines, each with its
+// own journal. Show one delivery in customer history, with those lines beneath it.
+async function replacementDeliveries(s, scope, user, period) {
+  const events = await readRecords(s.AuditLog, {action:'record_outlet_replacement_delivery', module:'outlet_replacements',
+    outlet_replacement_date:period, ...(scope.allEmployees ? {} : {user_id:user.id})});
+  if (!events.length) return [];
+  const [deliveries, employees] = await Promise.all([
+    rowsByIds(s.SpoilageRecord, 'outlet_replacement_batch_id', events.map(event => event.id)),
+    rowsByIds(s.Employee, 'user_id', events.map(event => event.user_id)),
+  ]);
+  const ids = deliveries.map(row => row.id);
+  const [headers, moves, originalReturns] = await Promise.all([
+    rowsByIds(s.JournalEntry,'source_document_id',ids,{source_document_type:'SpoilageRecord'}),
+    rowsByIds(s.StockMovement,'document_id',ids,{document_type:'SpoilageRecord'}),
+    rowsByIds(s.SpoilageRecord,'id',deliveries.map(row => row.outlet_replacement_receipt_line_id)),
+  ]);
+  const ledger = indexed(await rowsByIds(s.JournalLine,'journal_id',headers.map(row => row.id)),'journal_id');
+  const byBatch = indexed(deliveries,'outlet_replacement_batch_id'), byLogin = indexed(employees,'user_id');
+  const journals = indexed(headers,'source_document_id'), movements = indexed(moves,'document_id');
+  const originals = new Map(originalReturns.map(row => [row.id,row]));
+  const invalid = () => Object.assign(Error('Reconcile the replacement delivery and its original collection before reporting.'),{status:409});
+  return events.map(event => {
+    const batch = checkedReplacementBatch(event), rows = byBatch.get(batch.id) || [], first = rows[0];
+    if (batch.date !== event.outlet_replacement_date || rows.length !== batch.lines.length || !first) throw invalid();
+    const matches = byLogin.get(batch.recorded_by), employee = matches?.length === 1 ? matches[0] : null;
+    let costCents = 0;
+    const lines = rows.map(row => {
+      verifyOutletReplacementEvidence(row,event,movements.get(row.id) || [],journals.get(row.id) || [],ledger.get(row.journal_id) || []);
+      const original = originals.get(row.outlet_replacement_receipt_line_id);
+      if (!original || original.record_type !== 'outlet_expiry_receipt' || original.status !== 'written_off' ||
+          original.outlet_expiry_receipt_id !== row.outlet_replacement_receipt_id || original.point_key !== batch.point_key ||
+          original.customer_id !== row.customer_id || (original.location_id || '') !== (row.location_id || '') ||
+          original.product_id !== row.product_id) throw invalid();
+      costCents += journalCents(row.replacement_cost);
+      return {product_id:row.product_id,product_name:row.product_name,quantity:row.quantity,unit:row.unit,
+        return_reference:original.record_number,
+        ...(scope.costsVisible ? {value:row.replacement_cost,journal_id:row.journal_id,journal_number:row.journal_number} : {})};
+    });
+    return {id:batch.id,kind:'exchange',source:'replacement_delivery',date:batch.date,recorded_at:first.replaced_at,reference:batch.reference,
+      employee_id:employee?.id || '',employee_name:employee?.full_name || '',customer_id:first.customer_id,customer_name:first.customer_name,
+      location_id:first.location_id,location_name:first.location_name,lines,quantity:quantityOf(lines),value:scope.costsVisible ? costCents/100 : null};
+  });
+}
+
 async function assignCustomerGroups(s, rows) {
   const customers = await rowsByIds(s.Customer, 'id', rows.map(row => row.customer_id));
   const byId = new Map(customers.map(row => [row.id,row]));
@@ -176,12 +221,13 @@ export async function promotionExchangeReport(client, user, body) {
   const from = journalDate(body.from), to = journalDate(body.to);
   if (from > to) throw Error('Choose a valid reporting period.');
   const s = client.asServiceRole.entities, period = {$gte:from,$lte:to};
-  const [giveaways, replacements, returns] = await Promise.all([
+  const [giveaways, replacements, returns, deliveries] = await Promise.all([
     tastingHistory(s,scope,from,to),
     exchanges(s,scope,user,period),
     scope.accounting ? outletReturns(s,period) : [],
+    replacementDeliveries(s,scope,user,period),
   ]);
-  const records = await assignCustomerGroups(s,[...giveaways,...replacements,...returns]);
+  const records = await assignCustomerGroups(s,[...giveaways,...replacements,...returns,...deliveries]);
   return {from,to,records,costs_visible:scope.costsVisible,allEmployees:scope.allEmployees,
     employee:scope.allEmployees ? null : {id:scope.employee.id,full_name:scope.employee.full_name},
     employeeId:scope.allEmployees ? '' : scope.employee.id};

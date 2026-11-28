@@ -51,6 +51,7 @@ test('generic spoilage reads and totals omit receipt costs unless the principal 
   await store.deleteMany({});
   await store.create({reason:'ordinary spoilage',original_cost:20}); // historical rows may have no record_type
   const receipt=await store.create({record_type:'outlet_expiry_receipt',outlet_expiry_receipt_id:'receipt',original_cost:400});
+  const delivery=await store.create({record_type:'outlet_replacement_delivery',outlet_replacement_batch_id:'batch',original_cost:120});
   store.count=async query=>(await store.filter(query)).length;
   store.aggregate=async({query})=>(await store.filter(query)).reduce((sum,row)=>sum+row.original_cost,0);
   const output=await build({entryPoints:['src/server/entity-api.js'],bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'receipt-read-scope',setup(b){
@@ -69,6 +70,8 @@ test('generic spoilage reads and totals omit receipt costs unless the principal 
       staff('warehouse_manager',{assigned_role:'accountant',allowed_modules:['quality']}),staff('warehouse_manager',{user_id:'other'}),delegated]){
       const read=(op,...args)=>entityOperation(ctx,'SpoilageRecord',op,args);
       assert.equal(await read('get',receipt.id),null);
+      assert.equal(await read('get',delivery.id),null);
+      assert.equal(await read('count',{record_type:'outlet_replacement_delivery'}),0);
       assert.deepEqual(await read('filter',{record_type:'outlet_expiry_receipt'}),[]);
       assert.equal((await read('list')).length,1);
       assert.equal(await read('count',{id:receipt.id}),0);
@@ -76,7 +79,8 @@ test('generic spoilage reads and totals omit receipt costs unless the principal 
     }
     for(const ctx of [staff('warehouse_manager',{assigned_role:'accountant'}),{user:{id:'gm',role:'admin'},role:'admin'}]){
       assert.equal((await entityOperation(ctx,'SpoilageRecord','get',[receipt.id])).id,receipt.id);
-      assert.equal(await entityOperation(ctx,'SpoilageRecord','aggregate',[{}]),420);
+      assert.equal((await entityOperation(ctx,'SpoilageRecord','get',[delivery.id])).id,delivery.id);
+      assert.equal(await entityOperation(ctx,'SpoilageRecord','aggregate',[{}]),540);
     }
   }finally{delete globalThis.__receiptScopeStores;}
 });

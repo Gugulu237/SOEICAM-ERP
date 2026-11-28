@@ -2,7 +2,13 @@
 
 Open **Accounting → Expired returns & dégustations**. The Accountant and General Manager can post here. The same desk is accessible from Inventory. Use the warehouse disposal option for expired items still on the company's books.
 
-**Collect Returns** starts with the sales point. Select the actual branch, the finished products and the counts collected. Enter only the clean, usable cups or bottles actually recovered. Leave the count at zero if none were saved. The packaging store receives those units as available inventory. The outlet's shelf count decreases. The collection does not put expired yogurt into the warehouse, issue replacement products, create a refund or adjust the customer's bill. Use the exchange workflow when supplying replacements; do not enter the same collection in both places.
+**Collect Returns** starts with the sales point. Select the actual branch, the finished products and the counts collected. Enter the clean, usable cups or bottles actually recovered. The packaging store receives those units as available inventory and the outlet's shelf count decreases.
+
+Under **Replacements owed**, leave **Replace all returned units** selected if the point is waiting for fresh goods. If the point already received recorded replacements or agreed to waive them, choose **No replacements owed**. Use **Set quantities by product** for a partial replacement. For example, if you collect five cups and two replacements were already recorded, enter three still owed. The collection receipt shows the original commitment for that branch.
+
+On the supply form, select the customer and branch, then open **Outstanding replacements** and confirm the quantities physically delivered. You can also open **Outstanding replacements** from **Dégustations and exchanges** to deliver replacements without a sale. A partial delivery leaves the balance for the next visit. The delivery credits finished-goods inventory at the cost of the lots issued and debits customer replacement expense. Each delivery slip links back to the original collection.
+
+For a late entry, select the actual delivery date. The ERP checks the open accounting period and verifies that the issued lots and their costs were available on that date. For an older collection with no replacement decision, the accountant checks the paper records and confirms how many units are still owed.
 
 The receipt records the original issued cost, the recovered packaging value, the net loss, and its journal. For example, if expired items had cost 5,000 FCFA and six recovered cups are valued at 50 FCFA each:
 

@@ -230,6 +230,24 @@ test('activity and customer filters update both the row and period totals; missi
   assert.equal(f.state.calls.length, 1);
 });
 
+test('a verified delivery appears once under exchanges with its collection slip and per-line journal', async t => {
+  const f = fixture();
+  t.after(() => f.close());
+  f.state.history.records = [{...rows[1], source:'replacement_delivery', reference:'SUPPLY-VOUCHER', value:100,
+    lines:[{...rows[1].lines[0],return_reference:'RETURN-VOUCHER',journal_id:'fresh-posting',journal_number:'FRESH-JOURNAL'}]}];
+  await f.settle();
+  change(control(f.state, 'History type'), 'exchange');
+  f.draw();
+  click(customerButton(f.state,'Sample Retailer'));
+  const detail = f.draw();
+  assert.match(detail,/Replacement delivery/);
+  assert.equal(detail.match(/SUPPLY-VOUCHER/g)?.length,1);
+  assert.match(detail,/Collection receipt/);
+  assert.match(detail,/RETURN-VOUCHER/);
+  assert.match(detail,/href="\/accounting\/journals\/fresh-posting"/);
+  assert.doesNotMatch(detail,/Expired loss|Recovered packaging/);
+});
+
 test('entry buttons open each form directly and an employee history filter never selects the issuing employee', async t => {
   const f = fixture();
   t.after(() => f.close());

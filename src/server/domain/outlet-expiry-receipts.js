@@ -9,7 +9,7 @@ import {loadOutletExpirySelection} from './outlet-expiry-workspace.js';
 import {allocateOutletExpiryCosts} from './outlet-expiry-costs.js';
 
 const documentType='OutletExpiryReceipt', sourceModule='outlet_expiry', receiptType='outlet_expiry_receipt';
-const policy='outlet-expiry-receipt-v1', ruleKey='expired_loss_expense', expenseName='Expired Loss', expenseNumber='EXPIRED-LOSS';
+const policy='outlet-expiry-receipt-v2', legacyPolicy='outlet-expiry-receipt-v1', ruleKey='expired_loss_expense', expenseName='Expired Loss', expenseNumber='EXPIRED-LOSS';
 const fail=(message,status=400)=>Object.assign(Error(message),{status});
 const reconcile=()=>fail('Reconcile the original outlet expiry receipt, stock movements and journal before retrying.',409);
 const stable=value=>Array.isArray(value)?value.map(stable):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,stable(value[key])])):value;
@@ -35,7 +35,10 @@ function input(body){
  const requestKey=bounded(body.requestKey,'request key',160,true),customerId=bounded(body.customerId,'sales point',200,true),locationId=bounded(body.locationId,'sales point',200),warehouseId=bounded(body.warehouseId,'packaging store',200),reference=bounded(body.reference,'receipt reference',200);
  if(!Array.isArray(body.lines)||!body.lines.length||body.lines.length>50)throw fail('Choose between one and 50 returned products.');
  const lines=body.lines.map(row=>{
-  if(!fieldsOnly(row,['product_id','quantity','recovered'])||row.recovered!=null&&(!Array.isArray(row.recovered)||row.recovered.length>40))throw fail('Choose the returned goods and the packaging actually recovered.');
+  if(!fieldsOnly(row,['product_id','quantity','replacement_due_quantity','recovered'])||row.recovered!=null&&(!Array.isArray(row.recovered)||row.recovered.length>40))throw fail('Choose the returned goods and the packaging actually recovered.');
+  const quantity=count(row.quantity);
+  const due=Object.hasOwn(row,'replacement_due_quantity')?count(row.replacement_due_quantity,true):undefined;
+  if(due>quantity)throw fail('The number of replacements owed cannot exceed the quantity collected.');
   const seen=new Set(),recovered=[];
   for(const pkg of row.recovered||[]){
    if(!fieldsOnly(pkg,['product_id','quantity']))throw fail('Enter the recovered packaging counts.');
@@ -43,7 +46,7 @@ function input(body){
    if(seen.has(product_id))throw fail('Enter each recovered packaging item once per product.');seen.add(product_id);
    if(quantity)recovered.push({product_id,quantity});
   }
-  return {product_id:bounded(row.product_id,'finished product',200,true),quantity:count(row.quantity),recovered:recovered.sort((a,b)=>a.product_id.localeCompare(b.product_id))};
+  return {product_id:bounded(row.product_id,'finished product',200,true),quantity,...(due!==undefined&&{replacement_due_quantity:due}),recovered:recovered.sort((a,b)=>a.product_id.localeCompare(b.product_id))};
  }).sort((a,b)=>a.product_id.localeCompare(b.product_id));
  if(new Set(lines.map(row=>row.product_id)).size!==lines.length)throw fail('Enter each returned product once.');
  const recovery=lines.some(row=>row.recovered.length>0);
@@ -68,14 +71,14 @@ async function expiredLossAccount(s,accounts,treasury,userId){
 }
 
 const movementFields='id product_id product_name quantity total_value unit_cost lot_number qc_status status movement_type movement_date document_type document_id source_warehouse_id destination_warehouse_id inventory_account_id journal_id outlet_expiry_receipt_id outlet_expiry_spoilage_id recorded_by';
-const spoilageFields='id record_type status product_id quantity original_cost expired_loss recovered_value cost_allocations recovered reported_date recorded_by outlet_expiry_receipt_id point_key customer_id location_id receipt_reference journal_id';
+const spoilageFields='id record_type status product_id quantity replacement_due_quantity original_cost expired_loss recovered_value cost_allocations recovered reported_date recorded_by outlet_expiry_receipt_id point_key customer_id location_id receipt_reference journal_id';
 const proofOf=(rows,fields)=>sorted(rows).map(row=>pick(row,fields));
 
 async function verifyReceipt(s,event,userId,fingerprint,evidence){
  if(event.action!=='record_outlet_expiry_receipt'||event.module!==sourceModule||event.entity_type!==documentType||event.entity_id!==event.id||event.audit_source!=='server_verified'||event.user_id!==userId)throw reconcile();
  if(event.outlet_expiry_fingerprint!==fingerprint)throw fail('This request key belongs to another outlet expiry receipt. Refresh before recording a different return.',409);
  const proof=event.outlet_expiry_proof,record=proof?.record;
- if(!record||event.outlet_expiry_checksum!==digest(proof)||record.id!==event.id||record.policy!==policy||record.recorded_by!==userId)throw reconcile();
+ if(!record||event.outlet_expiry_checksum!==digest(proof)||record.id!==event.id||![policy,legacyPolicy].includes(record.policy)||record.recorded_by!==userId)throw reconcile();
  const [journals,moves,spoilage,lines]=evidence??await Promise.all([readRecords(s.JournalEntry,{source_document_id:event.id,source_document_type:documentType}),readRecords(s.StockMovement,{document_id:event.id,document_type:documentType}),readRecords(s.SpoilageRecord,{outlet_expiry_receipt_id:event.id}),readRecords(s.JournalLine,{journal_id:record.journal_id})]);
  const journal=journals[0];
  if(journals.length!==1||journal.id!==record.journal_id||journal.status!=='posted'||journal.reversed_by_journal||journal.entry_date!==record.date||journal.source_module!==sourceModule||journal.posted_by!==userId||journal.journal_number!==record.journal_number||lines.some(row=>row.status!=='posted'))throw reconcile();
@@ -114,8 +117,14 @@ function recoveredPackages(row,product,accountById,treasury) {
 
 export async function recordOutletExpiryReceipt(client,user,body) {
  const {employee}=await requireAccountantStock(client,user),svc=client.asServiceRole,s=svc.entities;
- const request=input(body),fingerprint=digest(request),id='OER-'+digest([user.id,request.requestKey]);
+ const request=input(body),id='OER-'+digest([user.id,request.requestKey]);
  const event=await s.AuditLog.get(id);
+ // Replaying an older receipt uses its original request shape. A retry must
+ // never retroactively promise replacements for a historical collection.
+ if(event?.outlet_expiry_proof?.record?.policy!==legacyPolicy){
+  for(const line of request.lines)line.replacement_due_quantity??=line.quantity;
+ }
+ const fingerprint=digest(request);
  if(event)return verifyReceipt(s,event,user.id,fingerprint);
  const date=request.date||businessDate();
  if(date>businessDate())throw fail('The outlet collection date cannot be in the future.');
@@ -135,7 +144,7 @@ export async function recordOutletExpiryReceipt(client,user,body) {
  const lines=request.lines.map(row=>{
   const p=products.get(row.product_id);
   if(!p||!Number.isFinite(Number(p.available_quantity))||row.quantity>Number(p.available_quantity))throw fail(p?.cost_issue||'The return exceeds the available finished goods recorded for this sales point.');
-  return {product_id:p.id,product_name:p.name,unit:p.unit,quantity:row.quantity,recovered:recoveredPackages(row,p,accountById,treasury)};
+  return {product_id:p.id,product_name:p.name,unit:p.unit,quantity:row.quantity,replacement_due_quantity:row.replacement_due_quantity,recovered:recoveredPackages(row,p,accountById,treasury)};
  });
  // Finished goods were released on the original sale or exchange. Move that
  // carrying value from the account charged at issue; only new packaging enters stock.

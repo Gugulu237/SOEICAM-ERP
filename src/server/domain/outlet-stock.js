@@ -89,18 +89,24 @@ export function outletStockSnapshot(location, date, { orders = [], orderLines = 
     actual.forEach(row => delivery('FieldSale', sale, row, row.quantity, row.movement_date || sale.transaction_date, sale.sale_number));
     fieldLines.filter(row => row.field_sale_id === sale.id && !movedProducts.has(row.product_id)).forEach(row => delivery('FieldSale', sale, row, row.quantity, sale.transaction_date, sale.sale_number));
   }
-  for (const record of expiredReturns.filter(row => atOutlet(row) && row.record_type === 'field_expired_return')) {
-    movements.filter(row => row.document_type === 'SpoilageRecord' && row.document_id === record.id && row.product_id === record.product_id && row.status === 'approved' && row.movement_type === 'customer_return' && row.destination_warehouse_id === record.collection_warehouse_id)
-      .forEach(row => add(row.product_id, -Math.abs(Number(row.quantity)), row.movement_date, undefined,
-        {lot_number:record.returned_lot_number || '', reference:row.id}));
+  const pointKey = location.customer_reporting_point ? 'customer:' + location.customer_id : 'location:' + location.id;
+  for (const record of expiredReturns.filter(atOutlet)) {
+    const laterDelivery = record.record_type === 'outlet_replacement_delivery';
+    if (laterDelivery) {
+      if (record.status !== 'replaced' || record.sale_reversal || record.point_key !== pointKey) continue;
+    } else if (record.record_type === 'field_expired_return') {
+      movements.filter(row => row.document_type === 'SpoilageRecord' && row.document_id === record.id && row.product_id === record.product_id && row.status === 'approved' && row.movement_type === 'customer_return' && row.destination_warehouse_id === record.collection_warehouse_id)
+        .forEach(row => add(row.product_id, -Math.abs(Number(row.quantity)), row.movement_date, undefined,
+          {lot_number:record.returned_lot_number || '', reference:row.id}));
+    } else continue;
     const replacementProductId = record.exchange_packaging_replacement_product_id || record.product_id;
-    movements.filter(row => issue(row, record, 'SpoilageRecord', 'promotional_issue') && row.product_id === replacementProductId && row.source_warehouse_id === record.replacement_warehouse_id)
+    movements.filter(row => issue(row, record, 'SpoilageRecord', 'promotional_issue') && row.product_id === replacementProductId && row.source_warehouse_id === record.replacement_warehouse_id &&
+      (!laterDelivery || (row.document_type === 'SpoilageRecord' && row.movement_date === record.replacement_date)))
       .forEach(row => delivery('SpoilageRecord', record, row, row.quantity, row.movement_date, record.record_number));
   }
   // An accountant can collect expired goods already sold to this point. The
   // signed receipt removes them from the outlet, without issuing finished
   // goods from a warehouse again. Its packaging movements concern other SKUs.
-  const pointKey = location.customer_reporting_point ? 'customer:' + location.customer_id : 'location:' + location.id;
   for (const row of expiredReturns) {
     if (row.record_type === 'outlet_expiry_receipt' && row.status === 'written_off' && row.outlet_expiry_receipt_id &&
         row.point_key === pointKey && atOutlet(row) && Number(row.quantity) > 0) {
@@ -148,12 +154,12 @@ export async function loadOutletStock(svc, location, date, options) {
     readRecords(svc.entities.SalesOrder, { ...scope, status: { $in: ['delivered', 'partially_delivered', 'invoiced'] } }),
     readRecords(svc.entities.FieldSale, { ...scope, status: 'approved_posted', transaction_date: { $lte: date } }),
     readRecords(svc.entities.OutletVisit, { location_id: location.id, report_type: { $in: observedTypes }, visit_date: { $lte: date } }),
-    readRecords(svc.entities.SpoilageRecord, { record_type: { $in: ['field_expired_return', 'outlet_expiry_receipt'] }, ...scope, reported_date: { $lte: date } }),
+    readRecords(svc.entities.SpoilageRecord, { record_type: { $in: ['field_expired_return', 'outlet_expiry_receipt', 'outlet_replacement_delivery'] }, ...scope, reported_date: { $lte: date } }),
   ]);
   const [orderLines, fieldLines, movements] = await Promise.all([
     byIds(svc.entities.SalesOrderLine, 'order_id', orders.map(row => row.id)),
     byIds(svc.entities.FieldSaleLine, 'field_sale_id', fieldSales.map(row => row.id)),
-    byIds(svc.entities.StockMovement, 'document_id', [...orders, ...fieldSales, ...expiredReturns.filter(row => row.record_type === 'field_expired_return')].map(row => row.id)),
+    byIds(svc.entities.StockMovement, 'document_id', [...orders, ...fieldSales, ...expiredReturns.filter(row => row.record_type !== 'outlet_expiry_receipt')].map(row => row.id)),
   ]);
   const products = await byIds(svc.entities.Product, 'id', [...orderLines, ...fieldLines, ...movements].map(row => row.product_id));
   return outletStockSnapshot(location, date, { orders, orderLines, fieldSales, fieldLines, movements, products, reports, expiredReturns }, options);

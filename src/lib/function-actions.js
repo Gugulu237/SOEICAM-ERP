@@ -1,7 +1,7 @@
 // One classification for transaction boundaries and client invalidation. Unknown
 // actions are treated as writes; session data is never cached here.
 const fieldReads = new Set([
-  'outletExpiryWorkspace','accountantStockRegister','promotionExchangeReport',
+  'outletExpiryWorkspace','outletReplacementWorkspace','accountantStockRegister','promotionExchangeReport',
   'centralDegustationWorkspace','centralDegustationHistory','customerCommissions',
   'previewSaleReversal','assemblyBuildWorkspace','previewAssemblyBuild',
   'customerCollectionWorkspace','customerSpoilageWorkspace','customerAcquisitionOptions', 'warehouseAdjustmentWorkspace', 'warehouseAdjustmentHistory', 'existingStockWorkspace',
