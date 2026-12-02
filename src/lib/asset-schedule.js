@@ -45,12 +45,23 @@ export function completedDepreciationMonth(date) {
   const month = date.slice(0,7);
   return monthEnd(month) <= date ? month : shiftMonth(month,-1);
 }
+export function nextDepreciationMonth(asset) {
+  const first = assetDate(asset.in_service_date || asset.acquisition_date).slice(0,7);
+  if (!asset.last_depreciation_date) {
+    if (Number(asset.accumulated_depreciation) > 0) throw Error('Reconcile the last posted depreciation date before scheduling further charges');
+    return first;
+  }
+  const last = assetDate(asset.last_depreciation_date).slice(0,7);
+  if (last < first) throw Error('The last depreciation date precedes the in-service month');
+  return shiftMonth(last, 1);
+}
 export function depreciationPlan(asset) {
   const cost = assetMoney(asset.acquisition_cost, 'cost'), salvage = assetMoney(asset.salvage_value ?? 0, 'residual value');
+  if (cost <= 0) throw Error('Register the positive acquisition cost before setting depreciation');
   const accumulated = assetMoney(asset.accumulated_depreciation ?? 0, 'accumulated depreciation');
   if (salvage > cost || accumulated > money(cost - salvage)) throw Error(`${asset.name || 'Asset'} has an inconsistent residual value or accumulated depreciation`);
   const originalStart = assetDate(asset.in_service_date || asset.acquisition_date).slice(0,7);
-  const nextMonth = asset.last_depreciation_date ? shiftMonth(assetDate(asset.last_depreciation_date).slice(0,7),1) : originalStart;
+  const nextMonth = nextDepreciationMonth(asset);
   if (asset.depreciation_plan) {
     const plan = asset.depreciation_plan;
     monthIndex(plan.start);

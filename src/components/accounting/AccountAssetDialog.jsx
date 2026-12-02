@@ -12,12 +12,12 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 
-const emptyForm = name => ({name, acquisition_date:'', in_service_date:'', acquisition_cost:'', salvage_value:'0', useful_life_months:'', accum_dep_account_id:'', expense_account_id:'', automatic_depreciation_enabled:false, reference:'', confirmed:false});
+const emptyForm = name => ({name, acquisition_date:'', in_service_date:'', acquisition_cost:'', salvage_value:'0', useful_life_months:'', depreciation_rate_mode:'rate', annual_depreciation_rate:'', accum_dep_account_id:'', expense_account_id:'', automatic_depreciation_enabled:false, reference:'', confirmed:false});
 
-export default function AccountAssetDialog({account, onClose, onChanged}) {
+export default function AccountAssetDialog({account, onClose, onChanged, initialAdding=false, onRegistered}) {
   useLocaleRender();
   const [workspace, setWorkspace] = useState(null), [loading, setLoading] = useState(true), [loadError, setLoadError] = useState('');
-  const [editing, setEditing] = useState(null), [adding, setAdding] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [editing, setEditing] = useState(null), [adding, setAdding] = useState(initialAdding), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [form, setForm] = useState(() => emptyForm(account.name));
   const saving = useRef(false), requestKey = useRef(crypto.randomUUID());
   const load = useCallback(async () => {
@@ -32,8 +32,9 @@ export default function AccountAssetDialog({account, onClose, onChanged}) {
   const eligible = workspace?.eligible && Number(workspace.unassigned_cost) > 0;
   let terms, pending = [];
   try {
-    terms = flatDepreciationTerms({basis:Number(form.acquisition_cost)-Number(form.salvage_value), months:form.useful_life_months});
-    const asset = {...form, status:'active', depreciation_method:'straight_line', accumulated_depreciation:0, acquisition_cost:Number(form.acquisition_cost), salvage_value:Number(form.salvage_value), useful_life_months:terms.months};
+    const basis=Number(form.acquisition_cost)-Number(form.salvage_value);
+    terms = flatDepreciationTerms({basis, months:form.useful_life_months, mode:form.depreciation_rate_mode, annualRate:form.annual_depreciation_rate});
+    const asset = {...form, status:'active', depreciation_method:'straight_line', accumulated_depreciation:0, acquisition_cost:Number(form.acquisition_cost), salvage_value:Number(form.salvage_value), useful_life_months:terms.months, depreciation_plan:{start:form.in_service_date.slice(0,7),basis,opening:0,...terms}};
     pending = scheduleThrough(asset, completedDepreciationMonth(businessDate()));
   } catch { /* Incomplete inputs are shown without a calculated schedule. */ }
   async function save() {
@@ -47,7 +48,8 @@ export default function AccountAssetDialog({account, onClose, onChanged}) {
     saving.current = true; setBusy(true);
     try {
       const {reference, confirmed:omitted, ...data} = form;
-      await assetAction({action:'assetLinkAccount', accountId:account.id, workspaceToken:workspace.token, requestKey:requestKey.current, confirmExistingCost:true, reference:reference.trim(), data:{...data, name:data.name.trim(), acquisition_cost:Number(data.acquisition_cost), salvage_value:Number(data.salvage_value), useful_life_months:terms.months}});
+      const result=await assetAction({action:'assetLinkAccount', accountId:account.id, workspaceToken:workspace.token, requestKey:requestKey.current, confirmExistingCost:true, reference:reference.trim(), data:{...data, name:data.name.trim(), acquisition_cost:Number(data.acquisition_cost), salvage_value:Number(data.salvage_value), useful_life_months:terms.months}});
+      if(onRegistered){onRegistered(result.asset);return;}
       requestKey.current = crypto.randomUUID(); setAdding(false); setForm(emptyForm(account.name));
       await load(); onChanged?.();
     } catch (cause) { setError(cause.message); }
@@ -84,12 +86,13 @@ export default function AccountAssetDialog({account, onClose, onChanged}) {
           <Field id="account-asset-acquired" label="Acquisition Date" type="date" value={form.acquisition_date} onChange={v=>set('acquisition_date',v)} />
           <Field id="account-asset-start" label="In-service date" type="date" value={form.in_service_date} onChange={v=>set('in_service_date',v)} />
           <Field id="account-asset-residual" label="Residual value (XAF)" type="number" min="0" step="0.01" value={form.salvage_value} onChange={v=>set('salvage_value',v)} />
-          <Field id="account-asset-months" label="Useful Life (months)" type="number" min="1" max="1200" step="1" value={form.useful_life_months} onChange={v=>set('useful_life_months',v)} />
+          <div><Label htmlFor="account-asset-rate-mode">{ui('Set depreciation by')}</Label><select id="account-asset-rate-mode" className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={form.depreciation_rate_mode} onChange={e=>set('depreciation_rate_mode',e.target.value)}><option value="rate">{ui('Annual flat rate')}</option><option value="life">{ui('Useful life')}</option></select></div>
+          {form.depreciation_rate_mode==='rate' ? <Field id="account-asset-rate" label="Annual flat rate (%)" type="number" min="1" max="1200" step="any" value={form.annual_depreciation_rate} onChange={v=>set('annual_depreciation_rate',v)} /> : <Field id="account-asset-months" label="Useful Life (months)" type="number" min="1" max="1200" step="1" value={form.useful_life_months} onChange={v=>set('useful_life_months',v)} />}
           <AccountField id="account-asset-accum" label="Accumulated depreciation (credit-normal asset)" accounts={accounts.filter(a=>a.is_active!==false&&a.is_posting!==false&&a.account_type==='asset'&&a.normal_balance==='credit')} value={form.accum_dep_account_id} onChange={v=>set('accum_dep_account_id',v)} />
           <AccountField id="account-asset-expense" label="Depreciation expense" accounts={accounts.filter(a=>a.is_active!==false&&a.is_posting!==false&&['expense','other_expense'].includes(a.account_type)&&a.normal_balance==='debit')} value={form.expense_account_id} onChange={v=>set('expense_account_id',v)} />
           <div className="sm:col-span-2"><Field id="account-asset-reference" label="Recorded cost reference" value={form.reference} onChange={v=>set('reference',v)} /></div>
         </div>
-        <div className="rounded-lg bg-slate-50 p-3 text-sm"><strong>{ui('Flat rate / straight-line depreciation')}</strong><p>{ui('Monthly expense: ')}{terms?formatXAF(terms.monthly_amount):'-'}</p>{terms&&<p>{ui('{0} months · {1} years', terms.months, Number((terms.months/12).toFixed(2)))}</p>}<p>{ui('(Cost - residual value) ÷ months. A full monthly charge starts in the in-service month; the final charge adjusts for rounding.')}</p></div>
+        <div className="rounded-lg bg-slate-50 p-3 text-sm"><strong>{ui('Flat rate / straight-line depreciation')}</strong><p>{ui('Monthly expense: ')}{terms?formatXAF(terms.monthly_amount):'-'}</p>{terms&&<p>{ui('{0} months · {1} years', terms.months, Number((terms.months/12).toFixed(2)))}</p>}<p>{ui('A full monthly charge starts in the in-service month. The final charge adjusts for rounding.')}</p></div>
         <label className="flex gap-2 text-sm"><input type="checkbox" checked={form.automatic_depreciation_enabled} onChange={e=>set('automatic_depreciation_enabled',e.target.checked)} />{ui('Post depreciation automatically each month')}</label>
         <p className="text-xs text-slate-600">{ui('Posts at month end and catches up any unposted completed months from the in-service date. No cash payment is created.')}</p>
         {form.automatic_depreciation_enabled&&pending.length>0&&<p role="status" className="rounded bg-amber-50 p-3 text-sm">{ui('Enabling this schedule includes {0} unposted months, totaling {1}. Closed periods require review.', pending.length, formatXAF(pending.reduce((sum,row)=>sum+row.amount,0)))}</p>}

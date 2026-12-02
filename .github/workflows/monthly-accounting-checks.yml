@@ -1,0 +1,47 @@
+name: Monthly accounting checks
+on:
+  pull_request:
+    paths:
+      - 'src/components/assets/**'
+      - 'src/components/accounting/**'
+      - 'src/views/FixedAssets.jsx'
+      - 'src/views/RecurringExpenses.jsx'
+      - 'src/app/api/accounting/**'
+      - 'src/lib/asset*.js'
+      - 'src/lib/recurring-*.js'
+      - 'src/server/domain/*asset*.js'
+      - 'src/server/domain/*depreciation*.js'
+      - 'src/server/domain/recurring-*.js'
+      - 'src/server/asset-depreciation-worker.js'
+      - 'tests/*asset*.test.mjs'
+      - 'tests/*depreciation*.test.mjs'
+      - 'tests/recurring-*.test.mjs'
+      - 'tests/financial-statements-ledger.test.mjs'
+      - 'package*.json'
+      - '.github/workflows/monthly-accounting-checks.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      SOEICAM_BACKGROUND_JOBS: disabled
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Verify depreciation, recurring bills and financial statements
+        run: >-
+          node --test --test-concurrency=2
+          tests/account-asset*.test.mjs tests/asset-register*.test.mjs
+          tests/*depreciation*.test.mjs tests/fixed-assets*.test.mjs
+          tests/recurring-*.test.mjs tests/financial-statements-ledger.test.mjs
+      - name: Build application
+        run: npm run build

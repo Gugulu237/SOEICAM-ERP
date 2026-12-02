@@ -73,8 +73,9 @@ function occurrence(account,month){
   return {...row,token:hash({...row,version})};
 }
 export async function recurringExpenseWorkspace(stores,context,{from,to,reportOnly=false,alertsOnly=false,today=businessDate()}={}){
-  const role=access(context,false,reportOnly),[accounts,bills,suppliers,treasury,payments]=await Promise.all([
-    readRecords(stores.Account),readRecords(stores.Bill,{accounting_source:'recurring_expense'}),reportOnly?[]:readRecords(stores.Supplier),reportOnly?[]:readRecords(stores.TreasuryAccount),reportOnly?[]:readRecords(stores.Payment,{recurring_bill_payment:true,status:{$in:['pending_approval','approved','confirmed']}})
+  const role=access(context,false,reportOnly),[accounts,bills,suppliers,treasury,payments,payableRules]=await Promise.all([
+    readRecords(stores.Account),readRecords(stores.Bill,{accounting_source:'recurring_expense'}),reportOnly?[]:readRecords(stores.Supplier),reportOnly?[]:readRecords(stores.TreasuryAccount),reportOnly?[]:readRecords(stores.Payment,{recurring_bill_payment:true,status:{$in:['pending_approval','approved','confirmed']}}),
+    !reportOnly&&role==='admin'?readRecords(stores.PostingRule,{rule_key:'supplier_payable',is_active:true}):[]
   ]);
   if(from)journalDate(from);if(to)journalDate(to);if(from&&to&&from>to)throw Error('Choose a valid reporting period.');
   const byBill=new Map(bills.map(b=>[b.id,b])),byAccount=new Map(accounts.map(account=>[account.id,account])),cashIds=new Set(treasury.map(row=>row.gl_account_id)),rows=[];
@@ -89,7 +90,8 @@ export async function recurringExpenseWorkspace(stores,context,{from,to,reportOn
   rows.sort((a,b)=>a.period.localeCompare(b.period)||a.account_name.localeCompare(b.account_name));
   if(reportOnly)return alertsOnly?overdueAlerts(rows,today):{pending_total:pendingTotal(rows),pending_count:rows.filter(r=>r.status==='pending').length,can_review:['admin','cashier'].includes(role)};
   const summaries=recurringSummaries(rows);
-  return {date:today,can_manage:role==='admin',rows,summaries,due_pending_count:rows.filter(row=>row.status==='pending'&&row.due_date<=today&&!row.blocked).length,pending_total:pendingTotal(rows),suppliers:suppliers.filter(s=>s.is_active!==false&&!s.supplier_removed_at).map(s=>({id:s.id,name:s.name})),treasury:treasury.filter(t=>t.is_active&&canUseTreasury(role,t)).map(t=>({id:t.id,name:t.name,balance:t.balance})),payable_accounts:role==='admin'?accounts.filter(a=>validPayable(a,cashIds)).map(a=>({id:a.id,name:a.name,account_number:a.account_number})):[],accounts:accounts.filter(recurringExpenseAccount).map(a=>({id:a.id,name:a.name,account_number:a.account_number,is_active:a.is_active,currency:a.currency,payroll_managed:payrollManaged(a),updated_date:a.updated_date,recurring_expense:a.recurring_expense}))};
+  const configuredPayable=payableRules.length===1?byAccount.get(payableRules[0].account_id):null;
+  return {date:today,can_manage:role==='admin',rows,summaries,default_payable_account_id:validPayable(configuredPayable,cashIds)?configuredPayable.id:'',due_pending_count:rows.filter(row=>row.status==='pending'&&row.due_date<=today&&!row.blocked).length,pending_total:pendingTotal(rows),suppliers:suppliers.filter(s=>s.is_active!==false&&!s.supplier_removed_at).map(s=>({id:s.id,name:s.name})),treasury:treasury.filter(t=>t.is_active&&canUseTreasury(role,t)).map(t=>({id:t.id,name:t.name,balance:t.balance})),payable_accounts:role==='admin'?accounts.filter(a=>validPayable(a,cashIds)).map(a=>({id:a.id,name:a.name,account_number:a.account_number})):[],accounts:accounts.filter(recurringExpenseAccount).map(a=>({id:a.id,name:a.name,account_number:a.account_number,is_active:a.is_active,currency:a.currency,payroll_managed:payrollManaged(a),updated_date:a.updated_date,recurring_expense:a.recurring_expense}))};
 }
 export function recurringSummaries(rows){
  const groups=new Map();

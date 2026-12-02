@@ -10,9 +10,20 @@ export async function synchronizeAssetDepreciation() {
 export function startAssetDepreciationWorker() {
   if(globalThis.__soeicamAssetDepreciationWorker || !process.env.DATABASE_URL || process.env.SOEICAM_BACKGROUND_JOBS==='disabled' || process.env.NEXT_PHASE==='phase-production-build')return;
   let busy=false;
+  let previousIssues=new Map();
   const tick=async()=>{
     if(busy)return;busy=true;
-    try {await synchronizeAssetDepreciation();}
+    try {
+      const {issues}=await synchronizeAssetDepreciation();
+      const currentIssues=new Map();
+      for (const {asset_id,message} of issues) {
+        currentIssues.set(asset_id,message);
+        if (previousIssues.get(asset_id)!==message) {
+          console.warn('Monthly depreciation needs review', {asset_id,message});
+        }
+      }
+      previousIssues=currentIssues;
+    }
     catch(error){console.error('Monthly asset depreciation check failed:',error.code||'database unavailable');}
     finally{busy=false;}
   };

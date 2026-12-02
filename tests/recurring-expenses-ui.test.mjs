@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {createRequire} from 'node:module';
 import {hookRuntime} from './helpers/commercial-ui.mjs';
+import {businessDate} from '../src/lib/business-date.js';
+import {monthEnd} from '../src/lib/asset-schedule.js';
 const require=createRequire(import.meta.url);
 let compiled;
 async function renderer(){
@@ -16,7 +18,7 @@ async function renderer(){
   const mocks={
    '@/lib/recurring-expense-client':'export const recurringExpenseRequest=body=>globalThis.__recurringUI.request(body);',
    '@/hooks/useCurrentUser':'export const useCurrentUser=()=>({isAdmin:globalThis.__recurringUI.admin});',
-   '@/hooks/usePhoneLayout':'export const usePhoneLayout=()=>false;',
+   '@/hooks/usePhoneLayout':'export const usePhoneLayout=()=>!!globalThis.__recurringUI.phone;',
    '@/lib/router':'export const useNavigate=()=>()=>{};',
    '@/lib/localization':'export const useLocaleRender=()=>{};',
    '@/components/shared/PageHeader':'export default ()=>null;',
@@ -73,6 +75,37 @@ test('monthly account settings expose supplier, rate and due day and stay disabl
 
 
 const setupData=()=>({can_manage:true,date:'2026-11-10',accounts:[{id:'service-test',name:'Fixture service',account_number:'TEST-SERVICE',is_active:true},{id:'payroll-test',name:'Fixture salary expense',account_number:'6100',is_active:true,payroll_managed:true}],suppliers:[{id:'test-payee',name:'Fixture provider'}],payable_accounts:[{id:'test-payable',name:'Fixture service payable',account_number:'TEST-LIABILITY'}]});
+test('rent and internet shortcuts reuse company accounts, retain drafts and open a saved schedule explicitly',async()=>{
+ const render=await renderer(),r=runtime(),data=setupData(),calls=[],edits=[];
+ globalThis.__recurringUI=r;r.request=async body=>{calls.push(body);return {};};
+ const rent={id:'rent',name:'Rent Expense',account_number:'6300'},internet={id:'net',name:'Connexion',account_number:'8190',recurring_expense:{revision:2,versions:[]}};
+ data.accounts.push(rent,internet,{id:'office',name:'Rent',account_number:'RENTOFFICE'});
+ data.default_payable_account_id='test-payable';
+ const draw=()=>{r.beforeRender();return render('schedule',{data,onEdit:account=>edits.push(account),onClose(){},onDone(){}});};
+ const click=label=>element(r,'button',e=>e.props['aria-label']===label).onClick();
+ const accountSelect=()=>element(r,'select',e=>e.props['aria-label']==='Expense account');
+ try{
+  draw();await r.flush();draw();click('House rent');draw();assert.equal(accountSelect().value,rent.id);
+  assert.equal(element(r,'select',e=>e.props['aria-label']==='Payable counterpart').value,'test-payable');
+  element(r,'input',e=>e.props.max==='1000000000000').onChange({target:{value:'23000'}});
+  draw();click('Internet bill');assert.match(draw(),/A monthly schedule already exists for Connexion/);
+  assert.equal(accountSelect().value,'');assert.equal(element(r,'option',e=>e.props.value===internet.id).disabled,true);
+  assert.equal(button(r,'Save recurring expense').disabled,true);button(r,'Edit recurring expense').onClick();assert.deepEqual(edits,[internet]);
+  data.accounts=data.accounts.filter(a=>a!==internet);draw();click('Internet bill');draw();assert.equal(accountSelect().value,'__new__');
+  assert.equal(element(r,'input',e=>e.props['aria-label']==='Expense name').value,'Internet bill');
+  assert.equal(element(r,'input',e=>e.props.max==='1000000000000').value,'23000');assert.deepEqual(calls,[]);
+ }finally{r.cleanup();delete globalThis.__recurringUI;}
+});
+
+test('the first due date preview clamps day 31 to the actual last day of February',async()=>{
+ const render=await renderer(),r=runtime();globalThis.__recurringUI=r;
+ const month=String(Number(businessDate().slice(0,4))+1)+'-02';
+ try{
+  r.beforeRender();const html=render('settings',{value:{enabled:true,amount:15000,due_day:31,effective_month:month},resources:setupData(),onChange(){}});
+  assert.match(html,/First charge under these terms/);
+  assert.ok(html.includes(new Date(monthEnd(month)+'T12:00:00').toLocaleDateString('en-CM',{year:'numeric',month:'short',day:'numeric'})));
+ }finally{r.cleanup();delete globalThis.__recurringUI;}
+});
 test('direct schedule form requires an account, amount, payee and explicit payable; failed save retains the draft and retry key',async()=>{
  const render=await renderer(),r=runtime(),calls=[];globalThis.__recurringUI=r;let fail=true,done=0;r.request=async body=>{calls.push(body);if(fail)throw Error('Setup connection interrupted');return {};};
  const draw=()=>{r.beforeRender();return render('schedule',{data:setupData(),onClose(){},onDone(){done++;}});};
@@ -115,5 +148,14 @@ test('recurring landing exposes direct setup and grouped real unpaid balances wi
  const render=await renderer(),r=runtime(),previousWindow=globalThis.window;globalThis.__recurringUI=r;globalThis.window={addEventListener(){},removeEventListener(){}};const calls=[];
  const payload={...setupData(),rows:[],due_pending_count:0,pending_total:0,summaries:[{id:'summary-test',account_id:'service-test',account_name:'Fixture service',account_number:'TEST-SERVICE',supplier_name:'Fixture provider',pending_total:100,accrued_unpaid_total:60,paid_total:40}],accounts:setupData().accounts.map(account=>account.payroll_managed?{...account,recurring_expense:{versions:[{enabled:true,amount:100,effective_month:'2026-11',supplier_name:'Fixture staff payee',due_day:1}]}}:account)};
  r.request=async body=>{calls.push(body);return payload;};const draw=()=>{r.beforeRender();return render('workspace',{});};
- try{draw();await r.flush();const html=draw();assert.match(html,/Expense and payable balances|Fixture provider|Accrued \/ unpaid/);assert.match(html,/New recurring expense/);assert.match(html,/Salaries are managed in Payroll/);assert.match(html,/href="\/payroll"/);assert.equal(calls.length,1);assert.equal(calls[0],undefined);}finally{r.cleanup();globalThis.window=previousWindow;delete globalThis.__recurringUI;}
+ try{
+  draw();await r.flush();const html=draw();
+  assert.match(html,/Expense and payable balances|Fixture provider|Accrued \/ unpaid/);
+  assert.match(html,/New recurring expense/);assert.match(html,/Salaries are managed in Payroll/);assert.match(html,/href="\/payroll"/);
+  r.phone=true;const mobile=draw(),firstDrawer=mobile.indexOf('<details');
+  assert.ok(firstDrawer>0);
+  assert.match(mobile.slice(0,firstDrawer),/New recurring expense/);
+  assert.match(mobile.slice(0,firstDrawer),/Accrue due charges \/ pay later/);
+  assert.equal(calls.length,1);assert.equal(calls[0],undefined);
+ }finally{r.cleanup();globalThis.window=previousWindow;delete globalThis.__recurringUI;}
 });

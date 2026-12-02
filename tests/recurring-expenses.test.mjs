@@ -47,6 +47,16 @@ async function expenseTotal(s){
   const journals=await s.JournalEntry.list(),activity=computeActivity({journalsById:Object.fromEntries(journals.filter(j=>['posted','reversed'].includes(j.status)).map(j=>[j.id,j])),lines:await s.JournalLine.list(),fromDate:'2000-01-01',toDate:'2099-12-31'});
   return sectionRows(await s.Account.list(),activity,['expense','other_expense'],1).reduce((n,r)=>n+r.amount,0);
 }
+test('new schedules suggest only the one active supplier payable mapped to an eligible ledger account',async()=>{
+ const {entities}=await setup();
+ const read=()=>recurringExpenseWorkspace(entities,context);
+ assert.equal((await read()).default_payable_account_id,'payable');
+ const second=await entities.PostingRule.create({rule_key:'supplier_payable',account_id:'till-gl',is_active:true});
+ assert.equal((await read()).default_payable_account_id,'');
+ await entities.PostingRule.update(second.id,{is_active:false});
+ await entities.Account.update('payable',{is_active:false});
+ assert.equal((await read()).default_payable_account_id,'');
+});
 test('monthly charges appear on reads, catch up after missed months and do not silently post financial records',async()=>{
   const f=await setup(),before=structuredClone(f.rows);
   const first=await recurringExpenseWorkspace(f.entities,context),later=await recurringExpenseWorkspace(f.entities,context,{today:shiftMonth(month,3)+'-10'});

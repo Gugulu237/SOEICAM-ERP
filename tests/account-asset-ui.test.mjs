@@ -50,7 +50,7 @@ async function env(kind,props={},data=workspace()){
 }
 function fill(r,draw){
   button(r,'Set a schedule for recorded cost').onClick();draw();
-  for(const [id,value] of [['account-asset-name','Freezer A'],['account-asset-cost','1200'],['account-asset-acquired','2026-09-01'],['account-asset-start','2026-09-01'],['account-asset-residual','0'],['account-asset-months','60'],['account-asset-accum','contra'],['account-asset-expense','expense'],['account-asset-reference','Posted invoice #1']])change(r,id,value);
+  for(const [id,value] of [['account-asset-name','Freezer A'],['account-asset-cost','1200'],['account-asset-acquired','2026-09-01'],['account-asset-start','2026-09-01'],['account-asset-residual','0'],['account-asset-rate','20'],['account-asset-accum','contra'],['account-asset-expense','expense'],['account-asset-reference','Posted invoice #1']])change(r,id,value);
   draw();change(r,'Confirm already-recorded asset cost',true);draw();
 }
 
@@ -61,7 +61,7 @@ test('linking existing capitalized cost previews straight-line expense and retri
     const requests=[];let fail=true;r.action=async body=>{if(body.action==='assetAccountWorkspace')return workspace();requests.push(body);if(fail)throw Error('Connection interrupted');return {asset:{id:'new-asset'}};};
     await button(r,'Save depreciation schedule').onClick();assert.match(draw(),/Connection interrupted/);assert.equal(control(r,'account-asset-cost').value,'1200');assert.equal(control(r,'Confirm already-recorded asset cost').checked,true);
     fail=false;const submit=button(r,'Save depreciation schedule');await Promise.all([submit.onClick(),submit.onClick()]);assert.equal(requests.length,2);assert.deepEqual(requests[0],requests[1]);assert.equal(changed,1);
-    assert.equal(requests[1].action,'assetLinkAccount');assert.equal(requests[1].accountId,'equipment');assert.equal(requests[1].workspaceToken,'verified-ledger-snapshot');assert.equal(requests[1].confirmExistingCost,true);assert.equal(requests[1].data.useful_life_months,60);assert.equal(requests[1].data.acquisition_cost,1200);assert.equal(requests[1].data.automatic_depreciation_enabled,false);assert.equal(requests[1].fundingAccountId,undefined);assert.equal(requests[1].data.funding_account_id,undefined);
+    assert.equal(requests[1].action,'assetLinkAccount');assert.equal(requests[1].accountId,'equipment');assert.equal(requests[1].workspaceToken,'verified-ledger-snapshot');assert.equal(requests[1].confirmExistingCost,true);assert.equal(requests[1].data.useful_life_months,60);assert.equal(requests[1].data.depreciation_rate_mode,'rate');assert.equal(requests[1].data.annual_depreciation_rate,'20');assert.equal(requests[1].data.acquisition_cost,1200);assert.equal(requests[1].data.automatic_depreciation_enabled,false);assert.equal(requests[1].fundingAccountId,undefined);assert.equal(requests[1].data.funding_account_id,undefined);
   }finally{f.close();}
 });
 
@@ -74,7 +74,7 @@ test('multiple assets require selecting a specific schedule and historical zero-
 
 test('ledger restrictions block linking; failed loads retry and edits reset financial confirmation',async()=>{
   const blocked={...workspace(),eligible:false,blocked_reasons:['Review the existing depreciation ledger.']};const f=await env('asset',{account,onClose(){}},blocked),{r,draw}=f;
-  try{assert.match(draw(),/Review the existing depreciation ledger/);assert.equal(button(r,'Set a schedule for recorded cost'),undefined);r.action=async()=>{throw Error('Ledger unavailable');};await button(r,'Refresh').onClick();assert.match(draw(),/Ledger unavailable/);r.action=async()=>workspace();await button(r,'Refresh').onClick();draw();fill(r,draw);change(r,'account-asset-months','48');draw();assert.equal(control(r,'Confirm already-recorded asset cost').checked,false);assert.equal(button(r,'Save depreciation schedule').disabled,true);change(r,'account-asset-cost','1500');draw();change(r,'Confirm already-recorded asset cost',true);draw();await button(r,'Save depreciation schedule').onClick();assert.match(draw(),/exceeds the unassigned recorded cost/);}
+  try{assert.match(draw(),/Review the existing depreciation ledger/);assert.equal(button(r,'Set a schedule for recorded cost'),undefined);r.action=async()=>{throw Error('Ledger unavailable');};await button(r,'Refresh').onClick();assert.match(draw(),/Ledger unavailable/);r.action=async()=>workspace();await button(r,'Refresh').onClick();draw();fill(r,draw);change(r,'account-asset-rate','25');draw();assert.equal(control(r,'Confirm already-recorded asset cost').checked,false);assert.equal(button(r,'Save depreciation schedule').disabled,true);change(r,'account-asset-cost','1500');draw();change(r,'Confirm already-recorded asset cost',true);draw();await button(r,'Save depreciation schedule').onClick();assert.match(draw(),/exceeds the unassigned recorded cost/);}
   finally{f.close();}
 });
 
@@ -103,6 +103,6 @@ test('account list hides never-used zero rows but its toggle and editing selecto
 test('existing-cost review exposes journal provenance and leaves dates, cost, life and automatic posting for explicit review',async()=>{
   const data=workspace();data.cost_sources=[{id:'fixture-opening',journal_number:'JV-FIXTURE',entry_date:'2025-01-01',description:'Fictional capitalized equipment opening',net_cost:1200}];
   const f=await env('asset',{account,onClose(){}},data),{r,draw}=f;
-  try{assert.match(draw(),/Journal sources for this recorded cost/);assert.match(draw(),/href="\/accounting\/journals\/fixture-opening"/);button(r,'Set a schedule for recorded cost').onClick();draw();for(const id of ['account-asset-cost','account-asset-acquired','account-asset-start','account-asset-months'])assert.equal(control(r,id).value,'');assert.equal(r.controls.filter(c=>c.type==='checkbox')[0].checked,false);assert.equal(control(r,'Confirm already-recorded asset cost').checked,false);assert.equal(r.calls.length,1);}
+  try{assert.match(draw(),/Journal sources for this recorded cost/);assert.match(draw(),/href="\/accounting\/journals\/fixture-opening"/);button(r,'Set a schedule for recorded cost').onClick();draw();for(const id of ['account-asset-cost','account-asset-acquired','account-asset-start','account-asset-rate'])assert.equal(control(r,id).value,'');assert.equal(r.controls.filter(c=>c.type==='checkbox')[0].checked,false);assert.equal(control(r,'Confirm already-recorded asset cost').checked,false);assert.equal(r.calls.length,1);}
   finally{f.close();}
 });

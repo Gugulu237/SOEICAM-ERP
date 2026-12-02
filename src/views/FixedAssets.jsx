@@ -79,8 +79,8 @@ export default function FixedAssets() {
     { key: "net_book_value", label: ui("Net Book Value"), render: (v) => <span className="font-semibold">{formatXAF(v)}</span> },
     { key: "status", label: ui("Status"), render: (v,a) => assetSetupIncomplete(a)?<span className="text-xs font-semibold text-amber-800">{ui('Setup incomplete')}</span>:<StatusBadge status={v} /> },
     {
-      key: "actions", label: "", render: (v, asset) => canManage && !assetSetupIncomplete(asset) && asset.status !== "disposed" && asset.status !== "written_off" ? (
-        <div className="flex gap-2"><Button size="sm" variant="outline" onClick={e=>{e.stopPropagation();setEditing(asset)}}>{ui("Schedule")}</Button><Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); setDisposing(asset); }}>{ui("Dispose")}</Button></div>
+      key: "actions", label: "", render: (v, asset) => canManage && asset.status !== "disposed" && asset.status !== "written_off" ? (
+        <div className="flex flex-wrap gap-2">{isAdmin && asset.status === 'active' && <Button size="sm" variant="outline" onClick={e=>{e.stopPropagation();setEditing(asset)}}>{ui("Configure depreciation")}</Button>}{!assetSetupIncomplete(asset) && <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); setDisposing(asset); }}>{ui("Dispose")}</Button>}</div>
       ) : null,
     },
   ];
@@ -111,19 +111,19 @@ export default function FixedAssets() {
           <DataTable exportTitle="Asset replacement transfers" exportDisabled={!!error || loading} data={transfers} searchFields={["description","reference","treasury_account_name","counterparty_account_name"]} columns={[{key:'transaction_date',label:'Date',render:formatDate},{key:'description',label:'Asset / period'},{key:'treasury_account_name',label:'From'},{key:'counterparty_account_name',label:'Reserve account'},{key:'amount',label:'Amount',render:formatXAF},{key:'reference',label:'Reference'},{key:'journal_id',label:'Journal'}]} />
         </>);
   const dialogs=(<>      {dialog === "asset" && <AssetDialog onClose={() => setDialog(null)} onDone={() => { setDialog(null); load(); }} />}
-      {dialog === "depreciation" && <DepreciationRunDialog assets={assets} onClose={() => setDialog(null)} onDone={() => { setDialog(null); load(); }} />}
+      {dialog === "depreciation" && <DepreciationRunDialog assets={assets} accounts={accounts} reconciliation={reconciliation} onPlanSaved={load} onClose={() => setDialog(null)} onDone={() => { setDialog(null); load(); }} />}
       {editing&&<AssetPlanDialog asset={editing} accounts={accounts} onClose={()=>setEditing(null)} onDone={()=>{setEditing(null);load()}} />}
       {funding&&<AssetFundingDialog entry={funding} treasuryAccounts={treasuryAccounts} onClose={()=>setFunding(null)} onDone={()=>{setFunding(null);load()}} />}
       {disposing && <DisposeAssetDialog asset={disposing} onClose={() => setDisposing(null)} onDone={() => { setDisposing(null); load(); }} />}
       {reviewAccount&&<AccountAssetDialog account={reviewAccount} onClose={()=>setReviewAccount(null)} onChanged={load}/>}</>);
 
-  if (loading) return <div className="flex justify-center py-20"><div className="w-8 h-8 border-4 border-slate-200 border-t-primary rounded-full animate-spin" /></div>;
+  if (loading && !workspaceReady) return <div className="flex justify-center py-20"><div className="w-8 h-8 border-4 border-slate-200 border-t-primary rounded-full animate-spin" /></div>;
   if(!workspaceReady)return <section className="space-y-3"><PageHeader title={ui('Fixed Assets')}/><p role="alert" className="rounded-xl border border-red-200 p-4 text-sm text-red-700">{uiMessage(error)}</p><Button variant="outline" onClick={load}>{ui('Retry loading the asset register')}</Button></section>;
 
   const reconciliationContent=<AssetRegisterReconciliation data={reconciliation} canManage={canManage} onReview={setReviewAccount}/>;
-  const depreciationContent=<><DepreciationStatus status={depreciation}/>{canManage&&<div className="mt-3 space-y-2"><p className="text-xs text-muted-foreground">{ui('This processes saved authorized depreciation schedules for eligible completed months. Opening the register does not post depreciation.')}</p><Button variant="outline" disabled={checking} onClick={checkDepreciation}>{ui(checking?'Checking saved depreciation...':'Check saved depreciation')}</Button></div>}</>;
+  const depreciationContent=<><DepreciationStatus status={depreciation}/>{isAdmin&&<div className="mt-3 space-y-2"><p className="text-xs text-muted-foreground">{ui('This processes saved authorized depreciation schedules for eligible completed months. Opening the register does not post depreciation.')}</p><Button variant="outline" disabled={checking} onClick={checkDepreciation}>{ui(checking?'Checking saved depreciation...':'Check saved depreciation')}</Button></div>}</>;
 
-  if(phone)return <><MobileFixedAssets assets={assets} summary={{totalCost,totalNbv,totalAccum,monthlyCharge}} reconciliation={reconciliation} reconciliationContent={reconciliationContent} canManage={canManage} onBack={()=>navigate('/accounting')} onNew={()=>setDialog('asset')} onRunDepreciation={()=>setDialog('depreciation')} onRefresh={load} renderActions={asset=>assetCols.find(c=>c.key==='actions').render(null,asset)} historyContent={historyContent} fundingContent={fundingContent} registerTools={<DataTable exportTitle="Fixed asset register" exportDisabled={!!error||loading} mobileRow={asset=><MobileAssetCard asset={asset} actions={assetCols.find(c=>c.key==='actions').render(null,asset)}/>} columns={assetCols} data={assets} searchFields={["asset_number","name","serial_number","location"]}/>} depreciationWarning={!!(depreciation?.pending_count||depreciation?.issues?.length)} depreciationStatus={depreciationContent} error={error?uiMessage(error):''}/>{dialogs}</>;
+  if(phone)return <><MobileFixedAssets assets={assets} summary={{totalCost,totalNbv,totalAccum,monthlyCharge}} reconciliation={reconciliation} reconciliationContent={reconciliationContent} canManage={canManage} canPostDepreciation={isAdmin} onBack={()=>navigate('/accounting')} onNew={()=>setDialog('asset')} onRunDepreciation={()=>setDialog('depreciation')} onRefresh={load} renderActions={asset=>assetCols.find(c=>c.key==='actions').render(null,asset)} historyContent={historyContent} fundingContent={fundingContent} registerTools={<DataTable exportTitle="Fixed asset register" exportDisabled={!!error||loading} mobileRow={asset=><MobileAssetCard asset={asset} actions={assetCols.find(c=>c.key==='actions').render(null,asset)}/>} columns={assetCols} data={assets} searchFields={["asset_number","name","serial_number","location"]}/>} depreciationWarning={!!(depreciation?.pending_count||depreciation?.issues?.length)} depreciationStatus={depreciationContent} error={error?uiMessage(error):''}/>{dialogs}</>;
 
   return (
     <div data-sleek-assets>
@@ -133,7 +133,7 @@ export default function FixedAssets() {
         actions={
           <div className="flex gap-2 flex-wrap">
             {canManage && <Button onClick={() => setDialog("asset")}><Plus size={16} className="mr-1" />{ui(" Register Asset")}</Button>}
-            {canManage && <Button variant="outline" onClick={() => setDialog("depreciation")}><CalendarClock size={16} className="mr-1" />{ui(" Run Depreciation")}</Button>}
+            {isAdmin && <Button variant="outline" onClick={() => setDialog("depreciation")}><CalendarClock size={16} className="mr-1" />{ui("Monthly depreciation")}</Button>}
             <Button variant="outline" onClick={load}>{ui("Refresh")}</Button>
             
           </div>
