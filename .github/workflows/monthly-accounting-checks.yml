@@ -23,6 +23,13 @@ on:
       - 'src/server/domain/*depreciation*.js'
       - 'src/server/domain/recurring-*.js'
       - 'src/server/asset-depreciation-worker.js'
+      - 'src/server/recurring-prepayment-worker.js'
+      - 'src/instrumentation.js'
+      - 'src/server/domain/payroll-*.js'
+      - 'src/lib/payroll-*.js'
+      - 'src/lib/prepaid-expense-schedule.js'
+      - 'src/components/payroll/**'
+      - 'tests/payroll-*.test.mjs'
       - 'tests/*asset*.test.mjs'
       - 'tests/*depreciation*.test.mjs'
       - 'tests/recurring-*.test.mjs'
@@ -60,6 +67,8 @@ jobs:
           tests/account-asset*.test.mjs tests/asset-register*.test.mjs
           tests/*depreciation*.test.mjs tests/fixed-assets*.test.mjs
           tests/recurring-*.test.mjs tests/financial-statements-ledger.test.mjs
+      - name: Verify payroll accruals, employee advances and settlement
+        run: node --test --test-concurrency=2 tests/payroll-*.test.mjs tests/team-payroll-route.test.mjs
       - name: Verify accounting date selection, statements, registers and exports
         env:
           ACCOUNTING_TEST_CHROME: /usr/bin/google-chrome

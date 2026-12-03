@@ -1,6 +1,8 @@
 'use client';
 import {usePhoneLayout} from '@/hooks/usePhoneLayout';
 import RecurringScheduleDialog from '@/components/accounting/RecurringScheduleDialog';
+import PrepaidExpenseDialog from '@/components/accounting/PrepaidExpenseDialog';
+import PrepaidExpenseRegister from '@/components/accounting/PrepaidExpenseRegister';
 import RecurringDueDialog from '@/components/accounting/RecurringDueDialog';
 import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
 import MobileRecurringCard from '@/components/accounting/mobile/MobileRecurringCard';
@@ -48,6 +50,7 @@ export function ChargeDialog({row,data,onClose,onDone}){
 export default function RecurringExpenses(){
   useLocaleRender();const phone=usePhoneLayout();const navigate=useNavigate(),[data,setData]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[query,setQuery]=useState(''),[filter,setFilter]=useState(()=>typeof window!=='undefined'&&window.matchMedia?.('(max-width: 639px)').matches?'overview':'pending'),[selected,setSelected]=useState(null),[schedule,setSchedule]=useState(null),[dueOpen,setDueOpen]=useState(false),[notice,setNotice]=useState('');
   const [period,setPeriod]=useState({from:'',to:''}),requestId=useRef(0);
+  const [prepaidOpen,setPrepaidOpen]=useState(false);
   const load=useCallback(async()=>{
     const request=++requestId.current;
     setLoading(true);setError('');
@@ -76,9 +79,11 @@ export default function RecurringExpenses(){
     {notice&&<p role="status" className="rounded-xl bg-green-50 p-3 text-sm text-green-800">{notice}</p>}
     {data?.can_manage&&<div className="flex flex-wrap gap-2">
       <Button className="min-h-12 gap-2" onClick={()=>setSchedule({})}><Plus size={17}/>{ui('New recurring expense')}</Button>
+      <Button className="min-h-12" variant="outline" onClick={()=>setPrepaidOpen(true)}>{ui('Record prepaid expense')}</Button>
       <Button className="min-h-12" variant="outline" disabled={!data.due_pending_count} onClick={()=>setDueOpen(true)}>{ui('Accrue due charges / pay later')} ({data.due_pending_count||0})</Button>
     </div>}
     <AccountingPeriodPicker idPrefix="recurring-bill-dates" allowOpen from={period.from} to={period.to} onChange={changePeriod}/>
+    {data&&<PrepaidExpenseRegister rows={data.prepaid_rows} canManage={data.can_manage} onRefresh={load}/>}
     {data&&<section aria-label={ui('Recurring expense summary')} className="grid grid-cols-2 gap-3 rounded-xl border bg-secondary p-4 sm:hidden"><div><p className="text-xs text-muted-foreground">{ui(boundedPeriod?'Charges in selected period':'Charges this month')}</p><strong className="mt-1 block text-lg tabular-nums">{formatXAF(summaryRows.reduce((n,r)=>n+(Number(r.amount)||0),0))}</strong></div><div><p className="text-xs text-muted-foreground">{ui('Accrued / unpaid')}</p><strong className="mt-1 block text-lg tabular-nums text-destructive">{formatXAF((data.rows||[]).filter(r=>['open','partially_paid','overdue'].includes(r.status)).reduce((n,r)=>n+(Number(r.balance)||0),0))}</strong></div></section>}
     {!phone&&setupTools}
     {error&&<p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{uiMessage(error)}</p>}
@@ -88,7 +93,8 @@ export default function RecurringExpenses(){
     {loading?<p role="status">{ui('Loading...')}</p>:<div className="grid min-w-0 gap-3 md:grid-cols-2 xl:grid-cols-3">{rows.map(row=>phone?<MobileRecurringCard key={row.id} row={row} canManage={data.can_manage} onSelect={setSelected}/>:<article key={row.id} className="min-w-0 rounded-xl border bg-white p-3"><div className="flex gap-3"><CalendarClock size={22} className="mt-1 shrink-0 text-emerald-700"/><div className="min-w-0 flex-1"><h2 className="break-words font-semibold">{row.account_name}</h2><p className="truncate text-xs text-slate-500">{row.supplier_name} · {row.period}</p></div></div><div className="mt-3 flex flex-wrap items-center justify-between gap-2"><strong>{formatXAF(row.status==='paid'?row.amount:row.balance)}</strong><span className="text-xs text-slate-500">{ui(row.status==='pending'?'To review':row.status==='paid'?'Paid':'Accrued / unpaid')}</span></div><p className="mt-1 text-xs text-slate-500">{ui('Due')} {formatDate(row.due_date)}</p>{row.status==='pending'&&row.blocked&&<p className="mt-2 text-xs text-red-700">{ui(row.blocked_reason||'Reactivate the expense account before posting.')}</p>}{data.can_manage&&(row.status==='pending'||row.balance>0)&&<><div className="mt-3 grid grid-cols-2 gap-2 sm:hidden"><Button variant="outline" disabled={row.status!=='pending'||row.blocked||row.pending_payment} onClick={()=>setSelected({...row,preferredAction:'accrue'})}>{ui(row.status==='pending'?'Accrue / pay later':'Accrued')}</Button><Button disabled={row.status==='pending'&&row.blocked||row.pending_payment} onClick={()=>setSelected({...row,preferredAction:'pay'})}>{ui(row.pending_payment?'Pending':'Pay balance')}</Button></div><Button className="mt-3 hidden w-full sm:inline-flex" variant={row.status==='pending'?'default':'outline'} disabled={row.status==='pending'&&row.blocked||row.pending_payment} onClick={()=>setSelected(row)}>{ui(row.pending_payment?'Payment awaiting processing':row.status==='pending'?'Review charge':'Pay balance')}</Button></>}</article>)}{!rows.length&&<p className="col-span-full rounded-xl border border-dashed p-6 text-center text-sm text-slate-500">{ui(data?.accounts?.some(a=>a.recurring_expense)?'No recurring charges in this view.':'No recurring expenses have been configured.')}</p>}</div>}
     {phone&&<p className="text-xs text-muted-foreground">{ui('This payment clears the payable. The expense will not be charged again.')}</p>}
     {phone&&<details className="rounded-xl border bg-card p-3"><summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold">{ui('Recurring expense tools')}</summary><div className="mt-2 space-y-4">{setupTools}</div></details>}
-    {schedule&&data&&<RecurringScheduleDialog key={schedule.id||'new'} data={data} account={schedule.id?schedule:undefined} onEdit={setSchedule} onRefresh={load} onClose={()=>setSchedule(null)} onDone={()=>{setSchedule(null);setNotice(ui('Recurring schedule saved. No expense, payable or cash movement was posted.'));load();}}/>}
+    {schedule&&data&&<RecurringScheduleDialog key={schedule.id||'new'} data={data} account={schedule.id?schedule:undefined} onEdit={setSchedule} onRefresh={load} onPrepaid={()=>{setSchedule(null);setPrepaidOpen(true);}} onClose={()=>setSchedule(null)} onDone={()=>{setSchedule(null);setNotice(ui('Recurring schedule saved. No expense, payable or cash movement was posted.'));load();}}/>}
+    {prepaidOpen&&data&&<PrepaidExpenseDialog data={data} onClose={()=>setPrepaidOpen(false)} onDone={()=>{setPrepaidOpen(false);setPeriod({from:'',to:''});setNotice(ui('Upfront payment recorded. Review the monthly amounts under Prepaid expenses.'));}}/>}
     {dueOpen&&data&&<RecurringDueDialog data={data} onClose={()=>setDueOpen(false)} onDone={()=>{setDueOpen(false);setNotice(ui('Reviewed due charges were recognized as unpaid payables. No cash was paid.'));load();}}/>}
     {selected&&<ChargeDialog row={selected} data={data} onClose={()=>setSelected(null)} onDone={()=>{setSelected(null);load();}}/>}
   </main>;

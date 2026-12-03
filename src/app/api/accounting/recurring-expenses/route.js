@@ -18,7 +18,7 @@ export async function POST(request){
     if(text.length>10000)throw Error('The recurring expense request is too large.');
     const body=JSON.parse(text);
     return Response.json(await transaction(async()=>{
-      if(body.action==='configure')await database().unsafe('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['chart-of-accounts']);
+      if(['configure','prepay'].includes(body.action))await database().unsafe('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['chart-of-accounts']);
       await database().unsafe('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['recurring-expenses']);
       if(body.action==='configure')return configureRecurringExpense(serviceEntities,context,body);
       if(body.action==='previewDueAccrual')return previewDueAccrual(serviceEntities,context,body);

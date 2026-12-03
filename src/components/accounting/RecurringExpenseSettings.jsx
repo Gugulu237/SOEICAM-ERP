@@ -4,7 +4,7 @@ import {recurringExpenseRequest} from '@/lib/recurring-expense-client';
 import {businessDate} from '@/lib/business-date';
 import {formatAccountingXAF,formatDate} from '@/lib/formatters';
 import {recurringDueDate} from '@/lib/recurring-expense-schedule';
-import {shiftMonth} from '@/lib/asset-schedule';
+import {monthEnd,shiftMonth} from '@/lib/asset-schedule';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {useCurrentUser} from '@/hooks/useCurrentUser';
@@ -17,9 +17,15 @@ export default function RecurringExpenseSettings({value,onChange,existing,disabl
   const {isAdmin}=useCurrentUser(),[suppliers,setSuppliers]=useState([]),[payables,setPayables]=useState([]),[error,setError]=useState('');
   useEffect(()=>{if(resources){setSuppliers(resources.suppliers||[]);setPayables(resources.payable_accounts||[]);return;}if(!value.enabled)return;let alive=true;recurringExpenseRequest().then(data=>{if(alive){setSuppliers(data.suppliers||[]);setPayables(data.payable_accounts||[]);}}).catch(e=>{if(alive)setError(e.message);});return()=>{alive=false;};},[value.enabled,resources]);
   const set=(key,val)=>onChange({...value,[key]:val});
-  const currentMonth=businessDate().slice(0,7),minimumMonth=existing?shiftMonth(currentMonth,1):currentMonth,maximumMonth=shiftMonth(currentMonth,120);
+  const today=resources?.date||businessDate(),currentMonth=today.slice(0,7),minimumMonth=existing?shiftMonth(currentMonth,1):undefined,maximumMonth=shiftMonth(currentMonth,120);
   const day=Number(value.due_day),month=value.effective_month||'';
-  const validMonth=/^\d{4}-(0[1-9]|1[0-2])$/.test(month)&&month>=minimumMonth&&month<=maximumMonth;
+  const validMonth=/^\d{4}-(0[1-9]|1[0-2])$/.test(month)&&(!minimumMonth||month>=minimumMonth)&&month<=maximumMonth;
+  const firstDate=value.effective_date||(validMonth?(month===currentMonth?today:month+'-01'):'');
+  function selectMonth(next) {
+    const updated={...value,effective_month:next};
+    delete updated.effective_date;
+    onChange(updated);
+  }
   const dueDate=value.enabled&&validMonth&&Number.isInteger(day)&&day>=1&&day<=31?recurringDueDate(month,day):'';
   return <fieldset disabled={disabled||!(canManage??isAdmin)} className="min-w-0 space-y-3 rounded-xl border p-3">
     <legend className="px-1 text-sm font-semibold">{ui('Monthly recurring expense')}</legend>
@@ -33,9 +39,11 @@ export default function RecurringExpenseSettings({value,onChange,existing,disabl
           <label className="min-w-0 text-xs sm:col-span-2">{ui('Payable counterpart')}<select required className="mt-1 h-11 w-full min-w-0 rounded-md border bg-white px-2 text-sm" aria-label={ui('Payable counterpart')} value={value.payable_account_id||''} onChange={e=>set('payable_account_id',e.target.value)}><option value="">{ui('Choose...')}</option>{payables.map(account=><option key={account.id} value={account.id}>{account.account_number} · {account.name}</option>)}</select></label>
           <label className="min-w-0 text-xs">{ui('Due day each month')}<Input className="mt-1" type="number" inputMode="numeric" required min="1" max="31" step="1" value={value.due_day} onChange={e=>set('due_day',e.target.value)}/></label>
         </>}
-        <label className="min-w-0 text-xs">{ui(existing?'Change from month':'First expense month')}<Input className="mt-1 w-full min-w-0" type="month" required min={minimumMonth} max={maximumMonth} value={value.effective_month} onChange={e=>set('effective_month',e.target.value)}/></label>
+        <label className="min-w-0 text-xs">{ui(existing?'Change from month':'First expense month')}<Input className="mt-1 w-full min-w-0" type="month" required min={minimumMonth} max={maximumMonth} value={value.effective_month} onChange={e=>selectMonth(e.target.value)}/></label>
+        {!existing&&value.enabled&&validMonth&&<label className="min-w-0 text-xs">{ui('First expense date')}<Input className="mt-1 w-full min-w-0" type="date" required min={month+'-01'} max={monthEnd(month)} value={firstDate} onChange={e=>set('effective_date',e.target.value)}/></label>}
       </div>
       {dueDate&&Number(value.amount)>0&&<p role="status" className="rounded-lg bg-secondary p-3 text-sm font-medium">{ui('First charge under these terms: {0}, due {1}.',formatAccountingXAF(value.amount),formatDate(dueDate+'T12:00:00'))}</p>}
+      {!existing&&value.enabled&&validMonth&&month<currentMonth&&<p className="text-xs text-slate-600">{ui('Start in the first month you still need to record. If the rent is already in Payables or opening balances, settle the existing bill.')}</p>}
       <p className="text-xs text-slate-500">{ui(existing?'Changes apply to future months. Existing charges and debts remain unchanged.':'Each month appears for review. Choose Pay now or Accrue to recognize the expense once.')}</p>
       {value.enabled&&<p className="text-xs text-slate-500">{ui('Use the fixed monthly charge, excluding loan principal. No recoverable VAT is calculated automatically.')}</p>}
     </>}

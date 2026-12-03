@@ -10,7 +10,7 @@ const require=createRequire(import.meta.url);let compiled;
 async function renderer() {
   if(compiled)return compiled;
   const out=await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Payroll from './src/components/payroll/PayrollWorkspace.jsx';export const render=()=>renderToStaticMarkup(React.createElement(Payroll));export const markup=element=>renderToStaticMarkup(element);`,resolveDir:process.cwd(),loader:'jsx'},bundle:true,format:'cjs',platform:'node',write:false,plugins:[{name:'payroll-ui',setup(b){
-    b.onResolve({filter:/^react$/},a=>/(PayrollWorkspace|PayrollSettlementPanel|MobilePayslipCard)\.jsx$/.test(a.importer)?{path:a.importer,namespace:'hooks'}:undefined);
+    b.onResolve({filter:/^react$/},a=>/(PayrollWorkspace|PayrollSettlementPanel|PayrollAdvancePanel|MobilePayslipCard)\.jsx$/.test(a.importer)?{path:a.importer,namespace:'hooks'}:undefined);
     b.onLoad({filter:/.*/,namespace:'hooks'},a=>({contents:`import React from ${JSON.stringify(require.resolve('react'))};const key=${JSON.stringify(a.path)};export default {...React,createElement:(tag,props,...children)=>{globalThis.__payrollUI.capture(tag,props,children);return React.createElement(tag,props,...children);}};export const useState=v=>globalThis.__payrollUI.state(key,v),useRef=v=>globalThis.__payrollUI.ref(key,v),useEffect=(f,d)=>globalThis.__payrollUI.effect(key,f,d);export const useCallback=(fn,deps)=>{const slot=globalThis.__payrollUI.ref(key,null);if(!slot.current||deps.some((value,index)=>!Object.is(value,slot.current.deps[index])))slot.current={fn,deps};return slot.current.fn;};`,resolveDir:process.cwd()}));
     const mocks={
       '@/hooks/usePhoneLayout':'export const usePhoneLayout=()=>Boolean(globalThis.__payrollUI.phone);',
@@ -92,8 +92,70 @@ test('GM approval reviews earned-month accrual explicitly while keeping cash pay
  const earlier=new Date(current+'T12:00:00Z');earlier.setUTCDate(1);earlier.setUTCMonth(earlier.getUTCMonth()-1);const month=earlier.toISOString().slice(0,7),workspace=data('admin');workspace.run.period_name=month;workspace.runs[0].period_name=month;workspace.lines[0].payroll_reviewed_by='gm';
  const f=await setup('admin',{workspace}),{r,paint}=f,requests=[];r.save=async body=>{requests.push(body);return {};};
  try{
-  r.buttons.find(b=>b.label==='Approve & record payables').onClick();let html=paint();const field=r.inputs.find(input=>input['aria-label']==='Payroll expense accrual date');assert.equal(field.value,payrollAccrualSuggestion(month,current));assert.equal(field.min,month+'-01');assert.match(html,/does not move treasury funds/);
+  r.buttons.find(b=>b.label==='Approve & record payables').onClick();let html=paint();const field=r.inputs.find(input=>input['aria-label']==='Payroll expense accrual date');assert.equal(field.value,payrollAccrualSuggestion(month,current));assert.equal(field.min,month+'-01');assert.match(html,/Accrued Expenses.*Accrued Salaries/);
   field.onChange({target:{value:current}});paint();assert.equal(r.buttons.filter(b=>b.label==='Approve & record payables').at(-1).disabled,true);
   r.inputs.find(input=>input['aria-label']==='Payroll expense accrual date').onChange({target:{value:month+'-15'}});paint();await r.buttons.filter(b=>b.label==='Approve & record payables').at(-1).onClick();assert.equal(requests[0].action,'approve');assert.equal(requests[0].accrualDate,month+'-15');assert.equal(requests.some(body=>body.action==='pay'),false);
  }finally{f.close();}
 });
+
+test('GM authorizes a documented employee overdraft and Cashier disburses the same authorization once',async()=>{
+  const grant={id:'authorized',party_id:'staff',party_name:'Employee',payroll_advance_kind:'employee_overdraft',amount:500,status:'approved'};
+  const state=role=>({...data(role),advance_employees:[{id:'staff',name:'Employee',outstanding_advance:0}],advances:role==='admin'?[]:[grant]});
+  const gm=await setup('admin',{workspace:state('admin'),phone:true});
+  const authorized=[];
+  try {
+    gm.r.save=async body=>{authorized.push(body);return {id:grant.id};};
+    gm.r.buttons.find(b=>b.label==='Authorize employee advance').onClick();gm.paint();
+    gm.field('Employee','staff');gm.paint();gm.field('Advance type','employee_overdraft');gm.paint();
+    gm.field('Amount','500');gm.paint();gm.field('Authorization reference','Signed request');gm.paint();
+    await gm.r.elements.find(e=>e.tag==='form').props.onSubmit({preventDefault(){}});
+    assert.equal(authorized.length,1);
+    assert.deepEqual(authorized[0],{action:'authorizeAdvance',employeeId:'staff',kind:'employee_overdraft',amount:500,reference:'Signed request',requestKey:authorized[0].requestKey});
+    assert.ok(authorized[0].requestKey);
+  }finally{gm.close();}
+  const cashier=await setup('cashier',{workspace:state('cashier'),phone:true});
+  const paid=[];
+  try {
+    cashier.r.save=async body=>{paid.push(body);if(paid.length===1)throw Error('Connection lost');return {};};
+    assert.ok(!cashier.r.buttons.some(b=>b.label==='Authorize employee advance'));
+    cashier.r.buttons.find(b=>b.label==='Pay employee advance').onClick();cashier.paint();
+    cashier.field('Pay from','till');cashier.paint();cashier.field('Receipt / transfer reference','Transfer 33');cashier.paint();
+    const submit=()=>cashier.r.elements.find(e=>e.tag==='form').props.onSubmit({preventDefault(){}});
+    await submit();cashier.paint();assert.ok(cashier.r.buttons.some(b=>b.label==='Retry same request'));
+    await submit();cashier.paint();
+    assert.deepEqual(paid[0],paid[1]);assert.deepEqual(paid[0],{action:'disburseAdvance',advanceId:grant.id,accountId:'till',date:current,reference:'Transfer 33',requestKey:paid[0].requestKey});
+  }finally{cashier.close();}
+});
+
+test('payslip recovery cannot exceed the employee balance and reduces net pay',async()=>{
+  const workspace=data('admin');
+  workspace.lines[0].available_advance=400;
+  const f=await setup('admin',{workspace}),saved=[];
+  f.r.save=async body=>{saved.push(body);return {};};
+  try {
+    f.action('Review payslip');f.paint();
+    f.field('Advance recovery on this payslip','401');f.paint();
+    assert.equal(f.r.buttons.find(b=>b.label==='Save reviewed payslip').disabled,true);
+    f.field('Advance recovery on this payslip','300');
+    const html=f.paint();assert.match(html,/700 XAF/);
+    await f.r.buttons.find(b=>b.label==='Save reviewed payslip').onClick();
+    assert.equal(saved[0].changes.employee_advance_recovery,'300');
+    assert.equal(saved[0].changes.other_deductions,'0');
+  }finally{f.close();}
+});
+
+test('a GM sees prior wage postings while reviewing and approving the same month',async()=>{
+  const workspace=data('admin');workspace.lines[0].payroll_reviewed_by='gm';
+  workspace.prior_salary_postings={amount:360000,journal_count:8,account_count:2,journal_numbers:['JV-010','JV-011']};
+  const f=await setup('admin',{workspace,phone:true});
+  try {
+    const marker='Salary expense already posted for '+workspace.run.period_name;
+    let html=f.paint();assert.ok(html.includes(marker));assert.match(html,/360,000 XAF/);assert.match(html,/Journal entries: 8/);
+    f.r.buttons.find(b=>b.label==='Approve & record payables').onClick();
+    html=f.paint();assert.ok(html.includes(marker));assert.match(html,/JV-010, JV-011/);
+    assert.equal(f.r.buttons.filter(b=>b.label==='Approve & record payables').at(-1).disabled,false);
+  }finally{f.close();}
+  const cashier=await setup('cashier',{workspace:{...data('cashier'),prior_salary_postings:workspace.prior_salary_postings}});
+  try{assert.doesNotMatch(cashier.paint(),/Salary expense already posted/);}finally{cashier.close();}
+});
+

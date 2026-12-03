@@ -9,8 +9,8 @@ const require=createRequire(import.meta.url);
 let compiled;
 async function renderer(){
  if(compiled)return compiled;
- const output=await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Workspace,{ChargeDialog} from './src/views/RecurringExpenses.jsx';import Schedule from './src/components/accounting/RecurringScheduleDialog.jsx';import Due from './src/components/accounting/RecurringDueDialog.jsx';import Settings from './src/components/accounting/RecurringExpenseSettings.jsx';export const render=(kind,props)=>renderToStaticMarkup(React.createElement({settings:Settings,charge:ChargeDialog,schedule:Schedule,due:Due,workspace:Workspace}[kind],props));`,resolveDir:process.cwd(),loader:'jsx'},bundle:true,jsx:'automatic',platform:'node',format:'cjs',write:false,plugins:[{name:'recurring-ui',setup(b){
-  const component=/(RecurringExpenses|RecurringExpenseSettings|RecurringScheduleDialog|RecurringDueDialog)\.jsx$/;
+ const output=await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Workspace,{ChargeDialog} from './src/views/RecurringExpenses.jsx';import Schedule from './src/components/accounting/RecurringScheduleDialog.jsx';import Prepay from './src/components/accounting/PrepaidExpenseDialog.jsx';import PrepaidRegister,{PrepaidRecognitionDialog} from './src/components/accounting/PrepaidExpenseRegister.jsx';import Due from './src/components/accounting/RecurringDueDialog.jsx';import Settings from './src/components/accounting/RecurringExpenseSettings.jsx';export const render=(kind,props)=>renderToStaticMarkup(React.createElement({settings:Settings,charge:ChargeDialog,schedule:Schedule,due:Due,workspace:Workspace,prepay:Prepay,prepaidRegister:PrepaidRegister,recognize:PrepaidRecognitionDialog}[kind],props));`,resolveDir:process.cwd(),loader:'jsx'},bundle:true,jsx:'automatic',platform:'node',format:'cjs',write:false,plugins:[{name:'recurring-ui',setup(b){
+  const component=/(RecurringExpenses|RecurringExpenseSettings|RecurringScheduleDialog|RecurringDueDialog|PrepaidExpenseDialog|PrepaidExpenseRegister)\.jsx$/;
   b.onResolve({filter:/^react\/jsx-runtime$/},a=>component.test(a.importer)?{path:'jsx',namespace:'capture'}:undefined);
   b.onLoad({filter:/.*/,namespace:'capture'},()=>({contents:`import {jsx as x,jsxs as xs,Fragment} from ${JSON.stringify(require.resolve('react/jsx-runtime'))};export {Fragment};export const jsx=(tag,props,key)=>{globalThis.__recurringUI.capture(tag,props,props?.children);return x(tag,props,key);};export const jsxs=(tag,props,key)=>{globalThis.__recurringUI.capture(tag,props,props?.children);return xs(tag,props,key);};`,resolveDir:process.cwd()}));
   b.onResolve({filter:/^react$/},a=>component.test(a.importer)?{path:a.importer,namespace:'hooks'}:undefined);
@@ -38,6 +38,67 @@ const element=(r,tag,match=()=>true)=>r.elements.find(e=>e.tag===tag&&match(e))?
 const button=(r,label)=>element(r,'button',e=>e.children===label);
 const row={account_id:'rent',account_name:'Rent',period:'2026-11',supplier_name:'Landlord',status:'pending',amount:40000,balance:40000,bill_date:'2026-11-04',token:'checked-preview'};
 const data={date:'2026-11-04',treasury:[{id:'bank',name:'Bank',balance:100000}]};
+
+test('a new monthly rent schedule can start in a prior month on the actual first expense date',async()=>{
+ const render=await renderer(),r=runtime(),calls=[];
+ globalThis.__recurringUI=r;r.admin=true;r.request=async body=>{calls.push(body);return {};};
+ const resources={...setupData(),default_payable_account_id:'test-payable'};
+ const draw=()=>{r.beforeRender();return render('schedule',{data:resources,onClose(){},onDone(){}});};
+ const change=(tag,match,value)=>{element(r,tag,match).onChange({target:{value}});draw();};
+ try{
+   draw();change('select',e=>e.props['aria-label']==='Expense account','service-test');
+   change('select',e=>e.props['aria-label']==='Supplier / landlord','test-payee');
+   change('input',e=>e.props.max==='1000000000000','130000');
+   assert.equal(element(r,'input',e=>e.props.type==='month').min,undefined);
+   change('input',e=>e.props.type==='month','2026-07');
+   assert.equal(element(r,'input',e=>e.props.type==='date').max,'2026-07-31');
+   change('input',e=>e.props.type==='date','2026-07-09');
+   assert.match(draw(),/already in Payables or opening balances/);
+   await element(r,'form').onSubmit({preventDefault(){}});
+   assert.equal(calls.length,1);assert.equal(calls[0].action,'configure');
+   assert.equal(calls[0].settings.effective_month,'2026-07');assert.equal(calls[0].settings.effective_date,'2026-07-09');
+ }finally{r.cleanup();delete globalThis.__recurringUI;}
+});
+
+test('the annual insurance preview splits one upfront payment into twelve whole-XAF expenses before saving',async()=>{
+ const render=await renderer(),r=runtime(),calls=[];globalThis.__recurringUI=r;r.request=async body=>{calls.push(body);return {};};
+ const resources={...setupData(),treasury:data.treasury,default_payable_account_id:'test-payable'};
+ const draw=()=>{r.beforeRender();return render('prepay',{data:resources,onClose(){},onDone(){}});};
+ const change=(tag,match,value)=>{element(r,tag,match).onChange({target:{value}});draw();};
+ try{
+   draw();assert.equal(element(r,'input',e=>e.props.type==='date').value,'');assert.equal(button(r,'Record upfront payment').disabled,true);
+   change('select',e=>e.props['aria-label']==='Expense account','service-test');
+   change('select',e=>e.props['aria-label']==='Payee','test-payee');
+   change('select',e=>e.props['aria-label']==='Pay from','bank');
+   change('input',e=>e.props.placeholder==='85000','85000');
+   change('input',e=>e.props.maxLength===200,' COVER-001 ');
+   change('input',e=>e.props.type==='date','2026-01-05');
+   change('input',e=>e.props.type==='month','2026-01');
+   const preview=draw();assert.equal((preview.match(/7[,\s]084/g)||[]).length,4);assert.equal((preview.match(/7[,\s]083/g)||[]).length,8);
+   assert.equal(calls.length,0);await element(r,'form').onSubmit({preventDefault(){}});
+   assert.equal(calls.length,1);assert.equal(calls[0].action,'prepay');assert.equal(calls[0].total,85000);
+   assert.equal(calls[0].months,12);assert.equal(calls[0].paymentDate,'2026-01-05');assert.equal(calls[0].reference,'COVER-001');
+ }finally{r.cleanup();delete globalThis.__recurringUI;}
+});
+
+test('prepaid recognition uses only the selected month and leaves its settled payment visible in history',async()=>{
+ const render=await renderer(),r=runtime(),calls=[];globalThis.__recurringUI=r;r.request=async body=>{calls.push(body);return {};};
+ const contract={...row,bill_id:'paid-bill',prepaid_total:85000,prepaid_remaining:77916,prepaid_reference:'COVER-001',prepaid_payment_date:'2026-01-05',prepaid_payment_journal_id:'payment-journal'};
+ const pending={...contract,id:'feb',period:'2026-02',bill_date:'2026-02-28',status:'prepaid_pending',amount:7084};
+ const recognized={...contract,id:'jan',period:'2026-01',bill_date:'2026-01-31',status:'prepaid_recognized',amount:7084,recognition_journal_id:'expense-journal'};
+ const future={...contract,id:'mar',period:'2026-03',bill_date:'2026-03-31',status:'prepaid_future',amount:7084};
+ const otherInsurer={...pending,id:'second-feb',bill_id:'second-policy',supplier_name:'Other insurer',prepaid_reference:'COVER-002',token:'other-policy-preview'};
+ const draw=()=>{r.beforeRender();return render('prepaidRegister',{rows:[pending,recognized,future,otherInsurer],canManage:true,onRefresh(){}});};
+ try{
+   const html=draw();assert.match(html,/COVER-001/);assert.match(html,/href="\/accounting\/journals\/payment-journal"/);assert.match(html,/href="\/accounting\/journals\/expense-journal"/);
+   assert.match(html,/COVER-002/);assert.match(html,/Other insurer/);
+   const buttons=r.elements.filter(e=>e.tag==='button'&&e.children==='Recognize month');
+   assert.equal(buttons.length,2);buttons[1].props.onClick();assert.match(draw(),/already been paid/);assert.equal(calls.length,0);
+   await element(r,'form').onSubmit({preventDefault(){}});
+   assert.equal(calls.length,1);assert.equal(calls[0].action,'recognizePrepaid');assert.equal(calls[0].period,'2026-02');
+   assert.equal(calls[0].billId,otherInsurer.bill_id);assert.equal(calls[0].token,otherInsurer.token);assert.equal(calls[0].treasuryAccountId,undefined);
+ }finally{r.cleanup();delete globalThis.__recurringUI;}
+});
 
 test('accrual submits one monthly charge without payment fields and blocks rapid duplicate submits',async()=>{
  const render=await renderer(),r=runtime(),calls=[];globalThis.__recurringUI=r;let release,done=0;
@@ -86,7 +147,9 @@ test('rent and internet shortcuts reuse company accounts, retain drafts and open
  const click=label=>element(r,'button',e=>e.props['aria-label']===label).onClick();
  const accountSelect=()=>element(r,'select',e=>e.props['aria-label']==='Expense account');
  try{
-  draw();await r.flush();draw();click('House rent');draw();assert.equal(accountSelect().value,rent.id);
+  draw();await r.flush();assert.match(draw(),/href="\/payroll"[^>]*>Monthly payroll/);
+  data.can_manage=false;assert.doesNotMatch(draw(),/>Monthly payroll</);data.can_manage=true;
+  draw();click('House rent');draw();assert.equal(accountSelect().value,rent.id);
   assert.equal(element(r,'select',e=>e.props['aria-label']==='Payable counterpart').value,'test-payable');
   element(r,'input',e=>e.props.max==='1000000000000').onChange({target:{value:'23000'}});
   draw();click('Internet bill');assert.match(draw(),/A monthly schedule already exists for Connexion/);
