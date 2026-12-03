@@ -1,4 +1,5 @@
 import ReportExport from '@/components/shared/ReportExport';
+import {ledgerDocument} from '@/lib/journal-report-documents';
 
 /* localized-interface */
 import { ui, uiMessage } from '@/lib/i18n';
@@ -14,7 +15,7 @@ import { ledgerStatuses } from '@/server/domain/journal-validation';
 import { businessDate } from '@/lib/business-date';
 import PageHeader from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
@@ -28,9 +29,13 @@ export default function GeneralLedger() {
   const [journalsById, setJournalsById] = useState({});
   const [allLines, setAllLines] = useState([]);
   const [accountId, setAccountId] = useState("");
-  const [fromDate, setFromDate] = useState(() => businessDate().slice(0,4) + '-01-01');
-  const [toDate, setToDate] = useState(() => businessDate());
+  const [period, setPeriod] = useState(() => {
+    const to = businessDate();
+    return {from: to.slice(0,4) + '-01-01', to};
+  });
+  const {from: fromDate, to: toDate} = period;
   const [loading, setLoading] = useState(true);
+  const [periodValid,setPeriodValid]=useState(true);
   const [error,setError] = useState('');
 
   useEffect(() => {
@@ -61,10 +66,10 @@ export default function GeneralLedger() {
       <PageHeader
         title={ui("General Ledger")}
         subtitle={ui("Account transaction ledger with running balance — drill down to journals")}
-        actions={<div className="flex flex-wrap gap-2"><ReportExport disabled={!account || !!reportError} report={{title:'General ledger',metadata:[['Account',account ? `${account.account_number} - ${account.name}` : ''],['Normal balance',account?.normal_balance],['From',fromDate],['To',toDate],['Basis','Posted journals']],sections:[{title:'Account ledger',columns:['Date','Journal','Description','Source',...['Debit','Credit','Running balance'].map(label=>({label,type:'money'}))],rows:[[fromDate,'','Opening balance','','','',openingBalance],...rows.map(l=>[l.journal.entry_date,l.journal.journal_number,l.description,l.journal.source_module,l.debit,l.credit,l.running])],totals:[[toDate,'','Closing balance','','','',closingBalance]]}]}}/><Button variant="outline" onClick={() => navigate("/accounting")}>{ui("Back to Accounting")}</Button></div>}
+        actions={<div className="flex flex-wrap gap-2"><ReportExport disabled={!periodValid || !account || !!reportError} report={ledgerDocument(account,fromDate,toDate,openingBalance,rows,closingBalance)}/><Button variant="outline" onClick={() => navigate("/accounting")}>{ui("Back to Accounting")}</Button></div>}
       />
 
-      <div className="bg-white rounded-lg border border-slate-200 p-4 mb-6 grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="bg-white rounded-lg border border-slate-200 p-4 mb-6 grid grid-cols-1 md:grid-cols-[minmax(12rem,1fr)_2fr] gap-4">
         <div>
           <Label>{ui("Account")}</Label>
           <Select value={accountId} onValueChange={setAccountId}>
@@ -76,14 +81,7 @@ export default function GeneralLedger() {
             </SelectContent>
           </Select>
         </div>
-        <div>
-          <Label>{ui("From")}</Label>
-          <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
-        </div>
-        <div>
-          <Label>{ui("To")}</Label>
-          <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
-        </div>
+        <AccountingPeriodPicker from={fromDate} to={toDate} onChange={setPeriod} onValidityChange={setPeriodValid} idPrefix="ledger-period" />
       </div>
 
       {reportError ? <p role="alert">{uiMessage(reportError)}</p> : !account ? (

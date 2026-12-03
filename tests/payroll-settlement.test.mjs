@@ -135,6 +135,105 @@ test('approving earned payroll accrues expense and employee payable without any 
  const approved=await f.approve();assert.equal(approved.status,'posted');assert.equal((await s.Account.get(f.wages.id)).balance,100000);assert.equal((await s.Account.get(f.payable.id)).balance,100000);
  assert.deepEqual(await s.TreasuryAccount.list(),before.treasury);assert.deepEqual(await s.TreasuryTransaction.list(),before.transactions);assert.deepEqual(await s.Payment.list(),before.payments);assert.deepEqual(await s.Account.get('till-gl'),before.cash);
  const snapshot=await allState(s),view=await payrollWorkspace(s,f.cashier,approved.id);assert.equal(view.run.total_paid,0);assert.equal(view.run.total_outstanding,100000);assert.equal(view.lines[0].amount_paid,0);assert.equal(view.lines[0].outstanding_amount,100000);assert.deepEqual(await allState(s),snapshot,'viewing unpaid payroll must not post a payment or another expense');
+ const salaryAccount=await s.Account.get(f.payable.id);
+ assert.equal(salaryAccount.name,'Accrued Salaries');
+ assert.equal((await s.Account.get(salaryAccount.parent_id)).name,'Accrued Expenses');
+});
+
+// This legacy in-memory fixture normally generates a new ID even if a domain
+// supplies one. Preserve the domain-specified payment/audit IDs as Postgres does.
+function preserveAdvanceIds(f) {
+ for(const name of ['AuditLog','Payment']) {
+  const create=f.s[name].create;
+  f.s[name].create=async record=>{
+   if(!record.id)return create(record);
+   if(f.rows[name].some(row=>row.id===record.id))throw Error('Duplicate fixture ID');
+   f.rows[name].push(structuredClone(record));return structuredClone(record);
+  };
+ }
+}
+
+async function issueAdvance(f, employeeId, amount, paymentDate) {
+ const approval=await f.call({action:'authorizeAdvance',employeeId,kind:'employee_overdraft',amount,
+  requestKey:crypto.randomUUID(),reference:'Advance request '+crypto.randomUUID()}, {...gm,employee:{id:'general-manager',role:'admin',status:'active'}});
+ const result=await f.call({action:'disburseAdvance',advanceId:approval.payment.id,amount,accountId:'till',
+  date:paymentDate,requestKey:crypto.randomUUID(),reference:'Cash receipt '+crypto.randomUUID()},f.cashier);
+ return result.payment;
+}
+
+test('an employee advance offsets the worker’s net salary once and the remainder carries into the next payroll',async t=>{
+ const month=date.slice(0,7),current=month+'-15';
+ t.mock.timers.enable({apis:['Date'],now:new Date(current+'T12:00:00Z')});
+ const f=await setup();preserveAdvanceIds(f);
+ const advance=await issueAdvance(f,'cashier',50000,month+'-10');
+ assert.equal((await f.s.Account.get(f.wages.id)).balance,0);
+ assert.equal((await f.s.Account.get(advance.employee_advance_account_id)).balance,50000);
+ const review=await f.review({employee_advance_recovery:20000,statutory_deductions:5000,statutory_payable_account_id:f.tax.id});
+ assert.equal(review.line.net_pay,75000);assert.equal(review.run.total_deductions,25000);
+ const before=await allState(f.s);
+ await assert.rejects(f.approve({accrualDate:month+'-09'}),/available advance on the payroll accrual date/);
+ assert.deepEqual(await allState(f.s),before);
+ const booked=await f.approve({accrualDate:current});
+ const firstState=await allState(f.s);
+ assert.equal((await f.approve()).journal_id,booked.journal_id);
+ assert.deepEqual(await allState(f.s),firstState);
+ assert.equal((await f.s.Account.get(f.wages.id)).balance,100000);
+ assert.equal((await f.s.Account.get(f.tax.id)).balance,5000);
+ assert.equal((await f.s.Account.get(f.payable.id)).balance,75000);
+ assert.equal((await f.s.Payment.get(advance.id)).payroll_advance_outstanding,30000);
+ assert.equal((await f.s.Account.get(advance.employee_advance_account_id)).balance,30000);
+ assert.equal((await f.s.TreasuryAccount.get('till')).balance,50000);
+ const source=(await f.s.PayrollLine.get(f.line.id)).employee_advance_allocations;
+ assert.deepEqual(source,[{payment_id:advance.id,account_id:advance.employee_advance_account_id,amount:20000}]);
+ const next=nextPeriod(month),nextDate=next+'-15';
+ t.mock.timers.tick(atNoon(nextDate)-atNoon(current));
+ if(next.slice(0,4)!==month.slice(0,4))await f.s.AccountingPeriod.create({start_date:next.slice(0,4)+'-01-01',end_date:next.slice(0,4)+'-12-31',status:'open'});
+ const nextRun=await f.call({action:'create',requestKey:crypto.randomUUID(),month:Number(next.slice(5)),year:Number(next.slice(0,4))});
+ const nextLine=(await f.s.PayrollLine.filter({payroll_id:nextRun.id}))[0];
+ const change={base_salary:100000,allowances:0,variable_pay:0,unpaid_time_amount:0,statutory_deductions:0,other_deductions:0,employee_advance_recovery:30000,adjustment_reason:'Recover signed salary advance',adjustment_reference:'Advance ledger',statutory_reviewed:true};
+ await assert.rejects(f.call({action:'reviewLine',runId:nextRun.id,lineId:nextLine.id,revision:nextRun.payroll_revision,changes:{...change,employee_advance_recovery:30001}}),/exceeds/);
+ const reviewed=await f.call({action:'reviewLine',runId:nextRun.id,lineId:nextLine.id,revision:nextRun.payroll_revision,changes:change});
+ await f.call({action:'approve',runId:nextRun.id,revision:reviewed.run.payroll_revision,accrualDate:nextDate});
+ assert.equal((await f.s.Account.get(f.wages.id)).balance,200000);
+ assert.equal((await f.s.Payment.get(advance.id)).payroll_advance_outstanding,0);
+ assert.equal((await f.s.Account.get(advance.employee_advance_account_id)).balance,0);
+ assert.equal((await f.s.TreasuryTransaction.list()).length,1);
+});
+
+test('an advance issued to one employee cannot offset another employee’s pay or bypass tracking through other deductions',async()=>{
+ const f=await setup();preserveAdvanceIds(f);
+ const other=await f.s.Employee.create({full_name:'Other employee',role:'employee',status:'active',base_salary:60000});
+ const advance=await issueAdvance(f,other.id,25000,date);
+ await assert.rejects(f.review({employee_advance_recovery:1}),/employee’s available advance/);
+ await assert.rejects(f.review({other_deductions:1,deduction_basis:'loan_repayment',other_deduction_account_id:advance.employee_advance_account_id}),/employee advance recovery amount/);
+ const workspace=await payrollWorkspace(f.s,gm,f.run.id);
+ assert.equal(workspace.advance_employees.find(e=>e.id===other.id).outstanding_advance,25000);
+ assert.equal(workspace.lines.find(l=>l.employee_id==='cashier').available_advance,0);
+});
+
+test('only net posted non-payroll wages in the selected service month warn the GM before approval',async()=>{
+ const f=await setup(),month=f.run.period_name,day=month+'-01',s=f.s;
+ async function wageJournal(number,amount,extra={},expense=f.wages){
+  const journal=await s.JournalEntry.create({journal_number:number,entry_date:day,status:'posted',source_document_type:'manual_journal',...extra});
+  await s.JournalLine.create({journal_id:journal.id,account_id:expense.id,debit:Math.max(0,amount),credit:Math.max(0,-amount),status:journal.status==='draft'?'draft':'posted'});
+  await s.JournalLine.create({journal_id:journal.id,account_id:'till-gl',debit:Math.max(0,-amount),credit:Math.max(0,amount),status:journal.status==='draft'?'draft':'posted'});
+  return journal;
+ }
+ const otherSalary=await s.Account.create({account_number:'8030',name:'Administrative Salaries',account_type:'expense'});
+ await wageJournal('A-MANUAL',40000);
+ await wageJournal('B-SALARIES',20000,{},otherSalary);
+ const reversed=await wageJournal('C-REVERSED',33000,{status:'reversed'});
+ const reversal=await wageJournal('C-REVERSAL',-33000,{source_document_type:'reversal',reversal_of:reversed.id});
+ await s.JournalEntry.update(reversed.id,{reversed_by_journal:reversal.id});
+ await wageJournal('DRAFT',90000,{status:'draft'});
+ await wageJournal('OTHER-MONTH',80000,{entry_date:nextPeriod(month)+'-01'});
+ await wageJournal('PAYROLL',70000,{source_document_type:'PayrollRun'});
+ await wageJournal('NON-SALARY',60000,{}, {id:'expense'});
+ assert.deepEqual((await payrollWorkspace(s,gm,f.run.id)).prior_salary_postings,
+  {amount:60000,account_count:2,journal_count:2,journal_numbers:['A-MANUAL','B-SALARIES']});
+ await f.review();await f.approve();
+ assert.equal((await payrollWorkspace(s,gm,f.run.id)).prior_salary_postings,null);
+ assert.equal((await payrollWorkspace(s,f.cashier,f.run.id)).prior_salary_postings,null);
 });
 
 test('individual salary installments in a later month settle two employee liabilities without expensing payroll again',async t=>{

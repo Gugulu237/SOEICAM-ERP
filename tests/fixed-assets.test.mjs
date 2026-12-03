@@ -2,9 +2,7 @@ import { reportBalance } from '../src/lib/report-balances.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { readFile } from 'node:fs/promises';
-import { PGlite } from '@electric-sql/pglite';
-import { postgresAdapter } from './helpers/postgres-adapter.mjs';
+import { assetTestDatabase } from './helpers/asset-test-database.mjs';
 import { functionRoute, request } from './helpers/cashier.mjs';
 import { flatDepreciationTerms, completedDepreciationMonth, monthlyDepreciation, assetMonths, assetDate, monthEnd, scheduleThrough, depreciationPlan } from '../src/lib/asset-schedule.js';
 import {syncAutomaticDepreciation,automaticDepreciationStatus} from '../src/server/domain/automatic-depreciation.js';
@@ -31,21 +29,9 @@ test('imported opening depreciation and later schedule revisions never recreate 
   assert.deepEqual(scheduleThrough({...asset,status:'disposed'},'2020-03'),[]);
 });
 
-let storeModule,route;
+let route;
 async function environment(){
-  const db=new PGlite({parsers:{1700:Number}});await db.exec('CREATE ROLE anon;CREATE ROLE authenticated;CREATE ROLE service_role;');
-  await db.exec(await readFile(new URL('../supabase/migrations/202610170001_erp_schema.sql',import.meta.url),'utf8'));
-  const adapter=postgresAdapter(db);let queryQueue=Promise.resolve();
-  // PGlite describes parameters on one connection; serialize description/bind pairs.
-  globalThis.__assetDB={unsafe:(sql,args)=>{const result=queryQueue.then(()=>adapter.unsafe(sql,args));queryQueue=result.catch(()=>{});return result}};let inside=false;
-  const transaction=async fn=>{if(inside)return fn();await db.exec('BEGIN');inside=true;try{const result=await fn();await db.exec('COMMIT');return result}catch(e){await db.exec('ROLLBACK');throw e}finally{inside=false}};
-  globalThis.__assetTransaction=transaction;
-  if(!storeModule){const output=await build({entryPoints:['src/server/entities.js'],bundle:true,format:'esm',platform:'node',write:false,plugins:[{name:'asset-stores',setup(b){
-    b.onResolve({filter:/^server-only$/},()=>({path:'empty',namespace:'fixture'}));b.onResolve({filter:/(?:^|\/)db\.js$/},()=>({path:'db',namespace:'fixture'}));
-    b.onLoad({filter:/.*/,namespace:'fixture'},a=>({contents:a.path==='db'?'export const database=()=>globalThis.__assetDB;export const transaction=fn=>globalThis.__assetTransaction(fn);':''}));
-  }}]});storeModule=await import('data:text/javascript;base64,'+Buffer.from(output.outputFiles[0].text).toString('base64'));}
-  const names=['Account','FixedAsset','DepreciationEntry','JournalEntry','JournalLine','TreasuryAccount','TreasuryTransaction','CompanySettings','AccountingPeriod','AuditLog','PostingRule','Product'];
-  const entities=Object.fromEntries(names.map(n=>[n,storeModule.entityStore(n)]));
+  const {db,entities,transaction,close}=await assetTestDatabase();
   await entities.CompanySettings.create({company_name:'Fixture',next_journal_number:1});
   for(const [id,type,normal,balance] of [['fixed','asset','debit',1000],['accum','asset','credit',0],['expense','expense','debit',0],['operating','asset','debit',10000],['reserve','asset','debit',0]])await entities.Account.create({id,account_number:id,name:id,account_type:type,normal_balance:normal,balance,is_active:true,is_posting:true});
   for(const [id,balance] of [['operating',10000],['reserve',0]])await entities.TreasuryAccount.create({id:'t-'+id,name:id,account_type:'bank',gl_account_id:id,balance,is_active:true});
@@ -55,7 +41,7 @@ async function environment(){
   const ok=async body=>{const result=await call(body);assert.equal(result.status,200,result.error);return result};
   const register=async overrides=>(await ok({action:'assetRegister',requestKey:crypto.randomUUID(),data:{...data,...overrides}})).asset;
   const run=async month=>{const preview=await ok({action:'assetDepreciationPreview',month});return ok({action:'assetRunDepreciation',month,previewToken:preview.token,requestKey:crypto.randomUUID()})};
-  return {db,entities,client,call,ok,register,run,transaction,close:async()=>{delete globalThis.__assetDB;delete globalThis.__assetTransaction;delete globalThis.__cashierClient;delete globalThis.__cashierTransaction;await db.close()}};
+  return {db,entities,client,call,ok,register,run,transaction,close:async()=>{delete globalThis.__cashierClient;delete globalThis.__cashierTransaction;await close()}};
 }
 
 test('real database route posts once, catches up missed months and keeps cash unchanged',async()=>{
@@ -111,6 +97,62 @@ test('schedule changes are prospective, revision checked and preserve existing f
     assert.deepEqual(entries.map(e=>[e.amount,e.replacement_target]),[[300,300],[100,0]]);assert.equal((await env.entities.FixedAsset.get(a.id)).net_book_value,600);
     const future=await env.call({action:'assetDepreciationPreview',month:'2099-01'});assert.equal(future.status,400);
   }finally{await env.close()}
+});
+
+test('a selected legacy asset can start a monthly rate without valid old terms or an acquisition account change',async()=>{
+  const env=await environment();
+  try {
+    const e=env.entities;
+    const a=await e.FixedAsset.create({...data,name:'Shop fridge',acquisition_cost:120000,salvage_value:0,
+      status:'active',depreciation_method:'none',useful_life_months:0,asset_account_id:'retired-cost',expense_account_id:'old-expense',
+      accum_dep_account_id:'old-contra',accumulated_depreciation:0,replacement_fund_enabled:false});
+    const b=await e.FixedAsset.create({...data,name:'Other equipment',status:'active',depreciation_method:'straight_line',useful_life_months:0});
+    const update={action:'assetUpdatePlan',assetId:a.id,revision:0,rateMode:'rate',annualRate:20,accumAccountId:'accum',expenseAccountId:'expense',automaticDepreciationEnabled:true};
+    const {asset:saved}=await env.ok(update);
+    assert.equal(saved.asset_account_id,'retired-cost');
+    assert.equal(saved.replacement_fund_enabled,false);
+    assert.equal(saved.depreciation_plan.monthly_amount,2000);
+    assert.equal(saved.automatic_depreciation.authorized_by,user.id);
+    assert.equal((await e.JournalEntry.list()).length,0);
+    const all=await env.ok({action:'assetDepreciationPreview',month:'2020-01'});
+    assert.match(all.issues.join(' '),/Other equipment/);
+    const selected=await env.ok({action:'assetDepreciationPreview',month:'2020-01',assetId:a.id});
+    assert.deepEqual(selected.issues,[]);
+    assert.deepEqual(selected.rows.map(row=>[row.asset_id,row.amount]),[[a.id,2000]]);
+    const run={action:'assetRunDepreciation',assetId:a.id,month:'2020-01',requestKey:crypto.randomUUID(),previewToken:selected.token};
+    assert.match((await env.call({...run,previewToken:all.token})).error,/preview changed/);
+    assert.equal((await env.ok(run)).total,2000);
+    assert.equal((await env.ok(run)).reused,true);
+    assert.match((await env.call({...run,assetId:b.id})).error,/different details/);
+    const automatic=await syncAutomaticDepreciation(e,env.transaction,{date:'2020-03-01'});
+    assert.equal(automatic.posted,1);
+    assert.equal(automatic.total,2000);
+    assert.deepEqual((await e.DepreciationEntry.list('period_label')).map(row=>[row.asset_id,row.period_label,row.posting_mode]),[
+      [a.id,'2020-01','reviewed'],[a.id,'2020-02','automatic'],
+    ]);
+    assert.deepEqual((await e.JournalLine.list()).map(l=>[l.account_id,l.debit,l.credit]).sort(),[
+      ['accum',0,2000],['accum',0,2000],['expense',2000,0],['expense',2000,0],
+    ]);
+    assert.equal((await e.TreasuryTransaction.list()).length,0);
+  } finally {await env.close()}
+});
+
+test('depreciation previews identify bad posting accounts and setup protects unsupported opening balances',async()=>{
+  const env=await environment();
+  try {
+    const a=await env.register();
+    await env.entities.Account.update('expense',{is_posting:false});
+    const preview=await env.ok({action:'assetDepreciationPreview',month:'2020-01',assetId:a.id});
+    assert.match(preview.issues.join(' '),/Production machine: .*Depreciation Expense/);
+    assert.deepEqual(preview.rows,[]);
+    assert.equal((await env.call({action:'assetDepreciationPreview',month:'2020-01',assetId:null})).status,400);
+    const body={action:'assetUpdatePlan',assetId:a.id,revision:a.asset_revision,rateMode:'rate',annualRate:15,automaticDepreciationEnabled:true};
+    await env.entities.FixedAsset.update(a.id,{acquisition_cost:0});
+    assert.match((await env.call(body)).error,/positive acquisition cost/);
+    await env.entities.FixedAsset.update(a.id,{acquisition_cost:1000,accumulated_depreciation:100,last_depreciation_date:null});
+    assert.match((await env.call(body)).error,/last posted depreciation date/);
+    assert.equal((await env.entities.JournalEntry.list()).length,0);
+  } finally {await env.close()}
 });
 
 test('authorization and generic-write guards protect asset records and funding metadata even for administrators',async()=>{
@@ -280,9 +322,18 @@ test('account linking reserves partial gross cost, checks stale evidence and acc
     const stale=await env.call({...first,requestKey:crypto.randomUUID()});assert.equal(stale.status,400);assert.match(stale.error,/changed/);
     const workspace=await env.ok({action:'assetAccountWorkspace',accountId:'fixed'});assert.equal(workspace.registered_cost,400);assert.equal(workspace.unassigned_cost,600);
     const over=await env.call(await accountLinkBody(env,{acquisition_cost:601}));assert.equal(over.status,400);assert.match(over.error,/unassigned/);
-    await env.ok(await accountLinkBody(env,{name:'Second machine',acquisition_cost:600}));
+    const linked=await env.ok(await accountLinkBody(env,{name:'Second machine',acquisition_cost:600,useful_life_months:undefined,depreciation_rate_mode:'rate',annual_depreciation_rate:18}));
+    assert.equal(linked.asset.depreciation_plan.annual_rate,18);
+    assert.equal(linked.asset.depreciation_plan.months,67);
+    assert.equal(linked.asset.depreciation_plan.monthly_amount,7.5);
     assert.equal((await env.entities.FixedAsset.list()).length,2);assert.equal((await env.entities.Account.get('fixed')).balance,1000);assert.equal((await env.entities.Account.get('accum')).balance,100);
     assert.equal((await env.entities.JournalEntry.list()).length,2);
+    const due=await syncAutomaticDepreciation(env.entities,env.transaction,{date:'2020-02-01'});
+    assert.equal(due.posted,1);assert.equal(due.total,7.5);
+    assert.equal((await env.entities.Account.get('expense')).balance,107.5);
+    assert.equal((await env.entities.Account.get('accum')).balance,107.5);
+    assert.equal((await env.entities.Account.get('fixed')).balance,1000);
+    assert.equal((await env.entities.TreasuryTransaction.list()).length,0);
   }finally{await env.close()}
 });
 

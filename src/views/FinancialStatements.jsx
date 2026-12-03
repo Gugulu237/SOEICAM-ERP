@@ -7,7 +7,7 @@ import { ui } from '@/lib/i18n';
 import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
 import { readAll } from '@/lib/field-pos';
 import {usePhoneLayout} from '@/hooks/usePhoneLayout';
-import {ArrowLeft,Download,CalendarDays,ChevronDown} from 'lucide-react';
+import {ArrowLeft,Download} from 'lucide-react';
 import React, { useState, useEffect, useMemo } from "react";
 import { erp, invalidateERPReads } from "@/api/erpClient";
 import { useNavigate, useSearchParams } from "@/lib/router";
@@ -25,8 +25,9 @@ import {useCurrentUser} from '@/hooks/useCurrentUser';
 import {Button} from '@/components/ui/button';
 import BalanceSheet from "@/components/accounting/BalanceSheet";
 import CashFlowStatement from "@/components/accounting/CashFlowStatement";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
+import StatementExcelComparison from '@/components/accounting/StatementExcelComparison';
+import {statementComparisonPeriod} from '@/lib/statement-comparison';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 async function loadStatementLedger() {
@@ -61,8 +62,14 @@ export default function FinancialStatements() {
   const {isAdmin,principalRole}=useCurrentUser();
   const [depreciation,setDepreciation]=useState(null),[version,setVersion]=useState(0);
   useEffect(()=>{const refresh=()=>setVersion(v=>v+1);window.addEventListener('focus',refresh);return()=>window.removeEventListener('focus',refresh);},[]);
-  const [fromDate, setFromDate] = useState(() => {const date=businessDate(),mobile=typeof window!=='undefined'&&window.matchMedia?.('(max-width: 639px)').matches;return mobile?date.slice(0,7)+'-01':date.slice(0,4)+'-01-01';});
-  const [toDate, setToDate] = useState(() => businessDate());
+  const [period, setPeriod] = useState(() => {
+    const today = businessDate();
+    return {from:today.slice(0,4)+'-01-01',to:today};
+  });
+  const [periodValid,setPeriodValid]=useState(true),[comparisonChoice,setComparisonChoice]=useState('none');
+  const comparisonPeriod=statementComparisonPeriod(period,comparisonChoice);
+  const {from: fromDate, to: toDate} = period;
+  const periodLabel = tab === 'balance' ? ui('Closing balance as at {0}', formatDate(toDate)) : `${formatDate(fromDate)} - ${formatDate(toDate)}`;
   const [loading, setLoading] = useState(true);
   const [drilldown,setDrilldown]=useState(null);
 
@@ -105,33 +112,17 @@ export default function FinancialStatements() {
 
   return (
     <div data-sleek-financial-reports>
-      {phone?<header className="mb-4 flex items-center gap-3"><Button size="icon" variant="outline" className="h-12 w-12 shrink-0 rounded-xl" aria-label={ui('Accounting')} onClick={()=>navigate('/accounting')}><ArrowLeft size={20}/></Button><div className="min-w-0 flex-1"><h1 className="text-xl font-bold">{ui('Financial Statements')}</h1><p className="mt-1 text-xs text-muted-foreground">SOEICAM · {toDate.slice(0,7)}</p></div><Button size="icon" variant="outline" className="h-12 w-12 rounded-xl" aria-label={ui('Export report')} onClick={()=>document.querySelector('[data-statement-export]')?.scrollIntoView({behavior:'smooth',block:'center'})}><Download size={20}/></Button></header>:<>      <PageHeader back={{onClick:() => navigate("/accounting"),label:ui(" Accounting")}}
+      {phone?<header className="mb-4 flex items-center gap-3"><Button size="icon" variant="outline" className="h-12 w-12 shrink-0 rounded-xl" aria-label={ui('Accounting')} onClick={()=>navigate('/accounting')}><ArrowLeft size={20}/></Button><div className="min-w-0 flex-1"><h1 className="text-xl font-bold">{ui('Financial Statements')}</h1><p className="mt-1 text-xs text-muted-foreground">{tab === 'cashflow' ? 'SOEICAM' : periodLabel}</p></div><Button size="icon" variant="outline" className="h-12 w-12 rounded-xl" aria-label={ui('Export report')} onClick={()=>document.querySelector('[data-statement-export]')?.scrollIntoView({behavior:'smooth',block:'center'})}><Download size={20}/></Button></header>:<>      <PageHeader back={{onClick:() => navigate("/accounting"),label:ui(" Accounting")}}
         title={ui("Financial Statements")}
-        subtitle={tab === 'cashflow' ? ui("Cash receipts, payments and movement history") : `${formatDate(fromDate)} - ${formatDate(toDate)}`}
+        subtitle={tab === 'cashflow' ? ui("Cash receipts, payments and movement history") : periodLabel}
       /></>}
 
 
-      {tab!=='cashflow'&&(phone?<details className="mb-4 rounded-xl border bg-white"><summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 px-3 text-sm font-semibold"><CalendarDays size={18} className="text-muted-foreground"/><span className="flex-1 tabular-nums">{formatDate(fromDate)} – {formatDate(toDate)}</span><ChevronDown size={16}/></summary><div data-report-dates className="bg-white rounded-lg border border-slate-200 p-4 mb-6 flex flex-wrap gap-4 items-end print:hidden">
-        <div>
-          <Label>{ui("From")}</Label>
-          <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
-        </div>
-        <div>
-          <Label>{ui("To")}</Label>
-          <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
-        </div>
-        <Button variant="outline" disabled={loading} onClick={()=>setVersion(v=>v+1)}>{ui('Refresh')}</Button>
-      </div></details>:<><div data-report-dates className="bg-white rounded-lg border border-slate-200 p-4 mb-6 flex flex-wrap gap-4 items-end print:hidden">
-        <div>
-          <Label>{ui("From")}</Label>
-          <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
-        </div>
-        <div>
-          <Label>{ui("To")}</Label>
-          <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
-        </div>
-        <Button variant="outline" disabled={loading} onClick={()=>setVersion(v=>v+1)}>{ui('Refresh')}</Button>
-      </div></>)}
+      <div className="mb-4 flex flex-wrap items-end gap-3 rounded-xl border bg-white p-3 print:hidden">
+        <AccountingPeriodPicker from={fromDate} to={toDate} onChange={setPeriod} onValidityChange={setPeriodValid} idPrefix="statements-period" className="min-w-0 flex-1" />
+        <StatementExcelComparison choice={comparisonChoice} onChange={setComparisonChoice} period={comparisonPeriod}/>
+        {tab!=='cashflow'&&<Button variant="outline" disabled={loading||!periodValid} onClick={() => setVersion(v => v + 1)}>{ui('Refresh')}</Button>}
+      </div>
 
       {!phone&&tab!=='cashflow'&&!loading&&!error&&<DepreciationStatus status={depreciation} canManage={isAdmin} />}
 
@@ -143,13 +134,13 @@ export default function FinancialStatements() {
           <TabsTrigger value="cashflow">{ui("Cash Flow")}</TabsTrigger>
         </TabsList>
         <TabsContent value="pnl" className="mt-4">
-          {loading ? <p role="status">{ui("Loading statements...")}</p> : reportError ? <p role="alert">{uiMessage(reportError)}</p> : !validStatementRange(fromDate,toDate) ? <p role="alert">{ui("Choose a valid date range.")}</p> : <IncomeStatement depreciation={depreciation} accounts={accounts} activity={activity} postingRules={postingRules} journalsById={journalsById} lines={lines} fromDate={fromDate} toDate={toDate} refreshStatement={refreshStatement} canCorrectSetup={principalRole==='admin'} onAccountOpen={openAccount} />}
+          {loading ? <p role="status">{ui("Loading statements...")}</p> : reportError ? <p role="alert">{uiMessage(reportError)}</p> : !validStatementRange(fromDate,toDate) ? <p role="alert">{ui("Choose a valid date range.")}</p> : <IncomeStatement depreciation={depreciation} accounts={accounts} activity={activity} postingRules={postingRules} journalsById={journalsById} lines={lines} fromDate={fromDate} toDate={toDate} refreshStatement={refreshStatement} comparisonPeriod={comparisonPeriod} periodValid={periodValid} canCorrectSetup={principalRole==='admin'} onAccountOpen={openAccount} />}
         </TabsContent>
         <TabsContent value="balance" className="mt-4">
-          {loading ? <p role="status">{ui("Loading statements...")}</p> : reportError ? <p role="alert">{uiMessage(reportError)}</p> : !validStatementRange(fromDate,toDate) ? <p role="alert">{ui("Choose a valid date range.")}</p> : <BalanceSheet accounts={accounts} activity={activity} date={toDate} onAccountOpen={openAccount} />}
+          {loading ? <p role="status">{ui("Loading statements...")}</p> : reportError ? <p role="alert">{uiMessage(reportError)}</p> : !validStatementRange(fromDate,toDate) ? <p role="alert">{ui("Choose a valid date range.")}</p> : <BalanceSheet accounts={accounts} activity={activity} date={toDate} fromDate={fromDate} journalsById={journalsById} lines={lines} comparisonPeriod={comparisonPeriod} periodValid={periodValid} onAccountOpen={openAccount} />}
         </TabsContent>
         <TabsContent value="cashflow" className="mt-4">
-          <CashFlowStatement />
+          <CashFlowStatement period={period} comparisonPeriod={comparisonPeriod} periodValid={periodValid}/>
         </TabsContent>
       </Tabs>
       {phone&&tab!=='cashflow'&&!loading&&!error&&<details className="mt-4 rounded-xl border bg-white p-3"><summary className="min-h-8 cursor-pointer text-xs font-semibold">{ui('Depreciation controls')}</summary><DepreciationStatus status={depreciation} canManage={isAdmin}/></details>}

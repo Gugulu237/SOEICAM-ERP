@@ -1,6 +1,6 @@
 import AccountingIntegrityCheck from './AccountingIntegrityCheck';
 import ReportExport from '@/components/shared/ReportExport';
-import { tableReport } from '@/lib/report-models';
+import { journalRegisterDocument } from '@/lib/journal-report-documents';
 
 /* localized-interface */
 import {invalidateERPReads} from "@/api/erpClient";
@@ -12,7 +12,7 @@ import { useNavigate } from "@/lib/router";
 import { useToast } from "@/components/ui/use-toast";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { Button } from "@/components/ui/button";
-import { loadJournalPage, loadJournalReport, loadJournalSources, loadJournalExport, exportJournalsCsv } from "@/lib/journal-register";
+import { loadJournalPage, loadJournalReport, loadJournalSources, loadJournalExport, loadJournalExportLines, exportJournalsCsv } from "@/lib/journal-register";
 import { loadAccountBalances, ledgerTotals } from "@/lib/account-balances";
 import JournalReversalDialog from "./JournalReversalDialog";
 import { erp } from "@/api/erpClient";
@@ -46,6 +46,7 @@ export default function JournalRegister({readOnly=false}) {
   const sequence=useRef(0),moreFlight=useRef(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [periodValid,setPeriodValid]=useState(true);
   const [working, setWorking] = useState(false);
   const [reverseTarget,setReverseTarget]=useState(null);
   const [deleteTarget,setDeleteTarget]=useState(null),[deleteReason,setDeleteReason]=useState(""),[deleteNumber,setDeleteNumber]=useState(""),[deleteError,setDeleteError]=useState("");
@@ -136,6 +137,7 @@ export default function JournalRegister({readOnly=false}) {
   }
 
   async function handleExport() {
+    if(exportDisabled)return;
     setExporting(true);
     try {
       const count = await exportJournalsCsv(filters);
@@ -149,10 +151,12 @@ export default function JournalRegister({readOnly=false}) {
 
   const hasActiveFilters = !!(filters.q || filters.from || filters.to || filters.status !== "all" || filters.source !== "all");
 
-  const journalExport=(<div className="mb-4"><ReportExport disabled={loading || working || !!error || term!==filters.q || !!(filters.from && filters.to && filters.from>filters.to)} getReport={async()=>tableReport('Journal register',[
-        {key:'journal_number',label:'Journal'},{key:'entry_date',label:'Entry date'},{key:'description',label:'Description'},{key:'source_module',label:'Source'},{key:'source_document_type',label:'Source document'},{key:'source_document_id',label:'Source document ID'},
-        {key:'total_debit',label:'Debit',exportType:'money'},{key:'total_credit',label:'Credit',exportType:'money'},{key:'status',label:'Status'},{key:'created_date',label:'Recorded at'},{key:'posted_at',label:'Posted at'},{key:'posted_by',label:'Posted by'},
-      ],await loadJournalExport(filters),Object.entries(filters),['Every matching journal is included with its recorded status. Drafts do not affect the ledger. Reversed journals retain their history.'])}/></div>);
+  const exportDisabled=!periodValid||loading||working||!!error||term!==filters.q||!!(filters.from&&filters.to&&filters.from>filters.to);
+  const journalExport=(<div className="mb-4"><ReportExport disabled={exportDisabled} getReport={async format=>{
+      const entries=await loadJournalExport(filters);
+      const lines=format==='xlsx'?await loadJournalExportLines(entries):undefined;
+      return journalRegisterDocument(filters,entries,lines);
+    }}/></div>);
 
   return (
     <div data-sleek-journal-register>
@@ -179,6 +183,8 @@ export default function JournalRegister({readOnly=false}) {
         sources={sources}
         onExport={handleExport}
         exporting={exporting}
+        exportDisabled={exportDisabled}
+        onPeriodValidityChange={setPeriodValid}
         onNew={readOnly||phone?undefined:() => navigate("/accounting/journals/new")}
         showClear={hasActiveFilters}
       />

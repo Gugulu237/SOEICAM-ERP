@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { reportSnapshot, reportPrintHtml, reportWorkbook, showPrintReport } from '../src/lib/report-document.js';
+import { reportFilename, reportSnapshot, reportPrintHtml, reportWorkbook, showPrintReport } from '../src/lib/report-document.js';
 import { tableReport, cashFlowDocument, companySalesDocument, auditDocument, stockDocument, warehouseAdjustmentDocument, salesInvoiceDocument } from '../src/lib/report-models.js';
 import { loadReportPages } from '../src/lib/report-pages.js';
 import { buildCashFlow, cashFlowCsv } from '../src/lib/cash-flow.js';
@@ -18,9 +18,10 @@ for i,sheet in enumerate(w.find('s:sheets',ns)):
  root=E.fromstring(z.read('xl/worksheets/sheet%d.xml'%(i+1)));cells={}
  for c in root.findall('.//s:sheetData/s:row/s:c',ns):
   v=c.find('s:v',ns); t=c.find('s:is/s:t',ns)
-  cells[c.attrib['r']]={'type':c.attrib.get('t','n'),'value':t.text if t is not None else float(v.text) if v is not None else None}
+  cells[c.attrib['r']]={'type':c.attrib.get('t','n'),'style':int(c.attrib.get('s',0)),'value':t.text if t is not None else float(v.text) if v is not None else None}
  assert not root.findall('.//s:f',ns)
- sheets.append({'name':sheet.attrib['name'],'cells':cells,'filter':root.find('s:autoFilter',ns).attrib['ref']})
+ pane=root.find('.//s:pane',ns)
+ sheets.append({'name':sheet.attrib['name'],'cells':cells,'freeze':pane.attrib.get('topLeftCell') if pane is not None else None,'filter':root.find('s:autoFilter',ns).attrib['ref'] if root.find('s:autoFilter',ns) is not None else None})
 print(json.dumps({'sheets':sheets,'files':z.namelist()}))
 `],{input:bytes,encoding:null,maxBuffer:20*1024*1024});
   assert.equal(check.status,0,check.stderr.toString());return JSON.parse(check.stdout.toString());
@@ -36,8 +37,30 @@ test('Excel is a valid OOXML ZIP with typed amounts, leading-zero codes, safe fo
   assert.ok(cells.some(c=>c.type==='inlineStr'&&c.value.startsWith('=HYPERLINK')));
   assert.ok(cells.some(c=>c.value==='Lait & café'));
   assert.ok(cells.some(c=>c.value==='As at: 2026-10-20'));
-  assert.ok(cells.some(c=>c.value.includes?.('Difference: 25.25')));
+  assert.ok(cells.some(c=>c.value?.includes?.('Difference: 25.25')));
   assert.ok(!inspected.files.some(f=>/externalLink|vbaProject/i.test(f)));
+});
+test('workbook variants open on the summary and preserve Excel dates, formatted totals and filter bounds',()=>{
+  const report=fixture();
+  report.period={from:'2024-02-01',to:'2024-02-29'};
+  report.workbookSections=[
+    {title:'Summary',filter:false,columns:['Measure',{label:'Amount',type:'money'}],rows:[['Net',32.75]],rowKinds:['total']},
+    {title:'Entries',columns:[{label:'Date',type:'date'},'Reference',{label:'Amount',type:'money'}],rows:[['2024-02-29','0007',32.75]],totals:[['','Total',32.75]]},
+  ];
+  const [summary,entries]=inspectWorkbook(reportWorkbook(report,{translate:label=>label==='Summary'?'Résumé':label})).sheets;
+  assert.equal(summary.name,'Résumé');
+  assert.equal(summary.filter,null);
+  const firstData=Number(entries.freeze.slice(1));
+  assert.equal(entries.filter,'A'+(firstData-1)+':C'+firstData);
+  assert.equal(entries.cells['A'+firstData].value,45351);
+  assert.equal(entries.cells['B'+firstData].value,'0007');
+  assert.equal(entries.cells['C'+firstData].value,32.75);
+  assert.equal(entries.cells['C'+(firstData+1)].value,32.75);
+  assert.notEqual(entries.cells['C'+firstData].style,entries.cells['C'+(firstData+1)].style);
+  assert.equal(reportFilename(report,'xlsx'),'Balance-sheet-2024-02-01_to_2024-02-29.xlsx');
+  assert.equal(reportFilename(fixture(),'xlsx'),'Balance-sheet-through_2026-10-20.xlsx');
+  assert.throws(()=>reportWorkbook({...report,workbookSections:[{columns:['Date'],rows:[[Infinity]]}]}),/invalid/);
+  assert.ok(reportPrintHtml(report).includes('Lait'));
 });
 test('sheet names remain valid and unique, including duplicate translated or long names',()=>{
   const r=fixture();r.sections=[...Array.from({length:3},()=>({...r.sections[0],title:"'Assets / liabilities:*? [company] very long title'"})),{...r.sections[1],title:"ASSETS   LIABILITIES      COMPANY"}];

@@ -14,6 +14,8 @@ import {isManualJournal,canReverseManualJournal} from "@/lib/journal-reversal";
 import { postDraft } from "@/lib/posting";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import PageHeader from "@/components/shared/PageHeader";
+import ReportExport from "@/components/shared/ReportExport";
+import {journalDetailDocument} from "@/lib/journal-report-documents";
 import StatusBadge from "@/components/shared/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/use-toast";
@@ -70,6 +72,7 @@ export default function JournalDetail() {
         subtitle={journal.description}
         actions={
           <div className="flex max-w-full flex-wrap gap-2">
+            <ReportExport disabled={working} formats={['xlsx']} getReport={()=>journalDetailDocument(journal,lines)}/>
             {canWrite&&canEditManualDraft(journal)&&<Button variant="outline" disabled={working} onClick={()=>setEditing(true)}>{ui("Edit draft")}</Button>}
             {canWrite&&journal.status === "draft" && isManualJournal(journal) && <Button disabled={working} onClick={handlePostDraft}>{ui("Post Journal")}</Button>}
             {canReverseManualJournal(journal)&&isAdmin&&<Button disabled={working} onClick={()=>setCorrecting(true)}>{ui("Correct journal")}</Button>}

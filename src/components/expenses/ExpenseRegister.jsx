@@ -3,7 +3,7 @@ import ReportExport from '@/components/shared/ReportExport';
 /* localized-interface */
 import { ui } from '@/lib/i18n';
 import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { erp } from "@/api/erpClient";
 import { useNavigate } from "@/lib/router";
 import DataTable from "@/components/shared/DataTable";
@@ -21,42 +21,61 @@ export default function ExpenseRegister({initialOpen=false}) {
 
   const navigate = useNavigate();
   const [accounts, setAccounts] = useState([]);
+  const [periodValid,setPeriodValid] = useState(true);
   const [filters, setFilters] = useState({ preset: "month", ...presetRange("month"), category: "all", accountId: "all", search: "" });
-  const [debounced, setDebounced] = useState(filters);
+  const [search, setSearch] = useState(filters.search);
+  const sequence = useRef(0);
   const [rows, setRows] = useState([]);
   const [cursor, setCursor] = useState(null);
   const [hasMore, setHasMore] = useState(false);
   const [totals, setTotals] = useState({ count: 0, total: 0 });
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [recordOpen, setRecordOpen] = useState(initialOpen);
 
   useEffect(() => { erp.entities.TreasuryAccount.filter({ is_active: true }).then(setAccounts); }, []);
 
-  // Each filter change re-queries the server (short debounce keeps typing smooth).
+  // Apply period changes immediately. Only typed search needs a debounce.
   useEffect(() => {
-    const t = setTimeout(() => setDebounced(filters), 350);
+    const t = setTimeout(() => setSearch(filters.search), 350);
     return () => clearTimeout(t);
-  }, [filters]);
+  }, [filters.search]);
 
-  const query = useMemo(() => buildQuery(debounced), [debounced]);
+  const {from, to, category, accountId} = filters;
+  const query = useMemo(() => buildQuery({from, to, category, accountId, search}), [from, to, category, accountId, search]);
 
   const load = useCallback(async () => {
+    const current = ++sequence.current;
     setLoading(true);
-    const [page, t] = await Promise.all([loadExpenses(query), loadExpenseTotals(query)]);
-    setRows(page.items);
-    setCursor(page.next_cursor);
-    setHasMore(page.has_more);
-    setTotals(t);
-    setLoading(false);
+    setError("");
+    try {
+      const [page, t] = await Promise.all([loadExpenses(query), loadExpenseTotals(query)]);
+      if (current !== sequence.current) return;
+      setRows(page.items);
+      setCursor(page.next_cursor);
+      setHasMore(page.has_more);
+      setTotals(t);
+    } catch (cause) {
+      if (current === sequence.current) setError(cause.message);
+    } finally {
+      if (current === sequence.current) setLoading(false);
+    }
   }, [query]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); return () => { sequence.current++; }; }, [load]);
 
   async function loadMore() {
-    const page = await loadExpenses(query, cursor);
-    setRows(r => [...r, ...page.items]);
-    setCursor(page.next_cursor);
-    setHasMore(page.has_more);
+    const current = sequence.current;
+    setHasMore(false);
+    try {
+      const page = await loadExpenses(query, cursor);
+      if (current !== sequence.current) return;
+      setRows(r => [...r, ...page.items]);
+      setCursor(page.next_cursor);
+      setHasMore(page.has_more);
+    } catch (cause) {
+      if (current === sequence.current) setError(cause.message);
+    }
   }
 
   const average = totals.count ? totals.total / totals.count : 0;
@@ -93,26 +112,26 @@ export default function ExpenseRegister({initialOpen=false}) {
 
   return (
     <div>
+      <ExpenseFilterBar filters={filters} onChange={setFilters} accounts={accounts} onValidityChange={setPeriodValid} />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <p className="text-xs uppercase tracking-wide text-slate-500">{ui("Total Spent")}</p>
-          <p className="text-xl font-bold text-red-600">{formatXAF(totals.total)}</p>
-          <p className="text-xs text-slate-400">{totals.count}{ui(" expenses in the selected period")}</p>
+          <p className="text-xl font-bold text-red-600">{loading || error ? '—' : formatXAF(totals.total)}</p>
+          {!loading && !error && <p className="text-xs text-slate-400">{totals.count}{ui(" expenses in the selected period")}</p>}
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <p className="text-xs uppercase tracking-wide text-slate-500">{ui("Number of Expenses")}</p>
-          <p className="text-xl font-bold text-slate-900">{totals.count}</p>
+          <p className="text-xl font-bold text-slate-900">{loading || error ? '—' : totals.count}</p>
           <p className="text-xs text-slate-400">{ui("Recorded against treasury")}</p>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <p className="text-xs uppercase tracking-wide text-slate-500">{ui("Average per Expense")}</p>
-          <p className="text-xl font-bold text-slate-900">{formatXAF(average)}</p>
+          <p className="text-xl font-bold text-slate-900">{loading || error ? '—' : formatXAF(average)}</p>
           <p className="text-xs text-slate-400">{ui("Across the selected filters")}</p>
         </div>
       </div>
 
-      <ExpenseFilterBar filters={filters} onChange={setFilters} accounts={accounts} />
-      <div className="mb-4"><ReportExport disabled={loading || JSON.stringify(filters)!==JSON.stringify(debounced) || !!(filters.from && filters.to && filters.from>filters.to)} getReport={()=>expenseReportDocument(query,debounced)}/></div>
+      <div className="mb-4"><ReportExport disabled={!periodValid || loading || Boolean(error) || search !== filters.search} getReport={()=>expenseReportDocument(query,filters)}/></div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <p className="text-xs text-slate-500 flex items-center gap-1.5">
@@ -123,7 +142,7 @@ export default function ExpenseRegister({initialOpen=false}) {
         </div>
       </div>
 
-      {loading ? (
+      {error ? <p role="alert" className="p-3 text-red-700">{error}</p> : loading ? (
         <div className="flex justify-center py-16"><div className="w-8 h-8 border-4 border-slate-200 border-t-primary rounded-full animate-spin" /></div>
       ) : (
         <>

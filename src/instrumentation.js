@@ -6,5 +6,7 @@ export async function register() {
     startDevicePushWorker();
     const {startAssetDepreciationWorker}=await import('./server/asset-depreciation-worker.js');
     startAssetDepreciationWorker();
+    const {startRecurringPrepaymentWorker}=await import('./server/recurring-prepayment-worker.js');
+    startRecurringPrepaymentWorker();
   }
 }

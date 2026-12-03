@@ -1,4 +1,7 @@
 import { readAll } from '@/lib/field-pos';
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
+import {documentRegisterSections} from '@/lib/operational-workbooks';
+import {inDocumentPeriod, documentPeriodMetadata} from '@/lib/party-statement-period';
 
 /* localized-interface */
 import { ui } from '@/lib/i18n';
@@ -27,6 +30,9 @@ export default function Payables() {
   const navigate = useNavigate();
   const {principalRole,role}=useCurrentUser(),isPurchasingAdmin=(principalRole||role)==='admin';
   const [bills, setBills] = useState([]);
+  const [period, setPeriod] = useState({from:'', to:''});
+  const [periodValid, setPeriodValid] = useState(true);
+  const [tab, setTab] = useState('bills');
   const [loading, setLoading] = useState(true);
   const [error,setError] = useState('');
   const [showNewBill, setShowNewBill] = useState(false);
@@ -38,7 +44,8 @@ export default function Payables() {
 
   useEffect(() => { load(); }, [load]);
 
-  const open = bills.filter((b) => (b.balance || 0) > 0 && b.status !== "cancelled");
+  const documents = bills.filter(row => inDocumentPeriod(row.bill_date, period));
+  const open = documents.filter((b) => (b.balance || 0) > 0 && b.status !== "cancelled");
   const outstanding = open.reduce((s, b) => s + b.balance, 0);
   const overdue = open.filter((b) => agingBucket(b.due_date) !== "current").reduce((s, b) => s + b.balance, 0);
 
@@ -76,26 +83,31 @@ export default function Payables() {
         }
       />
 
+      <div className="mb-4">
+        <p className="mb-1 text-sm font-medium">{ui(tab === 'statement' ? 'Transaction date' : 'Bill date')}</p>
+        <AccountingPeriodPicker {...period} onChange={setPeriod} onValidityChange={setPeriodValid} allowOpen />
+      </div>
+      {tab !== 'statement' && <><p className="mb-2 text-xs text-muted-foreground">{ui('Current balances for bills dated in the selected period.')}</p>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
         <KPICard title={ui("Total Outstanding")} value={formatXAF(outstanding)} subtitle={ui("{0} open bills", open.length)} />
         <KPICard title={ui("Overdue")} value={formatXAF(overdue)} subtitle={ui("Past due date")} color="text-red-600" />
-        <KPICard title={ui("Bills")} value={bills.length} subtitle={ui("All supplier bills")} />
-      </div>
+        <KPICard title={ui("Bills")} value={documents.length} subtitle={ui("Bill date")} />
+      </div></>}
 
-      <Tabs defaultValue="bills">
+      <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="bills">{ui("Bills")}</TabsTrigger>
           <TabsTrigger value="aging">{ui("Aging")}</TabsTrigger>
           <TabsTrigger value="statement">{ui("Supplier Statement")}</TabsTrigger>
         </TabsList>
         <TabsContent value="bills" className="mt-4">
-          <DataTable exportTitle="Supplier bills" columns={cols} data={bills} searchFields={["bill_number", "supplier_name", "po_number"]} />
+          <DataTable exportDisabled={!periodValid} exportPeriod={period} workbookSections={rows=>documentRegisterSections(rows,'supplier')} exportTitle="Supplier bills" exportMetadata={documentPeriodMetadata(period)} exportNotes={[ui('Current balances for bills dated in the selected period.')]} columns={cols} data={documents} searchFields={["bill_number", "supplier_name", "po_number"]} />
         </TabsContent>
         <TabsContent value="aging" className="mt-4">
-          <AgingTable title="Supplier aging report" docs={open.map((b) => ({ party_name: b.supplier_name, due_date: b.due_date, balance: b.balance }))} />
+          <AgingTable exportDisabled={!periodValid} period={period} title="Supplier aging report" metadata={documentPeriodMetadata(period)} notes={[ui('Current balances for bills dated in the selected period.')]} docs={open.map((b) => ({ party_name: b.supplier_name, reference: b.bill_number, document_date: b.bill_date, due_date: b.due_date, balance: b.balance }))} />
         </TabsContent>
         <TabsContent value="statement" className="mt-4">
-          <PartyStatement partyType="supplier" />
+          <PartyStatement partyType="supplier" period={period} exportDisabled={!periodValid} />
         </TabsContent>
       </Tabs>
 

@@ -1,12 +1,18 @@
 # Monthly asset depreciation
 
+## Set up one asset
+
+1. Open **Accounting → Fixed Assets → Monthly depreciation** and select the equipment. If the purchase is already in the ledger, select its account under **Recorded costs awaiting a schedule**. Use the posted acquisition reference and the portion of the recorded cost belonging to this asset.
+2. For a registered asset, choose **Configure depreciation**. Enter its annual straight-line percentage or useful life and review the monthly amount. Check the account numbers beside **Depreciation Expense** (debit) and **Accumulated Depreciation** (credit).
+3. Select **Post depreciation automatically each month**, review any catch-up charges and save. When a period is already up to date, the preview shows the last posting and next charge date. A manual preview or posting can be limited to the selected asset.
+
 In Accounting → Fixed Assets, register each asset with its category, acquisition cost, residual value and in-service date. Choose useful life in whole months or an annual flat percentage. Rates are entered for each asset; the application does not prescribe a tax rate for a category. Posted fixed-asset balances without register metadata appear separately under **Asset balances awaiting registration**, with their supporting journals. They are not fabricated asset records. A legacy record with no cost is labelled **Setup incomplete**.
 
 For a 1,200,000 XAF depreciable value at 20% per year, the monthly expense is 20,000 XAF over 60 months. The fixed basis is cost less residual value. A lifespan entry divides that basis by the chosen number of months. An annual-rate entry multiplies it by rate / 100 / 12. Period amounts follow the existing two-decimal ledger precision; the last charge adjusts to the exact residual value. The first in-service month receives a full charge. Monthly posting occurs on the month-end date using Africa/Douala business dates.
 
 ## Depreciation from the account list
 
-Edit an existing fixed asset cost account to see its linked asset records and edit each valid asset's schedule. If the asset cost was already posted but is not in the asset register, link the unassigned portion of that account balance. Enter the asset name, acquisition and actual in-service dates, gross cost, residual value, useful life in months, accumulated depreciation account, expense account and acquisition or opening-balance reference. No useful life or date is assumed. Review the monthly charge and any catch-up months before saving, and explicitly authorize automatic posting.
+Edit a fixed asset cost account to see its linked assets and their schedules. When linking previously posted cost, enter the asset name, acquisition and in-service dates, gross cost, residual value, annual rate or useful life, posting accounts and acquisition or opening-balance reference. Review the monthly charge and any catch-up months before authorizing automatic posting.
 
 Confirm that the amount is already capitalized gross cost and has no prior depreciation. This linking workflow creates a register record only: it does not post another purchase, payable or cash payment. Automatic depreciation starts disabled for this existing-cost link. It checks the complete posted account ledger and existing registered costs, prevents over-allocation, and leaves old zero-cost register records intact. Treasury, control and known stock, receivable or prepayment mappings cannot be linked as depreciable assets. Only XAF accounts are supported. Stale balances, inconsistent journals and unexplained prior accumulated depreciation require reconciliation before linking; the form cannot import a historic depreciation balance or infer which previous charges belong to the asset.
 
@@ -16,7 +22,7 @@ The selected in-service month receives a full charge. Enabling automatic posting
 
 New registration forms select automatic monthly posting by default. The user reviews and saves the asset and its ledger accounts to authorize it. Existing assets remain manual until an administrator enables automatic posting in Schedule. The form shows unposted completed months and their total before activation. Enabling catches up these months, subject to accounting period locks. Turning automation off pauses automatic posting; a later reactivation catches up the intervening unposted months.
 
-Enabling or disabling automation retains the exact existing schedule and monthly amount. Select Revise depreciation rate or lifespan to change it. Revisions apply to remaining depreciable value from the next unposted month, including overdue months where applicable; posted entries and prior replacement-fund targets remain unchanged. Refresh the asset if another posting or revision changes it while the form is open.
+Changing the automatic posting setting preserves the saved monthly amount. A revised annual rate or useful life applies to the remaining depreciable value from the next unposted month, including overdue months. Refresh the asset if another posting or revision changes it while the form is open.
 
 ## Posting and reporting
 

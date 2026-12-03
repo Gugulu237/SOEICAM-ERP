@@ -11,6 +11,7 @@ async function renderer(){
     b.onResolve({filter:/^react$/},a=>/(GeneralLedger|TrialBalance)\.jsx$/.test(a.importer)?{path:a.importer,namespace:'hooks'}:undefined);
     b.onLoad({filter:/.*/,namespace:'hooks'},({path:key})=>({contents:`import React from ${JSON.stringify(require.resolve('react'))};export default React;const key=${JSON.stringify(key)};export const useState=v=>globalThis.__ledgerUI.state(key,v),useEffect=(f,d)=>globalThis.__ledgerUI.effect(key,f,d),useMemo=f=>f();`,resolveDir:process.cwd()}));
     const mocks={
+      '@/components/accounting/AccountingPeriodPicker':'export default p=>{globalThis.__ledgerUI.period=p;return null;};',
       '@/lib/localization':'export const useLocaleRender=()=>{};',
       '@/lib/business-date':"export const businessDate=()=> '2026-11-15';",
       '@/lib/field-pos':'export const readAll=(...args)=>globalThis.__ledgerUI.read(...args);',
@@ -41,14 +42,15 @@ for(const kind of ['ledger','trial'])test(`${kind} loads dated reversal history,
   const draw=()=>{r.beforeRender();return render(kind);};
   try{
     draw();await r.flush();draw();assert.deepEqual(r.queries.find(([name])=>name==='journals')[1].status,{$in:['posted','reversed']});
-    const dates=()=>r.controls.filter(c=>c.type==='date');assert.equal(dates()[0].value,'2026-01-01');assert.equal(dates()[1].value,'2026-11-15');
+    assert.equal(r.period.from,'2026-01-01');assert.equal(r.period.to,'2026-11-15');
     if(kind==='ledger'){r.select.onValueChange('ap');draw();}
-    dates()[0].onChange({target:{value:'2026-11-01'}});draw();
+    r.period.onChange({from:'2026-11-01',to:'2026-11-01'});draw();
     assert.equal(r.exportProps.disabled,false);
     const doc=r.exportProps.report,rows=doc.sections[0].rows;
+    assert.deepEqual(doc.metadata.filter(([key])=>key==='From'||key==='To'),[['From','2026-11-01'],['To','2026-11-01']]);
     if(kind==='ledger'){assert.equal(rows[0].at(-1),300);assert.equal(rows[1][1],'J-2');assert.equal(doc.sections[0].totals[0].at(-1),0);}
     else {assert.deepEqual(rows.find(row=>row[0]==='4010').slice(2),[0,300,300,0,0,0]);}
-    dates()[0].onChange({target:{value:'2026-02-30'}});const invalid=draw();assert.match(invalid,/valid date range/);assert.equal(r.exportProps.disabled,true);assert.doesNotMatch(invalid,/Total debits equal total credits/);
+    r.period.onChange({from:'2026-02-30',to:'2026-11-01'});const invalid=draw();assert.match(invalid,/valid date range/);assert.equal(r.exportProps.disabled,true);assert.doesNotMatch(invalid,/Total debits equal total credits/);
   }finally{r.cleanup();delete globalThis.__ledgerUI;}
 });
 

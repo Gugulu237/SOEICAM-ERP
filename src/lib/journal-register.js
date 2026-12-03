@@ -124,3 +124,12 @@ export async function exportJournalsCsv(filters) {
 }
 
 export const loadJournalExport = filters => readAll(erp.entities.JournalEntry, buildJournalQuery(filters), "-created_date");
+
+export async function loadJournalExportLines(journals) {
+  const ids=journals.map(journal=>journal.id),lines=[];
+  for(let offset=0;offset<ids.length;offset+=100){
+    const page=await readAll(erp.entities.JournalLine,{journal_id:{$in:ids.slice(offset,offset+100)}},'id');
+    for(const line of page)lines.push(line);
+  }
+  return lines;
+}

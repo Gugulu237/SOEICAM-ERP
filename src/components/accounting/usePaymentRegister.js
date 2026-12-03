@@ -1,13 +1,22 @@
 import { buildPaymentQuery } from '@/lib/payment-register';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { erp } from '@/api/erpClient';
 
 export default function usePaymentRegister() {
-  const [filters, setFilters] = useState({ type: 'customer_payment', status: 'all', q: '' });
+  const [filters, updateFilters] = useState({ type: 'customer_payment', status: 'all', q: '', from: '', to: '' });
+  const requestId=useRef(0);
   const [page, setPage] = useState({ items: [], has_more: false });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const setFilters=next=>{
+    requestId.current++;
+    setLoading(true);
+    setError('');
+    setPage({items:[],has_more:false});
+    updateFilters(next);
+  };
   const load = useCallback(async (cursor) => {
+    const request=++requestId.current;
     setLoading(true); setError('');
     try {
       const query = buildPaymentQuery(filters);
@@ -22,11 +31,14 @@ export default function usePaymentRegister() {
         const related = links.length ? links : (p.allocated_to_invoices || '').split(',').filter(Boolean).map(invoice_id => ({ invoice_id }));
         return { ...p, invoices: related.map(a => ({ ...a, invoice: invoiceMap[a.invoice_id] })) };
       });
-      setPage(prev => ({ ...result, items: cursor ? [...prev.items, ...items] : items }));
-    } catch (e) { setError(e.message); }
-    setLoading(false);
+      if(request===requestId.current)setPage(prev => ({ ...result, items: cursor ? [...prev.items, ...items] : items }));
+    } catch (e) { if(request===requestId.current)setError(e.message); }
+    finally { if(request===requestId.current)setLoading(false); }
   }, [filters]);
-  useEffect(() => { const timer = setTimeout(() => load(), 250); return () => clearTimeout(timer); }, [load]);
+  useEffect(() => {
+    const timer = setTimeout(() => load(), 250);
+    return () => { clearTimeout(timer);requestId.current++; };
+  }, [load]);
   useEffect(() => {
     let timer;
     const unsubscribe = erp.entities.Payment.subscribe(() => { clearTimeout(timer); timer = setTimeout(() => load(), 700); });

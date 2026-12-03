@@ -20,12 +20,13 @@ const CATEGORIES = ["machinery", "vehicle", "building", "furniture", "equipment"
 
 export function AccountSelect({ label, accounts, value, onChange, placeholder }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
+  const inputId = React.useId();
 
   return (
     <div>
-      <Label>{label}</Label>
+      <Label htmlFor={inputId}>{label}</Label>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger><SelectValue placeholder={placeholder} /></SelectTrigger>
+        <SelectTrigger id={inputId}><SelectValue placeholder={placeholder} /></SelectTrigger>
         <SelectContent>{accounts.map((a) => <SelectItem key={a.id} value={a.id}>{a.account_number} — {a.name}</SelectItem>)}</SelectContent>
       </Select>
     </div>
@@ -45,7 +46,7 @@ export default function AssetDialog({ onClose, onDone }) {
     acquisition_date: businessDate(),
     acquisition_cost: 0, salvage_value: 0, useful_life_months: "",
     depreciation_method: "straight_line", replacement_fund_enabled: true, in_service_date: businessDate(),
-    depreciation_rate_mode:'life',annual_depreciation_rate:'',automatic_depreciation_enabled:true,
+    depreciation_rate_mode:'rate',annual_depreciation_rate:'',automatic_depreciation_enabled:true,
     asset_account_id: "", accum_dep_account_id: "", expense_account_id: "", funding_account_id: "",
   });
 

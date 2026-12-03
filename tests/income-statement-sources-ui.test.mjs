@@ -8,6 +8,7 @@ let compiled;
 async function renderer() {
   if (compiled) return compiled;
   const mocks = {
+    '@/components/accounting/AccountingPeriodPicker': 'export default props=>{globalThis.__incomeSourcesUI.period=props;return null;};',
     '@/lib/localization': 'export const useLocaleRender=()=>{};',
     '@/lib/posting': 'export const round2=value=>Math.round(Number(value||0)*100)/100;',
     '@/lib/router': "import React from 'react';export const Link=({to,children,...props})=>React.createElement('a',{...props,href:to},children);export const useNavigate=()=>()=>{};export const useSearchParams=()=>[new URLSearchParams(),()=>{}];",
@@ -87,10 +88,10 @@ test('the loaded statement page passes the same dated ledger to the drilldown an
   runtime.tables = { Account: input.accounts, JournalEntry: Object.values(input.journalsById), JournalLine: input.lines, PostingRule: [] };
   const paint = () => { runtime.beforeRender(); return render.page(); };
   try {
-    paint(); runtime.inputs[0].onChange({ target: { value: input.fromDate } }); runtime.inputs[1].onChange({ target: { value: input.toDate } }); await runtime.flush();
+    paint(); runtime.period.onChange({ from: input.fromDate, to: input.toDate }); await runtime.flush();
     let html = paint(); assert.match(html, /JV-REVERSAL/); assert.match(html, /Reversal journal/); assert.match(html, /Original journal with reversal/); assert.equal(amount(runtime.export.report, 'Cost of goods sold'), 0);
     assert.match(html, /Correct setup inventory entries/); assert.equal(runtime.reads.length, 4);
-    runtime.inputs[0].onChange({ target: { value: '2026-11-06' } }); html = paint(); assert.match(html, /JV-REVERSAL/); assert.doesNotMatch(html, /href="\/accounting\/journals\/sale"/); assert.doesNotMatch(html, /JV-SETUP/); assert.equal(amount(runtime.export.report, 'Cost of goods sold'), -400); assert.equal(runtime.reads.length, 4);
+    runtime.period.onChange({ from: '2026-11-06', to: input.toDate }); html = paint(); assert.match(html, /JV-REVERSAL/); assert.doesNotMatch(html, /href="\/accounting\/journals\/sale"/); assert.doesNotMatch(html, /JV-SETUP/); assert.equal(amount(runtime.export.report, 'Cost of goods sold'), -400); assert.equal(runtime.reads.length, 4);
     runtime.user = { isAdmin: true, principalRole: 'commercial' }; html = paint(); assert.doesNotMatch(html, /Correct setup inventory entries/); assert.match(html, /href="\/accounting\/journals\/correction"/);
     const exported = await runtime.export.getReport(); assert.equal(amount(exported, 'Cost of goods sold'), -400); assert.deepEqual(exported.metadata.slice(0, 2), [['From', '2026-11-06'], ['To', input.toDate]]); assert.equal(exported.sections.some(section => section.title.includes('journal inspection')), false);
   } finally { runtime.dispose(); }

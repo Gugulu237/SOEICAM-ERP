@@ -16,11 +16,22 @@ export async function automaticDepreciationStatus(stores, {date=businessDate()}=
 // Fresh asset reads plus deterministic source IDs make restarts and competing
 // workers safe. Only explicitly authorized schedules are eligible.
 export async function syncAutomaticDepreciation(stores, transact, {date=businessDate(),limit=200}={}) {
-  const through=completedDepreciationMonth(date),assets=await readRecords(stores.FixedAsset,{status:'active'}),issues=[];
-  let processed=0,posted=0,total=0;
+  const through=completedDepreciationMonth(date);
+  const assets=await readRecords(stores.FixedAsset,{status:'active'});
+  const postingIssues=new Map();
+  let attempted=false,processed=0,posted=0,total=0;
   for (const candidate of assets.filter(automatic)) {
-    while (processed<limit) {
+    if (processed>=limit) break;
+    let due;
+    try {
+      due=scheduleThrough(candidate,through);
+    } catch {
+      // The read-only status below identifies malformed schedules by asset.
+      continue;
+    }
+    for (let month=0;month<due.length && processed<limit;month++) {
       try {
+        attempted=true;
         const result=await transact(async()=>{
           const asset=await stores.FixedAsset.get(candidate.id);
           if (!asset || !automatic(asset)) return null;
@@ -31,10 +42,17 @@ export async function syncAutomaticDepreciation(stores, transact, {date=business
         });
         if (!result) break;
         processed++;posted+=result.posted;total=round2(total+result.total);
-      } catch(error) {issues.push(issue(candidate,error));break;}
+      } catch(error) {
+        postingIssues.set(candidate.id,issue(candidate,error));
+        break;
+      }
     }
-    if (processed>=limit) break;
   }
-  const status=await automaticDepreciationStatus(stores,{date});
-  return {...status,posted,total,issues:[...issues,...status.issues]};
+  const status=attempted
+    ? await automaticDepreciationStatus(stores,{date})
+    : assetScheduleStatus(assets,{date});
+  for (const problem of status.issues) {
+    if (!postingIssues.has(problem.asset_id)) postingIssues.set(problem.asset_id,problem);
+  }
+  return {...status,posted,total,issues:[...postingIssues.values()]};
 }

@@ -47,6 +47,31 @@ async function expenseTotal(s){
   const journals=await s.JournalEntry.list(),activity=computeActivity({journalsById:Object.fromEntries(journals.filter(j=>['posted','reversed'].includes(j.status)).map(j=>[j.id,j])),lines:await s.JournalLine.list(),fromDate:'2000-01-01',toDate:'2099-12-31'});
   return sectionRows(await s.Account.list(),activity,['expense','other_expense'],1).reduce((n,r)=>n+r.amount,0);
 }
+test('new schedules suggest only the one active supplier payable mapped to an eligible ledger account',async()=>{
+ const {entities}=await setup();
+ const read=()=>recurringExpenseWorkspace(entities,context);
+ assert.equal((await read()).default_payable_account_id,'payable');
+ const second=await entities.PostingRule.create({rule_key:'supplier_payable',account_id:'till-gl',is_active:true});
+ assert.equal((await read()).default_payable_account_id,'');
+ await entities.PostingRule.update(second.id,{is_active:false});
+ await entities.Account.update('payable',{is_active:false});
+ assert.equal((await read()).default_payable_account_id,'');
+});
+test('recurring-period filters include the first and last charge dates and use the recorded bill date',async()=>{
+  const f=await setup(),s=f.entities;
+  const filters={from:date,to:date};
+  assert.equal((await recurringExpenseWorkspace(s,context,filters)).rows.length,1);
+  const nextMonth=shiftMonth(month,1);
+  const oneMonth=await recurringExpenseWorkspace(s,context,{from:nextMonth+'-01',to:nextMonth+'-28',today:shiftMonth(month,2)+'-05'});
+  assert.equal(oneMonth.due_pending_count,1);assert.deepEqual(oneMonth.rows.map(row=>row.period),[nextMonth]);
+  await recordRecurringExpense(s,context,await f.body('accrue'));
+  const bookedDate=shiftMonth(month,-1)+'-27',bill=(await s.Bill.list())[0];
+  await s.Bill.update(bill.id,{bill_date:bookedDate});
+  assert.equal((await recurringExpenseWorkspace(s,context,filters)).rows.length,0);
+  const matched=await recurringExpenseWorkspace(s,context,{from:bookedDate,to:bookedDate});
+  assert.equal(matched.rows.length,1);assert.equal(matched.rows[0].bill_date,bookedDate);
+  assert.equal(matched.summaries[0].accrued_unpaid_total,bill.balance);
+});
 test('monthly charges appear on reads, catch up after missed months and do not silently post financial records',async()=>{
   const f=await setup(),before=structuredClone(f.rows);
   const first=await recurringExpenseWorkspace(f.entities,context),later=await recurringExpenseWorkspace(f.entities,context,{today:shiftMonth(month,3)+'-10'});
@@ -119,7 +144,7 @@ test('account creation and editing accept approved recurrence settings while oth
 });
 test('invalid rates, suppliers, dates and stale previews cannot create a charge',async()=>{
   const f=await setup(),s=f.entities,account=await s.Account.get('expense');
-  for(const changes of [{amount:0},{amount:-1},{amount:0.001},{due_day:32},{supplier_id:'absent'},{effective_month:shiftMonth(month,-1)}])await assert.rejects(prepareRecurringExpense(s,context,monthly(changes),account));
+  for(const changes of [{amount:0},{amount:-1},{amount:0.001},{due_day:32},{supplier_id:'absent'},{effective_month:month,effective_date:shiftMonth(month,-1)+'-15'}])await assert.rejects(prepareRecurringExpense(s,context,monthly(changes),account));
   for(const changes of [{token:'stale'},{period:shiftMonth(month,1)}]){const before=structuredClone(f.rows);await assert.rejects(recordRecurringExpense(s,context,await f.body('accrue',changes)));assert.deepEqual(f.rows,before);}
 });
 test('existing bill and source journal evidence must agree before a payment or retry',async()=>{
@@ -213,9 +238,10 @@ test('direct recurring setup creates a real expense account without a global rul
 
 test('direct schedule setup requires its own valid payee and payable and denies salary duplication by exact payroll account',async()=>{
  const f=await setup(),s=f.entities,body={action:'configure',requestKey:crypto.randomUUID(),newAccount:{name:'Fixture monthly service',account_number:'TEST-SERVICE'},expectedRevision:0,settings:directSettings()};
- for(const settings of [{...body.settings,supplier_id:''},{...body.settings,payable_account_id:''},{...body.settings,payable_account_id:'till-gl'},{...body.settings,payable_account_id:'expense'},{...body.settings,effective_month:shiftMonth(month,-1)}])await assert.rejects(configureRecurringExpense(s,context,{...body,requestKey:crypto.randomUUID(),settings}));
+ for(const settings of [{...body.settings,supplier_id:''},{...body.settings,payable_account_id:''},{...body.settings,payable_account_id:'till-gl'},{...body.settings,payable_account_id:'expense'},{...body.settings,effective_month:shiftMonth(month,121)}])await assert.rejects(configureRecurringExpense(s,context,{...body,requestKey:crypto.randomUUID(),settings}));
  await assert.rejects(configureRecurringExpense(s,{user:cashier,role:'cashier',employee:{id:'cashier',role:'cashier',status:'active'}},body),{status:403});
  await assert.rejects(configureRecurringExpense(s,context,{...body,newAccount:{name:'Fixture salaries',account_number:'6100'}}),/Payroll/);
+ await assert.rejects(configureRecurringExpense(s,context,{...body,newAccount:{name:'Sales Salaries',account_number:'8010'}}),/Payroll/);
  const expense=await s.Account.get('expense');await s.Account.update('expense',{account_number:'6100',recurring_expense:{...expense.recurring_expense,versions:expense.recurring_expense.versions.map(version=>({...version,due_day:1}))}});
  let workspace=await recurringExpenseWorkspace(s,context),row=workspace.rows.find(value=>value.account_id==='expense');assert.equal(row.payroll_managed,true);assert.equal(row.blocked,true);assert.ok(workspace.accounts.some(account=>account.id==='expense'&&account.payroll_managed));
  await assert.rejects(recordRecurringExpense(s,context,{action:'accrue',requestKey:crypto.randomUUID(),accountId:'expense',period:row.period,token:row.token}),/Payroll/);

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { requireStaff, postJournal, round2, today, audit } from './field-ops.js';
 import { readRecords } from './commercial-workspace.js';
-import { assetDate, assetMoney, flatDepreciationTerms, depreciationPlan, monthEnd, monthIndex, shiftMonth, scheduleThrough } from '../../lib/asset-schedule.js';
+import { assetDate, assetMoney, flatDepreciationTerms, depreciationPlan, monthEnd, monthIndex, nextDepreciationMonth, scheduleThrough } from '../../lib/asset-schedule.js';
 import { assetAccountWorkspace, validateAssetAccountLink } from './asset-account-link.js';
 import {assetRegisterReconciliation} from './asset-register-reconciliation.js';
 import {assetScheduleStatus} from '../../lib/asset-register-review.js';
@@ -12,17 +12,30 @@ const line = (account, debit, credit) => ({ account_id:account.id, account_numbe
 function text(value, name) { if (typeof value !== 'string' || !value.trim() || value.length > 500) throw Error(`Enter ${name}`); return value.trim(); }
 function requestId(body, user) { if (!/^[A-Za-z0-9_-]{8,100}$/.test(body.requestKey || '')) throw Error('Reopen the form to obtain a valid save reference'); return idFor('AS',`${user.id}:${body.action}:${body.requestKey}`); }
 function pastDate(value) { const date = assetDate(value); if (date > today()) throw Error('The date cannot be in the future'); return date; }
-async function account(svc, id, types, normal) {
-  const row = id ? await svc.entities.Account.get(id) : null;
-  if (!row || row.is_active !== true || row.is_posting === false || row.currency && row.currency !== 'XAF' || !types.includes(row.account_type) || (normal && row.normal_balance !== normal)) throw Error(`Select an active ${normal || ''} ${types.join('/')} posting account in XAF`);
+async function account(svc, id, types, normal, {label, cache} = {}) {
+  let row;
+  if (id) {
+    const lookup = cache?.get(id) ?? svc.entities.Account.get(id);
+    cache?.set(id,lookup);
+    row = await lookup;
+  }
+  if (!row || row.is_active !== true || row.is_posting === false || row.currency && row.currency !== 'XAF' || !types.includes(row.account_type) || (normal && row.normal_balance !== normal)) {
+    throw Error(`Select an active ${normal || ''} ${types.join('/')} posting account in XAF${label ? ' for '+label : ''}`);
+  }
   return row;
 }
-async function assetAccounts(svc, asset) {
-  const [cost, accum, expense] = await Promise.all([
-    account(svc,asset.asset_account_id,['asset'],'debit'), account(svc,asset.accum_dep_account_id,['asset'],'credit'),
-    account(svc,asset.expense_account_id,['expense','other_expense'],'debit'),
+async function depreciationAccounts(svc, asset, cache) {
+  const [accum, expense] = await Promise.all([
+    account(svc,asset.accum_dep_account_id,['asset'],'credit',{label:'Accumulated Depreciation',cache}),
+    account(svc,asset.expense_account_id,['expense','other_expense'],'debit',{label:'Depreciation Expense',cache}),
   ]);
-  if (new Set([cost.id,accum.id,expense.id]).size !== 3) throw Error('Use separate asset cost, accumulated depreciation and expense accounts');
+  if ([accum.id,expense.id].includes(asset.asset_account_id)) throw Error('Use separate asset cost, accumulated depreciation and expense accounts');
+  return {accum,expense};
+}
+async function assetAccounts(svc, asset) {
+  const [cost, {accum, expense}] = await Promise.all([
+    account(svc,asset.asset_account_id,['asset'],'debit'), depreciationAccounts(svc,asset),
+  ]);
   return { cost, accum, expense };
 }
 async function treasury(svc, id) {
@@ -43,19 +56,29 @@ async function reserveSummary(svc, entries) {
   for (const t of transfers) if (valid.has(t.journal_id)) sums.set(t.depreciation_entry_id,round2((sums.get(t.depreciation_entry_id)||0)+Number(t.amount)));
   return { transfers, entries:entries.map(e=>{const target=Number(e.replacement_target||0),funded=sums.get(e.id)||0;return {...e,replacement_target:target,replacement_funded:funded,replacement_outstanding:Math.max(0,round2(target-funded))};}) };
 }
-async function preview(svc, month) {
+async function preview(svc, month, assetId) {
   monthIndex(month);
   if (monthEnd(month)>today()) throw Error('Choose a completed month; depreciation is posted at month end');
-  const assets=await readRecords(svc.entities.FixedAsset,{status:'active'}), rows=[], issues=[];
+  let assets;
+  if (assetId === undefined) {
+    assets=await readRecords(svc.entities.FixedAsset,{status:'active'});
+  } else {
+    const asset=await svc.entities.FixedAsset.get(text(assetId,'a registered asset'));
+    if (!asset || !['active','fully_depreciated'].includes(asset.status)) throw Error('Select an active asset');
+    assets=[asset];
+  }
+  const rows=[], issues=[], accounts=new Map();
   for (const asset of assets) {
     let due;
-    try { due=scheduleThrough(asset,month); }
+    try {
+      due=scheduleThrough(asset,month);
+      if (due.length) await depreciationAccounts(svc,asset,accounts);
+    }
     catch(error){issues.push(`${asset.name}: ${error.message}`);continue;}
     if(rows.length+due.length>500)throw Error('This run exceeds 500 asset-months. Choose an earlier month and post in smaller runs');
     for(const row of due)rows.push({...row,asset_id:asset.id,asset_number:asset.asset_number,asset_name:asset.name,replacement_target:asset.replacement_fund_enabled===false?0:row.amount});
   }
-  if (rows.length>500) throw Error('This run exceeds 500 asset-months. Choose an earlier month and post in smaller runs');
-  return { rows, issues, total:round2(rows.reduce((n,r)=>n+r.amount,0)), token:idFor('preview',JSON.stringify({assets,month,rows})), month };
+  return { rows, issues, total:round2(rows.reduce((n,r)=>n+r.amount,0)), token:idFor('preview',JSON.stringify({assetId,assets,month,rows})), month };
 }
 
 // Caller must hold a serializable transaction. Manual and automatic runs share
@@ -64,7 +87,7 @@ export async function postDepreciationRows(svc, rows, userId, automatic = false)
   let postedCount=0,total=0;
   const loaded=new Map();
   for(const row of rows) {
-    if(!loaded.has(row.asset_id)){const asset=await svc.entities.FixedAsset.get(row.asset_id);loaded.set(row.asset_id,{asset,accounts:await assetAccounts(svc,asset)});}
+    if(!loaded.has(row.asset_id)){const asset=await svc.entities.FixedAsset.get(row.asset_id);loaded.set(row.asset_id,{asset,accounts:await depreciationAccounts(svc,asset)});}
     const {asset,accounts}=loaded.get(row.asset_id),id=idFor('DEP',`${asset.id}:${row.month}`);
     const existing=await readRecords(svc.entities.DepreciationEntry,{asset_id:asset.id,period_label:row.month});
     if(existing.length)throw Error(`A depreciation entry already exists for ${asset.name} / ${row.month}; reconcile the register before continuing`);
@@ -73,7 +96,7 @@ export async function postDepreciationRows(svc, rows, userId, automatic = false)
       const {journal}=await postJournal(svc,{entryDate:row.date,description:`Depreciation ${row.month}: ${asset.name}`,sourceModule:'assets',sourceDocumentType:'DepreciationEntry',sourceDocumentId:entry.id,userId,lines:[line(accounts.expense,row.amount,0),line(accounts.accum,0,row.amount)]});
       await svc.entities.DepreciationEntry.update(id,{journal_id:journal.id});postedCount++;total=round2(total+row.amount);
     }
-    const changes={depreciation_plan:asset.depreciation_plan||depreciationPlan(asset),accumulated_depreciation:row.accumulated_after,net_book_value:row.net_book_value_after,last_depreciation_date:row.date,status:row.net_book_value_after<=Number(asset.salvage_value)?'fully_depreciated':'active',asset_revision:Number(asset.asset_revision||0)+1};
+    const changes={depreciation_plan:asset.depreciation_plan||depreciationPlan(asset),accumulated_depreciation:row.accumulated_after,net_book_value:row.net_book_value_after,last_depreciation_date:row.date,status:row.net_book_value_after<=Number(asset.salvage_value||0)?'fully_depreciated':'active',asset_revision:Number(asset.asset_revision||0)+1};
     await svc.entities.FixedAsset.update(asset.id,changes);Object.assign(asset,changes);
   }
   return {posted:postedCount,total};
@@ -95,7 +118,7 @@ export async function fixedAssetAction(client, user, body) {
     return {assets,...await reserveSummary(svc,entries),accounts:allAccounts.filter(a=>a.is_active===true),treasuryAccounts:allTreasury.filter(a=>a.is_active===true),depreciationStatus:assetScheduleStatus(assets),reconciliation};
   }
   if(action==='assetAccountWorkspace')return assetAccountWorkspace(svc.entities,body.accountId);
-  if(action==='assetDepreciationPreview')return preview(svc,body.month);
+  if(action==='assetDepreciationPreview')return preview(svc,body.month,body.assetId);
 
   if(action==='assetRegister'||action==='assetLinkAccount') {
     const linking=action==='assetLinkAccount';
@@ -141,30 +164,48 @@ export async function fixedAssetAction(client, user, body) {
     const asset=await svc.entities.FixedAsset.get(body.assetId);
     if(!asset||!['active','fully_depreciated'].includes(asset.status))throw Error('Select an active asset');
     if(Number(body.revision||0)!==Number(asset.asset_revision||0))throw Error('This asset changed; refresh before saving');
-    const revise=body.changeSchedule!==false,oldPlan=depreciationPlan(asset);
-    const salvage=revise?assetMoney(body.salvageValue,'residual value'):Number(asset.salvage_value||0),cost=Number(asset.acquisition_cost),accumulated=Number(asset.accumulated_depreciation||0);
+    const revise=body.changeSchedule!==false;
+    const salvage=assetMoney((revise?body.salvageValue:undefined)??asset.salvage_value??0,'residual value');
+    const cost=assetMoney(asset.acquisition_cost,'recorded acquisition cost');
+    const accumulated=assetMoney(asset.accumulated_depreciation??0,'accumulated depreciation');
+    if(cost<=0)throw Error('Register the positive acquisition cost before setting depreciation');
     if(salvage>round2(cost-accumulated))throw Error('Residual value cannot exceed the current book value');
-    const plan={nextMonth:asset.last_depreciation_date?shiftMonth(assetDate(asset.last_depreciation_date).slice(0,7),1):assetDate(asset.in_service_date||asset.acquisition_date).slice(0,7)};
-    const {cost:costAccount,accum,expense}=await assetAccounts(svc,{...asset,accum_dep_account_id:body.accumAccountId||asset.accum_dep_account_id,expense_account_id:body.expenseAccountId||asset.expense_account_id});
+    const start=nextDepreciationMonth(asset);
+    const {accum,expense}=await depreciationAccounts(svc,{
+      ...asset,
+      accum_dep_account_id:body.accumAccountId??asset.accum_dep_account_id,
+      expense_account_id:body.expenseAccountId??asset.expense_account_id,
+    });
     const basis=round2(cost-salvage-accumulated);
-    const terms=revise?flatDepreciationTerms({basis,months:body.months,annualRate:body.annualRate,mode:body.rateMode||'life'}):oldPlan,months=terms.months;
-    const automatic=automaticSettings(body.automaticDepreciationEnabled??asset.automatic_depreciation?.enabled,asset.automatic_depreciation,user);
-    const changes={useful_life_months:months,salvage_value:salvage,depreciation_method:'straight_line',replacement_fund_enabled:body.replacementFundEnabled!==false,
-      depreciation_plan:revise?{start:plan.nextMonth,...terms,basis,opening:accumulated}:oldPlan,automatic_depreciation:automatic,asset_revision:Number(asset.asset_revision||0)+1,status:basis>0?'active':'fully_depreciated',
-      asset_account_id:costAccount.id,accum_dep_account_id:accum.id,accum_dep_account_name:accum.name,accum_dep_account_number:accum.account_number,expense_account_id:expense.id,expense_account_name:expense.name,expense_account_number:expense.account_number};
+    const plan=revise?{
+      start,basis,opening:accumulated,
+      ...flatDepreciationTerms({basis,months:body.months,annualRate:body.annualRate,mode:body.rateMode||'life'}),
+    }:depreciationPlan(asset);
+    const previousAutomatic=asset.automatic_depreciation;
+    const changedTerms=revise||accum.id!==asset.accum_dep_account_id||expense.id!==asset.expense_account_id;
+    const renewAuthorization=changedTerms&&previousAutomatic?.enabled===true&&previousAutomatic.authorized_by;
+    const automatic=automaticSettings(body.automaticDepreciationEnabled??(renewAuthorization?true:undefined),previousAutomatic,user);
+    const changes={
+      depreciation_plan:plan,automatic_depreciation:automatic,depreciation_method:'straight_line',
+      useful_life_months:plan.months,salvage_value:salvage,status:basis>0?'active':'fully_depreciated',
+      asset_revision:Number(asset.asset_revision||0)+1,
+      replacement_fund_enabled:body.replacementFundEnabled??asset.replacement_fund_enabled??true,
+      accum_dep_account_id:accum.id,accum_dep_account_name:accum.name,accum_dep_account_number:accum.account_number,
+      expense_account_id:expense.id,expense_account_name:expense.name,expense_account_number:expense.account_number,
+    };
     if(accumulated>0&&accum.id!==asset.accum_dep_account_id)throw Error('An accumulated depreciation account with a posted balance cannot be reassigned');
     await svc.entities.FixedAsset.update(asset.id,changes);
-    await audit(svc,{action:'revise_asset_plan',module:'assets',entityType:'FixedAsset',entityId:asset.id,userId:user.id,description:`${asset.name}: ${revise?months+' remaining months from '+plan.nextMonth:'existing schedule retained'}; automatic posting ${automatic.enabled?'enabled':'disabled'}; previous charges retained`});
+    await audit(svc,{action:'revise_asset_plan',module:'assets',entityType:'FixedAsset',entityId:asset.id,userId:user.id,description:`${asset.name}: ${revise?plan.months+' remaining months from '+start:'existing schedule retained'}; automatic posting ${automatic.enabled?'enabled':'disabled'}; previous charges retained`});
     return {asset:{...asset,...changes}};
   }
   if(action==='assetRunDepreciation') {
-    const id=requestId(body,user),marker=await svc.entities.AuditLog.get(id),payload={month:body.month};
+    const id=requestId(body,user),marker=await svc.entities.AuditLog.get(id),payload={month:body.month,assetId:body.assetId};
     if(marker){sameRequest(marker,payload);return {...marker.asset_result,reused:true};}
-    const plan=await preview(svc,body.month);
+    const plan=await preview(svc,body.month,body.assetId);
     if(plan.issues.length)throw Error(plan.issues.join('; '));
     if(body.previewToken!==plan.token)throw Error('The depreciation preview changed. Refresh it before posting');
     const result=await postDepreciationRows(svc,plan.rows,user.id);
-    await svc.entities.AuditLog.create({id,action:'run_depreciation',module:'assets',entity_type:'DepreciationEntry',entity_id:body.month,user_id:user.id,description:`Depreciation ${body.month}: ${result.posted} entries, ${result.total} XAF`,asset_request_payload:JSON.stringify(payload),asset_result:result});
+    await svc.entities.AuditLog.create({id,action:'run_depreciation',module:'assets',entity_type:body.assetId?'FixedAsset':'DepreciationEntry',entity_id:body.assetId||body.month,user_id:user.id,description:`Depreciation ${body.month}: ${result.posted} entries, ${result.total} XAF`,asset_request_payload:JSON.stringify(payload),asset_result:result});
     return result;
   }
   if(action==='assetFundReplacement') {

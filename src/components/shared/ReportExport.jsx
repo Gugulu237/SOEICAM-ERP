@@ -17,8 +17,8 @@ export default function ReportExport({ report, getReport, disabled=false, format
         if(!popup) throw new Error(ui('Allow pop-ups to open the printable report.'));
         popup.opener=null;popup.document.title=ui('Preparing report');popup.document.body.textContent=ui('Preparing report…');
       }
-      const [documents,snapshot]=await Promise.all([import('@/lib/report-document'),getReport?getReport():Promise.resolve(report)]);
-      if(kind==='pdf') documents.showPrintReport(popup,snapshot); else documents.downloadWorkbook(snapshot);
+      const [documents,snapshot]=await Promise.all([import('@/lib/report-document'),getReport?getReport(kind):Promise.resolve(report)]);
+      if(kind==='pdf') documents.showPrintReport(popup,snapshot); else documents.downloadWorkbook(snapshot,{translate:ui});
     } catch(cause) {popup?.close();setError(cause.message||ui('The report could not be exported.'));}
     finally {active.current=false;setBusy(false);}
   }

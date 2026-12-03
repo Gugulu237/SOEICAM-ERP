@@ -19,6 +19,7 @@ export default function ExpenseReport() {
 
   const { toast } = useToast();
   const [accounts, setAccounts] = useState([]);
+  const [periodValid,setPeriodValid] = useState(true);
   const [filters, setFilters] = useState({ preset: "year", ...presetRange("year"), category: "all", accountId: "all", search: "" });
   const [report, setReport] = useState(null);
   const [totals, setTotals] = useState({ count: 0, total: 0 });
@@ -62,9 +63,9 @@ export default function ExpenseReport() {
 
   return (
     <div>
-      <ExpenseFilterBar filters={filters} onChange={setFilters} accounts={accounts} onExport={exporting ? undefined : handleExport} />
+      <ExpenseFilterBar filters={filters} onChange={setFilters} accounts={accounts} onValidityChange={setPeriodValid} onExport={handleExport} exportDisabled={!periodValid || loading || !!error || exporting} />
 
-      <div className="mb-4"><ReportExport disabled={loading || !!error || !!(filters.from && filters.to && filters.from>filters.to)} getReport={()=>expenseReportDocument(query,filters)}/></div>
+      <div className="mb-4"><ReportExport disabled={!periodValid || loading || !!error || !!(filters.from && filters.to && filters.from>filters.to)} getReport={()=>expenseReportDocument(query,filters)}/></div>
       {error&&<p role="alert" className="mb-4 text-red-700">{error}</p>}
       {loading || !report ? (
         <div className="flex justify-center py-16"><div className="w-8 h-8 border-4 border-slate-200 border-t-primary rounded-full animate-spin" /></div>
