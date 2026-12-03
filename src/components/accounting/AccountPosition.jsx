@@ -17,7 +17,7 @@ function AccountRows({ title, rows, total,onAccountOpen }) {
     <div className="mt-3 flex justify-between gap-3 border-t border-slate-300 pt-3 text-sm font-semibold"><span>{ui("Total ")}{title.toLowerCase()}</span><span className="whitespace-nowrap tabular-nums">{money(total)}</span></div>
   </section>;
 }
-export default function AccountPosition({accounts,balances,date,title=ui("Assets & liabilities"),onAccountOpen}) {
+export default function AccountPosition({accounts,balances,date,title=ui("Assets & liabilities"),onAccountOpen,workbook,exportDisabled=false}) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
   const money=onAccountOpen?formatAccountingXAF:formatXAF;
 
@@ -28,7 +28,7 @@ export default function AccountPosition({accounts,balances,date,title=ui("Assets
   ]};
   return <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white" aria-label={ui("T-shaped financial position")}>
     <header className="flex flex-wrap items-end justify-between gap-3 px-5 py-5 sm:px-7"><div><h2 className="text-xl font-semibold text-slate-900">{title}</h2><p className="mt-1 text-xs text-slate-500">{date?'As at '+formatDate(date)+'. ':''}{ui("Posted ledger balances · XAF")}</p></div><p className="text-xs text-slate-500">{ui("Negative balances reduce their section total.")}</p></header>
-    <div data-statement-export className="px-5 pb-4 sm:px-7"><ReportExport report={document}/></div>
+    <div data-statement-export className="px-5 pb-4 sm:px-7"><ReportExport report={document} disabled={exportDisabled} getReport={workbook?kind=>kind==='xlsx'?workbook(document,p):document:undefined}/></div>
     {onAccountOpen&&<p className="px-5 pb-3 text-xs text-muted-foreground sm:px-7">{ui('Tap or double-click an account to view its journal entries.')}</p>}
     <div className="grid border-t-4 border-slate-800 md:grid-cols-2">
       <div className="flex min-w-0 flex-col p-5 sm:p-7"><div className="mb-6 border-b border-slate-200 pb-5"><p className="text-xs font-semibold uppercase tracking-wider text-emerald-700">{ui("Assets")}</p><p className="mt-2 break-words text-3xl font-bold tabular-nums text-slate-950">{money(p.totalAssets)}</p><p className="mt-1 text-xs text-slate-500">{ui("What the company owns")}</p></div>

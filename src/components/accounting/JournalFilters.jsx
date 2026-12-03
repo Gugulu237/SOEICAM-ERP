@@ -11,12 +11,12 @@ import { JOURNAL_STATUSES } from "@/lib/journal-register";
 import AccountingPeriodPicker from './AccountingPeriodPicker';
 import { Download, Plus, Search, X } from "lucide-react";
 
-export default function JournalFilters({ term, onTermChange, filters, onChange, sources, onExport, exporting, onNew, showClear }) {
+export default function JournalFilters({ term, onTermChange, filters, onChange, sources, onExport, exporting, exportDisabled, onPeriodValidityChange, onNew, showClear }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const phone=usePhoneLayout();
   const set = (key, value) => onChange({ ...filters, [key]: value });
-  const periodPicker=<AccountingPeriodPicker idPrefix="journal-entry-dates" allowOpen from={filters.from} to={filters.to} onChange={range=>onChange({...filters,...range})}/>;
+  const periodPicker=<AccountingPeriodPicker idPrefix="journal-entry-dates" allowOpen onValidityChange={onPeriodValidityChange} from={filters.from} to={filters.to} onChange={range=>onChange({...filters,...range})}/>;
 
   if(phone)return <div className="mb-4 space-y-3">
     <div className="flex gap-2 overflow-x-auto pb-1" aria-label={ui('Journal sources')}>
@@ -28,7 +28,7 @@ export default function JournalFilters({ term, onTermChange, filters, onChange, 
       <summary className="min-h-8 cursor-pointer text-xs font-semibold">{ui('Filters & export')}</summary>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <label className="col-span-2 text-xs">{ui('Status')}<select className="mt-1 min-h-11 w-full rounded-lg border px-2" value={filters.status} onChange={e=>set('status',e.target.value)}>{JOURNAL_STATUSES.map(status=><option key={status.value} value={status.value}>{status.label}</option>)}</select></label>
-        <Button variant="outline" disabled={exporting} onClick={onExport}>{ui('Export CSV')}</Button>
+        <Button variant="outline" disabled={exporting||exportDisabled} onClick={onExport}>{ui('Export CSV')}</Button>
         {showClear&&<Button variant="outline" onClick={()=>onChange({q:'',status:'all',source:'all',from:'',to:''})}>{ui('Clear filters')}</Button>}
       </div>
     </details>
@@ -64,7 +64,7 @@ export default function JournalFilters({ term, onTermChange, filters, onChange, 
           </SelectContent>
         </Select>
         <div className="flex gap-2">
-          <Button variant="outline" disabled={exporting} onClick={onExport}>
+          <Button variant="outline" disabled={exporting||exportDisabled} onClick={onExport}>
             <Download size={15} className="mr-1" /> {exporting ? ui("Exporting…") : ui("Export CSV")}
           </Button>
           {onNew&&<Button onClick={onNew}><Plus size={15} className="mr-1" />{ui(" New Journal")}</Button>}

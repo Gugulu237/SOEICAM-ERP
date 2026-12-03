@@ -34,3 +34,12 @@ export function accountingPeriodRange(period, {allowOpenEnded = false} = {}) {
   if (from !== '' && !validDate(from) || to !== '' && !validDate(to)) return null;
   return from && to && from > to ? null : {from,to};
 }
+
+// Move by the exact number of included calendar days, even across a leap day.
+export function adjacentAccountingRange(from, to, direction) {
+  if (![-1,1].includes(direction) || !accountingPeriodRange({mode:'custom',from,to})) return null;
+  const start=Date.parse(from+'T00:00:00Z'), end=Date.parse(to+'T00:00:00Z');
+  const offset=direction*(end-start+86400000);
+  const dates=[start+offset,end+offset].map(value=>new Date(value).toISOString().split('T')[0]);
+  return accountingPeriodRange({mode:'custom',from:dates[0],to:dates[1]});
+}

@@ -1,3 +1,4 @@
+import {treasuryRegisterSections,treasuryDirection} from '@/lib/operational-workbooks';
 import ReportExport from '@/components/shared/ReportExport';
 import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
 import { readAll } from '@/lib/field-pos';
@@ -31,6 +32,7 @@ export default function Treasury() {
   const [period, setPeriod] = useState({from:'',to:''});
   const [loading, setLoading] = useState(true);
   const [error,setError] = useState('');
+  const [periodValid,setPeriodValid] = useState(true);
   const [dialog, setDialog] = useState(null); // 'expense' | 'transfer' | 'account'
 
   const load = useCallback(() => {
@@ -45,7 +47,7 @@ export default function Treasury() {
 
   const canOperate = isAdmin || isCashier;
   const active = accounts.filter((a) => a.is_active !== false);
-  const totalFunds = active.reduce((s, a) => s + (a.balance || 0), 0);
+  const totalFunds = active.reduce((s, a) => s + Number(a.balance || 0), 0);
   const visibleTransactions = useMemo(() => {
     if (!period.from && !period.to) return transactions;
     return transactions.filter(transaction => {
@@ -69,7 +71,7 @@ export default function Treasury() {
       ),
     },
     { key: "description", label: ui("Description"), render: (v, t) => t.expense_account_name ? `${v} (${t.expense_account_name})` : (t.counterparty_account_name ? `${v || "Transfer"} ↔ ${t.counterparty_account_name}` : v) },
-    { key: "amount", label: ui("Amount"), render: (v, t) => <span className={`font-semibold ${t.transaction_type === "transfer_in" ? "text-green-700" : "text-red-600"}`}>{t.transaction_type === "transfer_in" ? "+" : "−"}{formatXAF(v)}</span> },
+    { key: "amount", label: ui("Amount"), render: (v, t) => <span className={`font-semibold ${treasuryDirection(t.transaction_type)===1 ? "text-green-700" : treasuryDirection(t.transaction_type)===-1 ? "text-red-600" : ""}`}>{treasuryDirection(t.transaction_type)===1 ? "+" : treasuryDirection(t.transaction_type)===-1 ? "−" : ""}{formatXAF(v)}</span> },
   ];
 
   if (loading) return <div className="flex justify-center py-20"><div className="w-8 h-8 border-4 border-slate-200 border-t-primary rounded-full animate-spin" /></div>;
@@ -91,7 +93,7 @@ export default function Treasury() {
         }
       />
 
-      <div className="mb-4"><ReportExport report={{title:'Treasury account balances',notes:['Current account register balances. Use the cash flow report for dated posted-ledger reconciliation.'],sections:[{title:'Treasury accounts',columns:['Account','Type','GL account','Custodian',{label:'Balance',type:'money'}],rows:active.map(a=>[a.name,a.account_type,a.gl_account_number,a.custodian,a.balance]),totals:[['Total','','','',totalFunds]]}]}}/></div>
+      <div className="mb-4"><ReportExport report={{title:'Treasury account balances',notes:['Current account register balances. Use the cash flow report for dated posted-ledger reconciliation.'],sections:[{title:'Treasury accounts',columns:['Account','Type','GL account','Custodian',{label:'Balance',type:'money'}],rows:active.map(a=>[a.name,a.account_type,a.gl_account_number,a.custodian,Number(a.balance||0)]),totals:[['Total','','','',totalFunds]]}]}}/></div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         {active.map((a) => {
           const Icon = TYPE_ICON[a.account_type] || Wallet;
@@ -114,8 +116,8 @@ export default function Treasury() {
       </div>
 
       <h3 className="font-semibold text-slate-900 mb-3">{ui("Transactions")}</h3>
-      <AccountingPeriodPicker idPrefix="treasury-transactions" className="mb-3" allowOpen from={period.from} to={period.to} onChange={setPeriod} />
-      <DataTable exportTitle="Treasury transactions" columns={txCols} data={visibleTransactions}
+      <AccountingPeriodPicker idPrefix="treasury-transactions" className="mb-3" allowOpen from={period.from} to={period.to} onChange={setPeriod} onValidityChange={setPeriodValid} />
+      <DataTable exportDisabled={!periodValid} exportPeriod={period} workbookSections={treasuryRegisterSections} exportTitle="Treasury transactions" columns={txCols} data={visibleTransactions}
         exportMetadata={exportDates.length ? exportDates : [['Period',ui('All dates')]]}
         searchFields={["transaction_number", "treasury_account_name", "description"]} />
 

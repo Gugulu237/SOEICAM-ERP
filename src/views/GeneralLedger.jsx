@@ -1,4 +1,5 @@
 import ReportExport from '@/components/shared/ReportExport';
+import {ledgerDocument} from '@/lib/journal-report-documents';
 
 /* localized-interface */
 import { ui, uiMessage } from '@/lib/i18n';
@@ -34,6 +35,7 @@ export default function GeneralLedger() {
   });
   const {from: fromDate, to: toDate} = period;
   const [loading, setLoading] = useState(true);
+  const [periodValid,setPeriodValid]=useState(true);
   const [error,setError] = useState('');
 
   useEffect(() => {
@@ -64,7 +66,7 @@ export default function GeneralLedger() {
       <PageHeader
         title={ui("General Ledger")}
         subtitle={ui("Account transaction ledger with running balance — drill down to journals")}
-        actions={<div className="flex flex-wrap gap-2"><ReportExport disabled={!account || !!reportError} report={{title:'General ledger',metadata:[['Account',account ? `${account.account_number} - ${account.name}` : ''],['Normal balance',account?.normal_balance],['From',fromDate],['To',toDate],['Basis','Posted journals']],sections:[{title:'Account ledger',columns:['Date','Journal','Description','Source',...['Debit','Credit','Running balance'].map(label=>({label,type:'money'}))],rows:[[fromDate,'','Opening balance','','','',openingBalance],...rows.map(l=>[l.journal.entry_date,l.journal.journal_number,l.description,l.journal.source_module,l.debit,l.credit,l.running])],totals:[[toDate,'','Closing balance','','','',closingBalance]]}]}}/><Button variant="outline" onClick={() => navigate("/accounting")}>{ui("Back to Accounting")}</Button></div>}
+        actions={<div className="flex flex-wrap gap-2"><ReportExport disabled={!periodValid || !account || !!reportError} report={ledgerDocument(account,fromDate,toDate,openingBalance,rows,closingBalance)}/><Button variant="outline" onClick={() => navigate("/accounting")}>{ui("Back to Accounting")}</Button></div>}
       />
 
       <div className="bg-white rounded-lg border border-slate-200 p-4 mb-6 grid grid-cols-1 md:grid-cols-[minmax(12rem,1fr)_2fr] gap-4">
@@ -79,7 +81,7 @@ export default function GeneralLedger() {
             </SelectContent>
           </Select>
         </div>
-        <AccountingPeriodPicker from={fromDate} to={toDate} onChange={setPeriod} idPrefix="ledger-period" />
+        <AccountingPeriodPicker from={fromDate} to={toDate} onChange={setPeriod} onValidityChange={setPeriodValid} idPrefix="ledger-period" />
       </div>
 
       {reportError ? <p role="alert">{uiMessage(reportError)}</p> : !account ? (

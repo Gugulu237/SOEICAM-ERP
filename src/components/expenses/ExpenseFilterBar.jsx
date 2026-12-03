@@ -12,7 +12,7 @@ import { EXPENSE_CATEGORIES, PERIOD_PRESETS, presetRange } from "@/lib/expense-r
 import AccountingPeriodPicker from "@/components/accounting/AccountingPeriodPicker";
 
 // Shared filter bar: period presets, custom dates, expense type and source account.
-export default function ExpenseFilterBar({ filters, onChange, accounts = [], showAccount = true, onExport }) {
+export default function ExpenseFilterBar({ filters, onChange, accounts = [], showAccount = true, onExport, onValidityChange, exportDisabled=false }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const label = "block text-xs font-medium text-slate-500 mb-1";
@@ -20,7 +20,7 @@ export default function ExpenseFilterBar({ filters, onChange, accounts = [], sho
 
   return (
     <div className="bg-white border border-slate-200 rounded-xl p-3 mb-4 flex flex-wrap items-end gap-3">
-      <AccountingPeriodPicker className="w-full" from={filters.from} to={filters.to} allowOpen
+      <AccountingPeriodPicker className="w-full" from={filters.from} to={filters.to} allowOpen onValidityChange={onValidityChange}
         onChange={range => set({ ...range, preset:range.from || range.to ? "custom" : "all" })}>
         <details>
           <summary className="cursor-pointer py-2 text-sm text-muted-foreground">{ui("Quick periods")}</summary>
@@ -64,7 +64,7 @@ export default function ExpenseFilterBar({ filters, onChange, accounts = [], sho
       </div>
 
       {onExport && (
-        <Button variant="outline" onClick={onExport}><Download size={14} className="mr-1" />{ui(" Export CSV")}</Button>
+        <Button variant="outline" disabled={exportDisabled} onClick={onExport}><Download size={14} className="mr-1" />{ui(" Export CSV")}</Button>
       )}
     </div>
   );

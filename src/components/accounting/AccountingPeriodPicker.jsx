@@ -1,9 +1,9 @@
 'use client';
 
-import React, {useId, useState} from 'react';
+import React, {useEffect, useId, useState} from 'react';
 import {ChevronLeft, ChevronRight} from 'lucide-react';
 import {Input} from '@/components/ui/input';
-import {accountingPeriodRange} from '@/lib/accounting-period';
+import {accountingPeriodRange,adjacentAccountingRange} from '@/lib/accounting-period';
 import {businessDate} from '@/lib/business-date';
 import {getLocale, ui} from '@/lib/i18n';
 import {useLocaleRender} from '@/lib/localization';
@@ -34,7 +34,7 @@ function displayDate(value, formatter) {
   return Number.isFinite(date.getTime()) ? formatter.format(date) : value;
 }
 
-export default function AccountingPeriodPicker({from='', to='', onChange, allowOpen=false, disabled=false, idPrefix, className='', children}) {
+export default function AccountingPeriodPicker({from='', to='', onChange, onValidityChange, allowOpen=false, disabled=false, idPrefix, className='', children}) {
   useLocaleRender();
   const generatedId = useId(), id = idPrefix || generatedId;
   const [draft, setDraft] = useState(null);
@@ -49,14 +49,22 @@ export default function AccountingPeriodPicker({from='', to='', onChange, allowO
     .filter(option => accountingPeriodRange({mode:'year',year:option})).sort().reverse() : [];
   const start = current?.from ?? from, end = current?.to ?? to;
   const formatter = new Intl.DateTimeFormat(getLocale(), {timeZone:'Africa/Douala',day:'numeric',month:'short',year:'numeric'});
-  const invalid = mode === 'custom' ? !accountingPeriodRange({mode,from:start,to:end},{allowOpenEnded:allowOpen}) :
-    mode !== 'all' && !accountingPeriodRange({mode,month,year});
+  const invalid = Object.values(current?.badInputs || {}).some(Boolean) ||
+    (mode === 'custom' ? !accountingPeriodRange({mode,from:start,to:end},{allowOpenEnded:allowOpen}) :
+      mode !== 'all' && !accountingPeriodRange({mode,month,year}));
+  useEffect(()=>{onValidityChange?.(!invalid);},[invalid,onValidityChange]);
 
-  function change(nextMode, changes={}) {
-    const next = {mode:nextMode, month, year, from:start, to:end, ...changes};
-    const range = nextMode === 'all' ? {from:'',to:''} : accountingPeriodRange(next,{allowOpenEnded:allowOpen});
+  function change(nextMode, changes={}, badInputs={}) {
+    const next = {mode:nextMode, month, year, from:start, to:end, ...changes, badInputs};
+    const range = Object.values(badInputs).some(Boolean) ? null :
+      nextMode === 'all' ? {from:'',to:''} : accountingPeriodRange(next,{allowOpenEnded:allowOpen});
     setDraft({...next, ...(range && {from:range.from,to:range.to}), baseFrom:range?.from ?? from, baseTo:range?.to ?? to});
+    onValidityChange?.(!!range);
     if (range && !matches(range,from,to)) onChange(range);
+  }
+  function enter(field,event) {
+    const {value,validity}=event.target;
+    change(mode,{[field]:value},{...current?.badInputs,[field]:!!validity?.badInput});
   }
   function selectMode(nextMode) {
     if (nextMode === mode) return;
@@ -67,11 +75,13 @@ export default function AccountingPeriodPicker({from='', to='', onChange, allowO
   }
   const value = mode === 'year' ? year : month;
   function arrow(step) {
-    const next = shiftedPeriod(mode,value,step);
-    const label = mode === 'year' ? (step < 0 ? 'Previous year' : 'Next year') : (step < 0 ? 'Previous month' : 'Next month');
+    const next = mode === 'custom' ? adjacentAccountingRange(start,end,step) : {[mode]:shiftedPeriod(mode,value,step)};
+    const valid = next && accountingPeriodRange({mode,...next});
+    const label = mode === 'year' ? (step < 0 ? 'Previous year' : 'Next year') :
+      mode === 'month' ? (step < 0 ? 'Previous month' : 'Next month') : (step < 0 ? 'Previous period' : 'Next period');
     const Icon = step < 0 ? ChevronLeft : ChevronRight;
-    return <button type="button" aria-label={ui(label)} disabled={disabled || !accountingPeriodRange({mode,[mode]:next})}
-      onClick={() => change(mode,{[mode]:next})} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border bg-background hover:bg-muted disabled:opacity-40">
+    return <button type="button" title={ui(label)} aria-label={ui(label)} disabled={disabled || !valid}
+      onClick={() => change(mode,next)} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border bg-background hover:bg-muted disabled:opacity-40">
       <Icon size={17} aria-hidden="true" />
     </button>;
   }
@@ -89,21 +99,29 @@ export default function AccountingPeriodPicker({from='', to='', onChange, allowO
         {arrow(-1)}
         <Input id={id + '-' + mode} aria-label={ui(mode === 'year' ? 'Year' : 'Month')} type={mode === 'year' ? 'number' : 'month'} list={mode === 'year' ? id + '-years' : undefined}
           min={mode === 'year' ? 1 : undefined} max={mode === 'year' ? 9999 : undefined} value={value} disabled={disabled} aria-invalid={invalid || undefined}
-          onChange={event => change(mode,{[mode]:event.target.value})} className={mode === 'year' ? 'w-28' : 'min-w-0 flex-1 px-1 sm:px-3'}/>
+          onChange={event => enter(mode,event)} className={mode === 'year' ? 'w-28' : 'min-w-0 flex-1 px-1 sm:px-3'}/>
         {mode === 'year' && <datalist id={id + '-years'}>{yearOptions.map(option => <option key={option} value={option}/>)}</datalist>}
         {arrow(1)}
       </div>}
       {mode === 'custom' && <div className="grid w-full min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-2 sm:w-auto sm:grid-cols-2">
         <label htmlFor={id + '-from'} className="min-w-0 text-xs font-medium">{ui('From')}
           <Input id={id + '-from'} type="date" value={start} disabled={disabled} aria-invalid={invalid || undefined}
-            onChange={event => change('custom',{from:event.target.value})} className="mt-1 sm:w-40"/>
+            onChange={event => enter('from',event)} className="mt-1 sm:w-40"/>
         </label>
         <label htmlFor={id + '-to'} className="min-w-0 text-xs font-medium">{ui('To')}
           <Input id={id + '-to'} type="date" value={end} disabled={disabled} aria-invalid={invalid || undefined}
-            onChange={event => change('custom',{to:event.target.value})} className="mt-1 sm:w-40"/>
+            onChange={event => enter('to',event)} className="mt-1 sm:w-40"/>
         </label>
       </div>}
       {children}
+    </div>
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+      <div role="group" aria-label={ui('Quick periods')} className="flex min-w-0 flex-wrap items-center gap-1">
+        {[['This month','month',today.slice(0,7)],['Last month','month',shiftedPeriod('month',today.slice(0,7),-1)],['This year','year',today.slice(0,4)]].map(([label,kind,target])=>
+          <button key={label} type="button" disabled={disabled} onClick={()=>change(kind,{[kind]:target})}
+            className="min-h-11 rounded-lg px-2 text-xs font-medium text-primary hover:bg-muted focus-visible:outline-primary">{ui(label)}</button>)}
+      </div>
+      {mode==='custom'&&start&&end&&<div role="group" aria-label={ui('Move the selected date range')} className="flex items-center gap-1">{arrow(-1)}{arrow(1)}</div>}
     </div>
     {invalid && <p role="alert" className="text-xs text-destructive">{ui('Choose a valid date range.')}</p>}
     <p role="status" className="text-xs tabular-nums text-muted-foreground">

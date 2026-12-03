@@ -1,5 +1,6 @@
 import { readAll } from '@/lib/field-pos';
 import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
+import {documentRegisterSections} from '@/lib/operational-workbooks';
 import {inDocumentPeriod, documentPeriodMetadata} from '@/lib/party-statement-period';
 
 /* localized-interface */
@@ -27,6 +28,7 @@ export default function Receivables() {
   const navigate = useNavigate();
   const [invoices, setInvoices] = useState([]);
   const [period, setPeriod] = useState({from:'', to:''});
+  const [periodValid, setPeriodValid] = useState(true);
   const [tab, setTab] = useState('invoices');
   const [loading, setLoading] = useState(true);
   const [error,setError] = useState('');
@@ -71,7 +73,7 @@ export default function Receivables() {
 
       <div className="mb-4">
         <p className="mb-1 text-sm font-medium">{ui(tab === 'statement' ? 'Transaction date' : 'Invoice date')}</p>
-        <AccountingPeriodPicker {...period} onChange={setPeriod} allowOpen />
+        <AccountingPeriodPicker {...period} onChange={setPeriod} onValidityChange={setPeriodValid} allowOpen />
       </div>
       {tab !== 'statement' && <><p className="mb-2 text-xs text-muted-foreground">{ui('Current balances for invoices dated in the selected period.')}</p>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
@@ -87,13 +89,13 @@ export default function Receivables() {
           <TabsTrigger value="statement">{ui("Customer Statement")}</TabsTrigger>
         </TabsList>
         <TabsContent value="invoices" className="mt-4">
-          <DataTable exportTitle="Accounts receivable" exportMetadata={documentPeriodMetadata(period)} exportNotes={[ui('Current balances for invoices dated in the selected period.')]} columns={cols} data={documents} searchFields={["invoice_number", "customer_name"]} />
+          <DataTable exportDisabled={!periodValid} exportPeriod={period} workbookSections={rows=>documentRegisterSections(rows,'customer')} exportTitle="Accounts receivable" exportMetadata={documentPeriodMetadata(period)} exportNotes={[ui('Current balances for invoices dated in the selected period.')]} columns={cols} data={documents} searchFields={["invoice_number", "customer_name"]} />
         </TabsContent>
         <TabsContent value="aging" className="mt-4">
-          <AgingTable title="Customer aging report" metadata={documentPeriodMetadata(period)} notes={[ui('Current balances for invoices dated in the selected period.')]} docs={open.map((i) => ({ party_name: i.customer_name, due_date: i.due_date, balance: i.balance }))} />
+          <AgingTable exportDisabled={!periodValid} period={period} title="Customer aging report" metadata={documentPeriodMetadata(period)} notes={[ui('Current balances for invoices dated in the selected period.')]} docs={open.map((i) => ({ party_name: i.customer_name, reference: i.invoice_number, document_date: i.invoice_date, due_date: i.due_date, balance: i.balance }))} />
         </TabsContent>
         <TabsContent value="statement" className="mt-4">
-          <PartyStatement partyType="customer" period={period} />
+          <PartyStatement partyType="customer" period={period} exportDisabled={!periodValid} />
         </TabsContent>
       </Tabs>
     </div>

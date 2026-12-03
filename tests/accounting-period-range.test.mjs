@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {accountingPeriodRange} from '../src/lib/accounting-period.js';
+import {accountingPeriodRange,adjacentAccountingRange} from '../src/lib/accounting-period.js';
 import {businessDate} from '../src/lib/business-date.js';
 
 test('explicit month and year selections cover their complete calendar boundaries', () => {
@@ -38,4 +38,12 @@ test('journal filters can keep all dates or either existing open boundary', () =
     assert.deepEqual(accountingPeriodRange({mode:'custom',from,to},options),{from,to});
   }
   assert.equal(accountingPeriodRange({mode:'custom',from:'bad',to:''},options),null);
+});
+
+test('adjacent exact periods stay inclusive at leap years and stop at either end of the date domain',()=>{
+  assert.deepEqual(adjacentAccountingRange('2024-02-28','2024-03-01',1),{from:'2024-03-02',to:'2024-03-04'});
+  assert.deepEqual(adjacentAccountingRange('2024-01-01','2024-01-01',-1),{from:'2023-12-31',to:'2023-12-31'});
+  assert.equal(adjacentAccountingRange('0001-01-01','0001-01-01',-1),null);
+  assert.equal(adjacentAccountingRange('9999-12-31','9999-12-31',1),null);
+  assert.equal(adjacentAccountingRange('2024-02-29','',1),null);
 });

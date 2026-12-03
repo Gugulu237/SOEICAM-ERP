@@ -21,7 +21,9 @@ import {setLanguage} from './src/lib/i18n';
 setLanguage('fr');
 function Report() {
   const [range,apply] = useState({from:'2026-11-04',to:'2026-12-03'});
-  return <main className="p-4"><section className="rounded-xl border p-3"><Picker {...range} allowOpen idPrefix="period" onChange={apply}/></section></main>;
+  const [valid,setValid] = useState(true);
+  return <main className="p-4"><section className="rounded-xl border p-3"><Picker {...range} allowOpen idPrefix="period" onChange={apply} onValidityChange={setValid}/>
+    <button id="export" type="button" className="min-h-11" disabled={!valid}>Exporter</button></section></main>;
 }
 function measure() {
   const controls=[...document.querySelectorAll('button,input')];
@@ -37,11 +39,22 @@ try {
   flushSync(()=>createRoot(document.getElementById('app')).render(<Report/>));
   const choices=document.querySelectorAll('button[aria-pressed]');
   const custom=measure();
+  flushSync(()=>document.querySelector('[aria-label="Période précédente"]').click());
+  const previous=measure();
+  flushSync(()=>document.querySelector('[aria-label="Période suivante"]').click());
+  const start=document.getElementById('period-from');
+  flushSync(()=>{
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(start,'2027-01-01');
+    start.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  const staleExportBlocked=document.getElementById('export').disabled;
   flushSync(()=>choices[1].click());
   const year=measure(), yearChoices=document.getElementById('period-year').list.options.length;
   flushSync(()=>choices[0].click());
   const month=measure();
-  parent.postMessage({width:innerWidth,custom,month,year,yearChoices},'*');
+  flushSync(()=>[...document.querySelectorAll('button')].find(button=>button.textContent==='Mois dernier').click());
+  const shortcut=measure(),exportRestored=!document.getElementById('export').disabled;
+  parent.postMessage({width:innerWidth,custom,previous,month,year,yearChoices,shortcut,staleExportBlocked,exportRestored},'*');
 } catch(error) { parent.postMessage({width:innerWidth,error:error.message},'*'); }
 `;
 
@@ -71,9 +84,12 @@ test('Accounting period inputs fit a 360px phone and desktop and show the applie
   assert.deepEqual(results.map(row=>row.width).sort((a,b)=>a-b),[360,1024]);
   for(const row of results){
     assert.ifError(row.error);
-    for(const mode of ['custom','year','month']) assert.ok(row[mode].fit,JSON.stringify({width:row.width,mode,...row[mode]}));
+    for(const mode of ['custom','year','month','shortcut']) assert.ok(row[mode].fit,JSON.stringify({width:row.width,mode,...row[mode]}));
     assert.ok(row.custom.inputWidths.every(width=>width>=159));
     assert.deepEqual(row.custom.dates,['2026-11-04','2026-12-03']);
+    assert.deepEqual(row.previous.dates,['2026-10-05','2026-11-03']);
+    assert.equal(row.staleExportBlocked,true);
+    assert.equal(row.exportRestored,true);
     assert.deepEqual(row.year.dates,['2026-01-01','2026-12-31']);
     assert.ok(row.yearChoices>=7);
     assert.deepEqual(row.month.dates,['2026-12-01','2026-12-31']);

@@ -1,4 +1,5 @@
 import ReportExport from '@/components/shared/ReportExport';
+import {trialDocument} from '@/lib/journal-report-documents';
 
 /* localized-interface */
 import { ui, uiMessage } from '@/lib/i18n';
@@ -8,7 +9,6 @@ import { erp } from "@/api/erpClient";
 import { readAll } from "@/lib/field-pos";
 import { useNavigate } from "@/lib/router";
 import { formatXAF, formatDate } from "@/lib/formatters";
-import { round2 } from "@/lib/posting";
 import { computeTrialBalance, trialBalanceFields } from '@/lib/statements';
 import { ledgerStatuses } from '@/server/domain/journal-validation';
 import { businessDate } from '@/lib/business-date';
@@ -29,6 +29,7 @@ export default function TrialBalance() {
   });
   const {from: fromDate, to: toDate} = period;
   const [loading, setLoading] = useState(true);
+  const [periodValid,setPeriodValid]=useState(true);
   const [error,setError] = useState('');
 
   useEffect(() => {
@@ -61,14 +62,14 @@ export default function TrialBalance() {
         subtitle={ui("Posted transactions from {0} to {1}", formatDate(fromDate), formatDate(toDate))}
         actions={
           <div className="flex gap-2">
-            <ReportExport disabled={!!reportError} report={{title:'Trial balance',metadata:[['From',fromDate],['To',toDate],['Basis','Posted journals']],notes:[balanced?'Total debits equal total credits.':`Trial balance does not balance. Difference: ${round2(totals.closingDebit-totals.closingCredit)} XAF.`],sections:[{title:'Trial balance',columns:['Account code','Account name',...['Opening debit','Opening credit','Period debit','Period credit','Closing debit','Closing credit'].map(label=>({label,type:'money'}))],rows:rows.map(r=>[r.account_number,r.name,r.openingDebit,r.openingCredit,r.periodDebit,r.periodCredit,r.closingDebit,r.closingCredit]),totals:[['','Totals',...trialBalanceFields.map(k=>totals[k])]]}]}}/>
+            <ReportExport disabled={!periodValid || !!reportError} report={trialDocument(fromDate,toDate,rows,totals,trialBalanceFields)}/>
             <Button variant="outline" onClick={() => navigate("/accounting")}>{ui("Back to Accounting")}</Button>
           </div>
         }
       />
 
       <div className="bg-white rounded-lg border border-slate-200 p-4 mb-6 flex flex-wrap gap-4 items-end">
-        <AccountingPeriodPicker from={fromDate} to={toDate} onChange={setPeriod} idPrefix="trial-period" className="min-w-0 flex-1" />
+        <AccountingPeriodPicker from={fromDate} to={toDate} onChange={setPeriod} onValidityChange={setPeriodValid} idPrefix="trial-period" className="min-w-0 flex-1" />
         {!reportError && <div className={`px-3 py-2 rounded-md text-sm font-medium ${balanced ? "bg-green-50 text-green-700" : "bg-red-50 text-red-700"}`}>
           {balanced ? ui("✓ Total debits equal total credits") : ui("✗ Trial balance does not balance")}
         </div>}

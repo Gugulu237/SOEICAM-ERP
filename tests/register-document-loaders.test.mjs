@@ -73,3 +73,16 @@ test('a repeating server cursor fails instead of downloading incomplete journal 
   try {await assert.rejects(api.loadJournalExport({}),/fully loaded/);await assert.rejects(api.paymentRegisterDocument({type:'all',status:'all',q:''}),/fully loaded/);}
   finally {delete globalThis.__registerDocuments;}
 });
+
+test('payment workbook separates pending from posted amounts and preserves invoice references',async()=>{
+  const api=await loaders(),filters={from:'2026-11-01',to:'2026-11-30',type:'all',status:'all',q:''};
+  globalThis.__registerDocuments=paged([{id:'a',payment_date:filters.from,amount:'20',payment_type:'customer_payment',status:'posted',invoice_numbers:['001','002']},
+    {id:'b',payment_date:filters.to,amount:'14',payment_type:'supplier_payment',status:'approved'}]);
+  try{
+    const report=await api.paymentRegisterDocument(filters);
+    assert.deepEqual(report.period,{from:filters.from,to:filters.to});
+    assert.deepEqual(report.workbookSections[0].rows,[['customer_payment','posted',1,20],['supplier_payment','approved',1,14]]);
+    assert.equal(report.workbookSections[1].rows[0][4],'001, 002');
+    assert.equal(report.workbookSections[1].columns[1].type,'date');
+  }finally{delete globalThis.__registerDocuments;}
+});

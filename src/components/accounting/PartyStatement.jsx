@@ -1,4 +1,5 @@
 import ReportExport from '@/components/shared/ReportExport';
+import {partyStatementSections} from '@/lib/operational-workbooks';
 import { readAll } from '@/lib/field-pos';
 
 /* localized-interface */
@@ -13,7 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 // partyType: "customer" | "supplier". Charges = invoices/bills, credits = payments.
-export default function PartyStatement({ partyType, period = {} }) {
+export default function PartyStatement({ partyType, period = {}, exportDisabled = false }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const [parties, setParties] = useState([]);
@@ -76,7 +77,7 @@ export default function PartyStatement({ partyType, period = {} }) {
       {partyId && !loading && !error && (
         <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
           {undatedMessage && <p role="alert" className="p-4 text-sm text-amber-800">{undatedMessage}</p>}
-          <div className="p-4"><ReportExport report={{title:`${label} statement`,metadata:[[label,parties.find(p=>p.id===partyId)?.business_name||parties.find(p=>p.id===partyId)?.name||partyId],...documentPeriodMetadata(period)],notes:['Invoices / bills exclude drafts and cancellations. Payments include posted payments only.',...(undatedMessage?[undatedMessage]:[])],sections:[{title:'Transactions',columns:['Date','Reference','Description',...['Charge','Payment','Running balance'].map(label=>({label,type:'money'}))],rows:exportRows,totals:[['','','Closing balance','','',closing]]}]}}/></div>
+          <div className="p-4"><ReportExport disabled={exportDisabled} report={{period,workbookSections:partyStatementSections(rows,opening,closing),title:`${label} statement`,metadata:[[label,parties.find(p=>p.id===partyId)?.business_name||parties.find(p=>p.id===partyId)?.name||partyId],...documentPeriodMetadata(period)],notes:['Invoices / bills exclude drafts and cancellations. Payments include posted payments only.',...(undatedMessage?[undatedMessage]:[])],sections:[{title:'Transactions',columns:['Date','Reference','Description',...['Charge','Payment','Running balance'].map(label=>({label,type:'money'}))],rows:exportRows,totals:[['','','Closing balance','','',closing]]}]}}/></div>
           <div className="max-w-full overflow-x-auto"><table className="w-full text-sm">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-left text-slate-500">

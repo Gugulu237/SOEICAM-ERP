@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Search, ChevronLeft, ChevronRight } from "lucide-react";
 
-export default function DataTable({ columns, data, searchFields = [], pageSize = 15, onRowClick, mobileRow, emptyMessage = ui("No records found"), stateKey, defaultSort, exportTitle, exportColumns, exportMetadata = [], exportNotes = [], exportDisabled = false }) {
+export default function DataTable({ columns, data, searchFields = [], pageSize = 15, onRowClick, mobileRow, emptyMessage = ui("No records found"), stateKey, defaultSort, exportTitle, exportColumns, exportMetadata = [], exportNotes = [], exportDisabled = false, exportPeriod, workbookSections }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
   const phone = usePhoneLayout();
 
@@ -55,7 +55,10 @@ export default function DataTable({ columns, data, searchFields = [], pageSize =
           <Input aria-label={ui("Search records")} placeholder={ui("Search...")} value={search} onChange={e => setSearch(e.target.value)} className="h-11 bg-white pl-9 sm:h-9" />
         </div>
       )}
-      {exportTitle && <div className="mb-3"><ReportExport disabled={exportDisabled} getReport={() => tableReport(exportTitle, exportColumns || columns, filtered, [...exportMetadata, ["Search", search || "All records"], ["Sort", sortCol ? `${sortCol} (${sortDir})` : "Default"], ["Records", filtered.length]], exportNotes)} /></div>}
+      {exportTitle && <div className="mb-3"><ReportExport disabled={exportDisabled} getReport={() => ({
+        ...tableReport(exportTitle, exportColumns || columns, filtered, [...exportMetadata, ["Search", search || "All records"], ["Sort", sortCol ? `${sortCol} (${sortDir})` : "Default"], ["Records", filtered.length]], exportNotes),
+        ...(exportPeriod && {period:exportPeriod}), ...(workbookSections && {workbookSections:workbookSections(filtered)}),
+      })} /></div>}
       {phone ? <div data-phone-records className="space-y-3">
         {columns.some(col => col.sortable !== false && col.label) && <div className="flex min-w-0 items-center gap-2"><select aria-label={ui('Sort records')} value={sortCol || ''} className="h-11 min-w-0 flex-1 rounded-lg border bg-white px-3 text-sm" onChange={event => setView(previous => ({ ...previous, sortCol: event.target.value || null, page: 0 }))}><option value="">{ui('Default order')}</option>{columns.filter(col => col.sortable !== false && col.label).map(col => <option key={col.key} value={col.key}>{col.label}</option>)}</select><Button variant="outline" disabled={!sortCol} aria-label={ui('Reverse sort order')} onClick={() => setView(previous => ({ ...previous, sortDir: previous.sortDir === 'asc' ? 'desc' : 'asc' }))}>{sortDir === 'asc' ? '↑' : '↓'}</Button></div>}
         {!paged.length && <p className="rounded-xl border bg-white p-6 text-center text-sm text-slate-500">{search?ui("No matching records. Clear your search to see all records."):emptyMessage}{search&&<Button variant="outline" className="ml-2 mt-2" onClick={()=>setSearch('')}>{ui("Clear search")}</Button>}</p>}

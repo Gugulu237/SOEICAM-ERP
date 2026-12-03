@@ -21,6 +21,7 @@ export default function ExpenseRegister({initialOpen=false}) {
 
   const navigate = useNavigate();
   const [accounts, setAccounts] = useState([]);
+  const [periodValid,setPeriodValid] = useState(true);
   const [filters, setFilters] = useState({ preset: "month", ...presetRange("month"), category: "all", accountId: "all", search: "" });
   const [search, setSearch] = useState(filters.search);
   const sequence = useRef(0);
@@ -111,7 +112,7 @@ export default function ExpenseRegister({initialOpen=false}) {
 
   return (
     <div>
-      <ExpenseFilterBar filters={filters} onChange={setFilters} accounts={accounts} />
+      <ExpenseFilterBar filters={filters} onChange={setFilters} accounts={accounts} onValidityChange={setPeriodValid} />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <p className="text-xs uppercase tracking-wide text-slate-500">{ui("Total Spent")}</p>
@@ -130,7 +131,7 @@ export default function ExpenseRegister({initialOpen=false}) {
         </div>
       </div>
 
-      <div className="mb-4"><ReportExport disabled={loading || Boolean(error) || search !== filters.search} getReport={()=>expenseReportDocument(query,filters)}/></div>
+      <div className="mb-4"><ReportExport disabled={!periodValid || loading || Boolean(error) || search !== filters.search} getReport={()=>expenseReportDocument(query,filters)}/></div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <p className="text-xs text-slate-500 flex items-center gap-1.5">

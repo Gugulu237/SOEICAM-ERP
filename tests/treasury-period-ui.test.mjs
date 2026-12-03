@@ -50,6 +50,10 @@ test('treasury periods filter dated transaction rows and exports while the accou
     fixture.picker.onChange({from:'2026-11-01',to:'2026-11-30'});paint();
     assert.deepEqual(ids(),['first','last']);
     assert.deepEqual(fixture.table.exportMetadata,[['From','2026-11-01'],['To','2026-11-30']]);
+    assert.deepEqual(fixture.table.exportPeriod,{from:'2026-11-01',to:'2026-11-30'});
+    assert.equal(fixture.table.workbookSections(fixture.table.data)[1].rows.length,2);
+    fixture.picker.onValidityChange(false);paint();assert.equal(fixture.table.exportDisabled,true);
+    fixture.picker.onValidityChange(true);paint();assert.equal(fixture.table.exportDisabled,false);
     assert.equal(fixture.accountReport.sections[0].totals[0].at(-1),450000);
     fixture.picker.onChange({from:'',to:'2025-12-31'});paint();
     assert.deepEqual(ids(),['older']);

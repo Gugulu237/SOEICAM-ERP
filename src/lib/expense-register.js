@@ -135,12 +135,20 @@ export async function exportExpensesCsv(query, label = "report") {
 export async function expenseReportDocument(query,filters) {
   const rows=await loadExpenseRows(query),summary=summarizeExpenses(rows);
   const report=tableReport('Operating expense report',[
-    {key:'transaction_date',label:'Date'},{key:'transaction_number',label:'Reference'},{key:'category',label:'Category'},
+    {key:'transaction_date',label:'Date',exportType:'date'},{key:'transaction_number',label:'Reference'},{key:'category',label:'Category'},
     {key:'description',label:'Description'},{key:'payee',label:'Payee'},{key:'department_name',label:'Department'},
     {key:'treasury_account_name',label:'Paid from'},{key:'expense_account_name',label:'Expense account'},
-    {key:'amount',label:'Amount',exportType:'money'},{key:'journal_id',label:'Journal'},
+    {key:'amount',label:'Amount',exportType:'money',exportValue:r=>r.amount==null?null:Number(r.amount)},{key:'journal_id',label:'Journal'},
   ],rows,Object.entries(filters));
   report.sections[0].totals=[['Total','','','','','','','',summary.total,'']];
   for(const [title,items,key] of [['By expense type',summary.categories,'category'],['By paid-from account',summary.accounts,'treasury_account_name'],['By department',summary.departments,'department_name'],['By month',summary.months,'transaction_date']]) report.sections.push({title,columns:['Group','Expense count',money('Total')],rows:items.map(r=>[r[key]||'Unassigned',r.count,r.sum_amount])});
+  report.period={from:filters.from,to:filters.to};
+  report.notes=[ui('Amounts follow the treasury payment date. Some disbursements settle prior accruals or fund advances.')];
+  const detail=report.sections[0];
+  report.workbookSections=[{title:ui('Summary'),filter:false,columns:[ui('Measure'),{label:ui('Amount'),type:'money'}],
+    rows:[[ui('Total spent'),summary.total]]},
+    {...detail,title:ui('Expense transactions'),filter:true,columns:[...detail.columns,ui('Source'),ui('Source document'),ui('Payment reference')],
+      rows:detail.rows.map((cells,i)=>[...cells,rows[i].source,rows[i].source_document_number||rows[i].source_document_id,rows[i].reference])},
+    ...report.sections.slice(1).map(section=>({...section,filter:false}))];
   return report;
 }

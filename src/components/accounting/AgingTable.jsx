@@ -17,26 +17,31 @@ const BUCKETS = [
 ];
 
 // docs: [{ party_name, due_date, balance }] — open documents only
-export default function AgingTable({ docs, title="Aging report", metadata=[], notes=[] }) {
+export default function AgingTable({ docs, title="Aging report", metadata=[], notes=[], period, exportDisabled=false }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
+  const asOf=businessDate();
   const { rows, totals } = useMemo(() => {
-    const byParty = {};
+    const byParty = new Map();
     const totals = { current: 0, d1_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0, total: 0 };
     for (const d of docs) {
-      const bucket = agingBucket(d.due_date);
-      const row = byParty[d.party_name] || (byParty[d.party_name] = { party: d.party_name, current: 0, d1_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0, total: 0 });
-      row[bucket] += d.balance;
-      row.total += d.balance;
-      totals[bucket] += d.balance;
-      totals.total += d.balance;
+      const bucket = agingBucket(d.due_date,asOf);
+      const row = byParty.get(d.party_name) || { party: d.party_name, current: 0, d1_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0, total: 0 };
+      byParty.set(d.party_name,row);
+      row[bucket] += Number(d.balance);
+      row.total += Number(d.balance);
+      totals[bucket] += Number(d.balance);
+      totals.total += Number(d.balance);
     }
-    return { rows: Object.values(byParty).sort((a, b) => b.total - a.total), totals };
-  }, [docs]);
+    return { rows: [...byParty.values()].sort((a, b) => b.total - a.total), totals };
+  }, [docs,asOf]);
 
+  const summary = {title,filter:false,columns:[ui('Party'),...BUCKETS.map(([,label])=>({label:ui(label),type:'money'})),{label:ui('Total'),type:'money'}],rows:rows.map(r=>[r.party,...BUCKETS.map(([key])=>r[key]),r.total]),totals:[[ui('Totals'),...BUCKETS.map(([key])=>totals[key]),totals.total]]};
+  const openDocuments = {title:ui('Open documents'),filter:true,columns:[ui('Party'),ui('Reference'),{label:ui('Document date'),type:'date'},{label:ui('Due date'),type:'date'},ui('Aging bucket'),{label:ui('Current balance'),type:'money'}],
+    rows:docs.map(d=>[d.party_name,d.reference,d.document_date,d.due_date,ui(BUCKETS.find(([key])=>key===agingBucket(d.due_date,asOf))[1]),Number(d.balance)])};
   return (
     <div className="bg-white rounded-lg border border-slate-200 overflow-x-auto">
-      <div className="p-4"><ReportExport report={{title,metadata:[['As at',businessDate()],...metadata],notes,sections:[{title,columns:['Party',...BUCKETS.map(([,label])=>({label,type:'money'})),{label:'Total',type:'money'}],rows:rows.map(r=>[r.party,...BUCKETS.map(([key])=>r[key]),r.total]),totals:[['Totals',...BUCKETS.map(([key])=>totals[key]),totals.total]]}]}}/></div>
+      <div className="p-4"><ReportExport disabled={exportDisabled} report={{title,period,workbookSections:[summary,openDocuments],metadata:[['As at',businessDate()],...metadata],notes,sections:[{title,columns:['Party',...BUCKETS.map(([,label])=>({label,type:'money'})),{label:'Total',type:'money'}],rows:rows.map(r=>[r.party,...BUCKETS.map(([key])=>r[key]),r.total]),totals:[['Totals',...BUCKETS.map(([key])=>totals[key]),totals.total]]}]}}/></div>
       <table className="w-full text-sm">
         <thead>
           <tr className="bg-slate-50 border-b border-slate-200 text-left text-slate-500">
