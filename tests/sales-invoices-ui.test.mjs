@@ -8,12 +8,13 @@ const require=createRequire(import.meta.url);
 
 async function ui() {
   const output=await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Workspace,{CreateInvoiceDialog} from './src/components/sales/InvoiceWorkspace.jsx';import Invoice from './src/views/SalesInvoice.jsx';export const render=(name,props)=>renderToStaticMarkup(React.createElement(name==='create'?CreateInvoiceDialog:name==='list'?Workspace:Invoice,props));`,resolveDir:process.cwd(),loader:'jsx'},bundle:true,platform:'node',format:'cjs',write:false,plugins:[{name:'invoice-ui',setup(b){
-    b.onResolve({filter:/^react$/},args=>/(InvoiceWorkspace|SalesInvoice)\.jsx$/.test(args.importer)?{path:args.importer.endsWith('SalesInvoice.jsx')?'detail':'create',namespace:'hooks'}:undefined);
+    b.onResolve({filter:/^react$/},args=>/(InvoiceWorkspace|SalesInvoice|SaleSlipPhotos)\.jsx$/.test(args.importer)?{path:args.importer.split(/[\\/]/).at(-1),namespace:'hooks'}:undefined);
     b.onLoad({filter:/.*/,namespace:'hooks'},({path:key})=>({contents:`import React from ${JSON.stringify(require.resolve('react'))};export default React;export const useState=v=>globalThis.__invoiceUI.state(${JSON.stringify(key)},v);export const useEffect=(fn,deps)=>globalThis.__invoiceUI.effect(${JSON.stringify(key)},fn,deps);export const useMemo=fn=>fn();`,resolveDir:process.cwd()}));
     const mocks={
+      '@/components/field/ReceiptUploader':'export default props=>{globalThis.__invoiceUI.slip=props;return null;};',
       '@/hooks/usePhoneLayout':'export const usePhoneLayout=()=>!!globalThis.__invoiceUI.phone;',
       '@/components/shared/DataTable':"import React from 'react';export default function Table(props){return React.createElement('div',null,props.data.map(row=>React.createElement('div',{key:row.id},row.invoice_number,props.columns.find(c=>c.key==='customize')?.render(null,row))));}",
-      '@/api/erpClient':`export const erp={customers:{invoiceDetail:(...args)=>globalThis.__invoiceUI.customerInvoice(...args)},functions:{invoke:async(name,body)=>({data:await globalThis.__invoiceUI.request(body)})}};`,
+      '@/api/erpClient':`export const erp={integrations:{Core:{CreateFileSignedUrl:args=>globalThis.__invoiceUI.sign(args)}},customers:{invoiceDetail:(...args)=>globalThis.__invoiceUI.customerInvoice(...args)},functions:{invoke:async(name,body)=>({data:await globalThis.__invoiceUI.request(body)})}};`,
       '@/lib/router':`const navigate=path=>globalThis.__invoiceUI.navigation.push(path);export const useNavigate=()=>navigate;export const useParams=()=>globalThis.__invoiceUI.params||({id:'invoice-1'});export const useSearchParams=()=>[new URLSearchParams(globalThis.__invoiceUI.query||''),next=>{globalThis.__invoiceUI.query=next.toString();}];`,
       '@/hooks/useMenuBack':`export const useMenuBack=path=>()=>globalThis.__invoiceUI.navigation.push(path);`,
       '@/hooks/useCurrentUser':'export const useCurrentUser=()=>globalThis.__invoiceUI.session||({isAdmin:true,role:"admin"});',
@@ -32,11 +33,57 @@ const options=invoiceDefaults({business_name:'Client',email:'client@example.test
 const preview={options,invoiceDate:'2026-10-18',dueDate:'2026-11-18',source:{total:1000,payment_type:'credit'},lines:[{product_name:'YOLA',quantity:2,unit:'ea',unit_price:500,total:1000}]};
 const saved={invoice:{id:'invoice-1',invoice_number:'INV-1',customer_name:'Client',customer_id:'customer',payment_type:'credit',invoice_date:'2026-10-18',due_date:'2026-11-18',status:'posted',total:1000,subtotal:1000,tax_total:0,customer_balance:1000},company:{company_name:'SOEICAM',tax_id:'T',registration_number:'R'},lines:preview.lines,options,revision:3};
 
+test('desktop and phone invoice reviews sign the selected sales slip on demand and can retry a failed read',async()=>{
+  const render=await ui();
+  for(const phone of [false,true]){
+    const state=hookRuntime(),calls=[];
+    globalThis.__invoiceUI=state;
+    state.phone=phone;
+    state.request=async()=>({...structuredClone(saved),sale_slip_photos:['private/one','private/two']});
+    state.sign=async args=>{calls.push(args);if(calls.length===1)throw Error('Unavailable');return {signed_url:'/signed-second-slip'};};
+    const draw=()=>{state.beforeRender();return render('detail');};
+    try{
+      draw();await state.flush();
+      const idle=draw();
+      assert.equal(calls.length,0);
+      assert.doesNotMatch(idle,/private\/one|private\/two|signed-second-slip/);
+      state.buttons.find(b=>b.label==='View sales slip (2/2)').onClick();
+      assert.match(draw(),/Opening sales slip/);await state.flush();
+      assert.match(draw(),/could not be opened/);
+      state.buttons.find(b=>b.label==='Retry').onClick();draw();await state.flush();
+      assert.match(draw(),/src="\/signed-second-slip"/);
+      assert.deepEqual(calls,Array(2).fill({file_uri:'private/two',expires_in:900}));
+    }finally{state.cleanup();delete globalThis.__invoiceUI;}
+  }
+});
+
 test('invoice form keeps client terms after failure and retries the same source, then opens the saved document',async()=>{
   const render=await ui(),state=hookRuntime(),calls=[];globalThis.__invoiceUI=state;let fail=true;state.request=async body=>{calls.push(body);if(body.action==='invoiceSource')return structuredClone(preview);if(fail)throw Error('Fixture connection failed');return structuredClone(saved);};
   const props={open:true,onOpenChange:()=>{},data:{sources:[source],customers:[{id:'customer',business_name:'Client'}]},initialKey:'order:order-1'};
   const draw=()=>{state.beforeRender();return render('create',props);};
-  try{draw();await state.flush();draw();await state.flush();draw();state.editor.setOptions({...options,terms:'30 days agreed'});state.editor.setSaveDefaults(true);draw();await state.buttons.find(b=>b.label==='Issue invoice').onClick();const failed=draw();assert.match(failed,/Fixture connection failed/);assert.equal(state.editor.options.terms,'30 days agreed');fail=false;await state.buttons.find(b=>b.label==='Issue invoice').onClick();draw();const submits=calls.filter(c=>c.action==='createSalesInvoice');assert.equal(submits.length,2);assert.deepEqual(submits[0],submits[1]);assert.equal(submits[1].saveCustomerDefaults,true);assert.deepEqual(state.navigation,['/sales/invoices/invoice-1']);}finally{state.cleanup();delete globalThis.__invoiceUI;}
+  try{draw();await state.flush();draw();await state.flush();draw();
+    const issue=()=>state.buttons.find(b=>b.label==='Issue invoice');
+    assert.equal(issue().disabled,true);await issue().onClick();assert.equal(calls.filter(c=>c.action==='createSalesInvoice').length,0);
+    assert.equal(state.slip.purpose,'sale-slip');state.slip.onChange(['private/order-slip']);draw();
+    state.editor.setOptions({...options,terms:'30 days agreed'});state.editor.setSaveDefaults(true);draw();await state.buttons.find(b=>b.label==='Issue invoice').onClick();const failed=draw();assert.match(failed,/Fixture connection failed/);assert.equal(state.editor.options.terms,'30 days agreed');fail=false;await state.buttons.find(b=>b.label==='Issue invoice').onClick();draw();const submits=calls.filter(c=>c.action==='createSalesInvoice');assert.equal(submits.length,2);assert.deepEqual(submits[0],submits[1]);assert.equal(submits[1].saveCustomerDefaults,true);assert.deepEqual(submits[1].receiptFileUris,['private/order-slip']);assert.deepEqual(state.navigation,['/sales/invoices/invoice-1']);}finally{state.cleanup();delete globalThis.__invoiceUI;}
+});
+
+for (const type of ['order','field']) test(type+' conversion respects evidence already recorded for its source',async()=>{
+  const render=await ui(),state=hookRuntime(),calls=[];
+  globalThis.__invoiceUI=state;
+  const original=['private/original'];
+  const sourcePreview={...preview,source:{...preview.source,receipt_file_uris:type==='order'?original:[]}};
+  state.request=async body=>{calls.push(body);return body.action==='invoiceSource'?sourcePreview:saved;};
+  const props={open:true,onOpenChange:()=>{},initialKey:type+':'+source.id,data:{sources:[{...source,type}],customers:[{id:'customer',business_name:'Client'}]}};
+  const draw=()=>{state.beforeRender();return render('create',props);};
+  try {
+    draw();await state.flush();draw();await state.flush();draw();
+    if(type==='order')assert.deepEqual(state.slip.fileUris,original);
+    else assert.equal(state.slip,undefined);
+    const issue=state.buttons.find(button=>button.label==='Issue invoice');
+    assert.equal(Boolean(issue.disabled),false);await issue.onClick();
+    assert.deepEqual(calls.at(-1).receiptFileUris,type==='order'?original:undefined);
+  } finally {state.cleanup();delete globalThis.__invoiceUI;}
 });
 
 test('invoice customization disables sharing an unsaved preview and submits revision plus terms without financial changes',async()=>{

@@ -1,3 +1,4 @@
+import {fixtureSaleSlip} from './helpers/sale-slip.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -35,7 +36,7 @@ async function setup(db,{mixed=false}={}){
  const order=await s.SalesOrder.create({order_number:'SO-FIXTURE',customer_id:'customer-a',customer_name:'Customer A',warehouse_id:'factory',order_date:date,payment_type:'credit',status:'draft',subtotal:mixed?1500:1000,tax_total:0,total:mixed?1500:1000,sales_supply_recorded_by:'seller-user'});
  await s.SalesOrderLine.create({order_id:order.id,product_id:'product-a',product_name:'Fixture yogurt',quantity:2,unit:'ea',unit_price:500,tax_rate:0,tax_amount:0,total:1000});
  if(mixed)await s.SalesOrderLine.create({order_id:order.id,product_id:otherProduct.id,product_name:otherProduct.name,quantity:1,unit:'ea',unit_price:500,tax_rate:0,tax_amount:0,total:500});
- const document=await invoiceAction(f.client,gm,{action:'createSalesInvoice',sourceType:'order',sourceId:order.id,invoiceDate:date,dueDate:date,options:invoiceDefaults({business_name:'Customer A'})});
+ const document=await invoiceAction(f.client,gm,{action:'createSalesInvoice',sourceType:'order',sourceId:order.id,receiptFileUris:fixtureSaleSlip(gm.id),invoiceDate:date,dueDate:date,options:invoiceDefaults({business_name:'Customer A'})});
  const invoice=await s.Invoice.get(document.invoice.id),line=(await s.InvoiceLine.filter({invoice_id:invoice.id})).find(row=>row.product_id==='product-a'),original=await s.JournalEntry.get(invoice.journal_id),issue=(await s.StockMovement.filter({document_type:'SalesOrder',document_id:order.id})).find(row=>row.product_id==='product-a');
  const inputs=async()=>({invoice:await s.Invoice.get(invoice.id),order:await s.SalesOrder.get(order.id),journal:await s.JournalEntry.get(original.id),invoiceLines:await s.InvoiceLine.filter({invoice_id:invoice.id}),issues:await s.StockMovement.filter({document_type:'SalesOrder',document_id:order.id}),originalLines:await s.JournalLine.filter({journal_id:original.id}),accounts:await s.Account.list()});
  return {...f,s,opening,gain,openingJournal,openingReclassification,openingMovement,openingAuditId,order,invoice,line,original,issue,inputs};

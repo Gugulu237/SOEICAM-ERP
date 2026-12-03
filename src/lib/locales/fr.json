@@ -1,4 +1,8 @@
 {
+  "View sales slip": "Voir le reçu de vente",
+  "Opening sales slip…": "Ouverture du reçu de vente…",
+  "Open full-size photo": "Ouvrir la photo en taille réelle",
+  "This slip could not be opened with your account.": "Impossible d’ouvrir ce reçu de vente avec votre compte.",
   "Enter a whole quantity from 1 to {0}.": "Saisissez une quantité entière de 1 à {0}.",
   "Enter whole quantities for individually counted finished goods.": "Indiquez des quantités entières pour les produits finis comptés à l’unité.",
   "Accounting can record only company-stock giveaways under your own profile.": "En comptabilité, vous pouvez uniquement enregistrer sous votre propre profil des dégustations prélevées sur le stock de l’entreprise.",

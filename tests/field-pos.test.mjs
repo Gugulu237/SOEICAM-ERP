@@ -86,7 +86,7 @@ test('partial cash, credit and receipt requirements are checked without changing
   for (const amount_collected of [-1, 2000.01, 'invalid']) assert.notEqual(validateSale({ ...valid, amount_collected }, [product]), '');
   assert.notEqual(validateSale(valid, [product], { submit: true }), '');
   assert.notEqual(validateSale({ ...valid, receipt_reference: 'R-TEST' }, [product], { submit: true }), '');
-  const ready = { ...valid, receipt_reference: 'R-TEST', receipt_file_uris: ['private/receipt.jpg'] };
+  const ready = { ...valid, receipt_file_uris: ['private/receipt.jpg'] };
   for (const amount_collected of ['', null, undefined, 0]) assert.notEqual(validateSale({ ...ready, amount_collected }, [product], { submit: true }), '',
     'cash submission must explicitly report a positive collected amount');
   for (const amount_collected of [1200, 2000]) assert.equal(validateSale({ ...ready, amount_collected }, [product], { submit: true }), '');

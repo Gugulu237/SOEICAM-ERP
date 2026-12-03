@@ -1,0 +1,42 @@
+name: Sales slip photos and invoice posting
+on:
+  pull_request:
+    paths:
+      - 'src/components/field/ReceiptUploader.jsx'
+      - 'src/components/sales/**'
+      - 'src/views/*Sale*.jsx'
+      - 'src/api/erpClient.js'
+      - 'src/app/api/files/**'
+      - 'src/app/api/customers/**/invoices/**'
+      - 'src/server/**'
+      - 'src/lib/field-*.js'
+      - 'tests/*slip*.test.mjs'
+      - 'tests/helpers/sale-slip.mjs'
+      - 'tests/receipt-photos.test.mjs'
+      - 'package*.json'
+      - '.github/workflows/sale-slip-checks.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Verify uploads, posting, access and private receipt review
+        run: >-
+          node --test --test-concurrency=2 tests/*slip*.test.mjs tests/receipt-photos.test.mjs
+          tests/commercial-supply*.test.mjs tests/centralized-profile-sales.test.mjs
+          tests/employee-custody-sales.test.mjs tests/sales-invoices*.test.mjs tests/customer-invoice-print.test.mjs
+          tests/sales-supply-order*.test.mjs tests/field-pos.test.mjs tests/field-sale-cost-proof.test.mjs
+      - name: Build application
+        run: npm run build

@@ -1,4 +1,5 @@
 import {eligibleStockRecipient,STOCK_RECIPIENT_ROLES} from './employee-custody.js';
+import {saleSlipPhotos,sameSaleSlipPhotos,SALE_SLIP_POLICY} from './sale-slip.js';
 import {splitIncludedVat,STANDARD_VAT_RATE} from '../../lib/sale-vat.js';
 import {FEATURE_AUTHORITY,principalRole} from './roles.js';
 import {isOpeningRecord} from '../../lib/opening-records.js';
@@ -16,6 +17,7 @@ import {centralizedInventoryPolicy,assertCentralInventory} from './centralized-i
 import {cashDestinationId,cashSaleDestination,cashSaleOptions,recordCashSaleReceipt} from './sale-treasury.js';
 import {INVOICE_VAT_CORRECTION_TYPE,verifyInvoiceVatCorrection} from './invoice-vat-correction-evidence.js';
 import {invoiceVatLineTaxes} from './invoice-vat-document-lines.js';
+import {canReviewSaleSlip} from './sale-slip-evidence.js';
 
 export const CASHIER_INVOICE_ACTIONS=['invoiceWorkspace','invoiceDetail','customizeSalesInvoice'];
 export const INVOICE_ACTIONS = ['invoiceWorkspace','invoiceDetail','invoiceSource','createSalesInvoice','customizeSalesInvoice','saveInvoiceCompany'];
@@ -95,7 +97,17 @@ async function invoiceVatDocument(stores,invoice,invoiceLines,originalJournal) {
     return {taxes,subtotal:Number(marker.subtotal),taxTotal:Number(marker.tax_total),reference:{number:'VAT-'+invoice.invoice_number,issued_date:marker.recorded_at.slice(0,10),accounting_date:marker.date,journal_number:journal.journal_number}};
   }catch{throw reconcile();}
 }
-export async function loadInvoiceDocument(stores,id,invoice=undefined,{original=false}={}) {
+function reviewableSaleSlips(source, reviewer, invoice) {
+  const photos = source?.receipt_file_uris;
+  if (!reviewer || !Array.isArray(photos) || !photos.length) return;
+  if (!canReviewSaleSlip(reviewer.user, reviewer.employee, {
+    recordedBy: source.sales_supply_recorded_by || source.recorded_by || invoice?.recorded_by,
+    employeeId: source.salesperson_id || source.commercial_id || invoice?.salesperson_id,
+  })) return;
+  return photos.filter(uri => typeof uri === 'string' && uri.startsWith('private/'));
+}
+
+export async function loadInvoiceDocument(stores,id,invoice=undefined,{original=false,reviewer}={}) {
   invoice??=await stores.Invoice.get(id);
   if(!invoice||invoice.id!==id)throw Error('Invoice not found.');
   const [lines,settings,customer,journal]=await Promise.all([readRecords(stores.InvoiceLine,{invoice_id:id}),readRecords(stores.CompanySettings),stores.Customer.get(invoice.customer_id),invoice.journal_id?stores.JournalEntry.get(invoice.journal_id):null]);
@@ -115,6 +127,7 @@ export async function loadInvoiceDocument(stores,id,invoice=undefined,{original=
   // Do not expose another customer's receipt if a historical link is corrupt.
   if(!source&&invoice.sales_order_id)source=await stores.SalesOrder.get(invoice.sales_order_id);
   if(source&&(source.customer_id!==invoice.customer_id||source.invoice_id&&source.invoice_id!==invoice.id))throw Error('The linked source sale needs reconciliation before viewing its receipt details.');
+  const sourceProof = reviewableSaleSlips(source, reviewer, invoice);
   const receipt={recorded_at:saleReadMetadata(invoice).recorded_at,receipt_reference:invoice.receipt_reference||source?.receipt_reference||'',salesperson_name:invoice.salesperson_name||source?.salesperson_name||source?.commercial_name||'',recorded_by_name:invoice.recorded_by_name||source?.recorded_by_name||source?.sales_supply_recorded_by_name||''};
   const replacements=Array.isArray(source?.stock_replacements)?source.stock_replacements.map(row=>pick(row,'product_id product_name quantity unit reason expiry_date lot_number')):undefined;
   const [productRows,correction]=await Promise.all([
@@ -127,6 +140,7 @@ export async function loadInvoiceDocument(stores,id,invoice=undefined,{original=
   const accountingVerified=journal?.status==='posted' && !journal.reversed_by_journal && journal.source_document_id===(invoice.field_sale_id || invoice.id) && journal.source_document_type===(invoice.field_sale_id?'FieldSale':'Invoice');
   return {
     replacements,
+    ...(sourceProof?.length ? {sale_slip_photos: sourceProof} : {}),
     invoice:{...receipt,...pick(invoice,'id sale_reversal price_includes_vat invoice_number customer_id customer_name location_name bill_to_location_name invoice_date due_date payment_type status subtotal tax_total total amount_paid balance sales_order_id field_sale_id source_number'),...(correction?{subtotal:correction.subtotal,tax_total:correction.taxTotal}:{}),customer_balance:customerBalance,customer_paid:customerPaid},
     lines:lines.map(line=>({...pick(line,'id product_id product_name quantity unit unit_price discount_amount tax_rate tax_amount total price_includes_vat'),...(correction?{tax_rate:STANDARD_VAT_RATE,tax_amount:correction.taxes.get(line.id)}:{}),image_url:saleProductMetadata(line,products.get(line.product_id)).image_url})),
     company,options,accounting_verified:Boolean(accountingVerified),has_letterhead_snapshot:Boolean(invoice.invoice_document?.company),revision:Number(invoice.document_revision || 0),customer_defaults:customer?.invoice_defaults || null,
@@ -180,7 +194,7 @@ export async function invoiceAction(client,user,body,{ownIssuedStock=false}={}) 
   else client.auth.assertModule?.(CASHIER_INVOICE_ACTIONS.includes(body.action)&&['accounting','cashier'].includes(feature)?feature:role==='cashier'?'cashier':'sales');
   const svc=client.asServiceRole,s=svc.entities;
   if(body.action==='invoiceWorkspace')return workspace(s,feature&&feature!=='sales'?'cashier':role);
-  if(body.action==='invoiceDetail')return loadInvoiceDocument(s,body.invoiceId,undefined,{original:body.version==='original'});
+  if(body.action==='invoiceDetail')return loadInvoiceDocument(s,body.invoiceId,undefined,{original:body.version==='original',reviewer:{user,employee}});
   if(body.action==='invoiceSource') {
     if(!['order','field'].includes(body.sourceType))throw Error('Choose an invoice source.');
     const source=await s[body.sourceType==='order'?'SalesOrder':'FieldSale'].get(body.sourceId);if(!source)throw Error('Source sale not found.');if(source.supply_kind==='exchange')throw Error('An exchange has no sales invoice. Open its replacement records.');if(source.sale_reversal)throw Error('This sale was reversed. Record a new sale for the corrected transaction.');
@@ -192,7 +206,7 @@ export async function invoiceAction(client,user,body,{ownIssuedStock=false}={}) 
     const cashOptions=body.sourceType==='order'&&source.payment_type==='cash'?await cashSaleOptions(s):{};
     const quote=body.sourceType==='order'?orderInvoiceQuote(source,lines):null;
     return {...cashOptions,options,invoiceDate,dueDate:body.sourceType==='field'&&source.due_date?source.due_date:addDays(invoiceDate,terms),company,
-      source:{...pick(source,'id price_includes_vat customer_id customer_name total subtotal tax_total payment_type dispatch_id warehouse_name'),...(quote?{price_includes_vat:quote.priceIncludesVat,subtotal:quote.subtotal,tax_total:quote.tax}:{})},
+      source:{...pick(source,'id price_includes_vat customer_id customer_name total subtotal tax_total payment_type dispatch_id warehouse_name'),...(quote?{price_includes_vat:quote.priceIncludesVat,subtotal:quote.subtotal,tax_total:quote.tax,receipt_file_uris:reviewableSaleSlips(source,{user,employee})||[]}:{})},
       lines:quote?.lines||fieldInvoiceLines(source,lines),
     };
   }
@@ -216,7 +230,7 @@ export async function invoiceAction(client,user,body,{ownIssuedStock=false}={}) 
     if(invoice.field_sale_id)await s.FieldSale.update(invoice.field_sale_id,{due_date:due});
     if(body.saveCustomerDefaults)await saveClientDefaults(s,invoice.customer_id,options);
     await audit(svc,{action:'customize_invoice',module:'sales',entityType:'Invoice',entityId:invoice.id,userId:user.id,description:'Updated presentation and terms for '+invoice.invoice_number});
-    return loadInvoiceDocument(s,invoice.id);
+    return loadInvoiceDocument(s,invoice.id,undefined,{reviewer:{user,employee}});
   }
   if(body.action!=='createSalesInvoice')throw Error('Unknown invoice action.');
   if(!['order','field'].includes(body.sourceType) || !body.sourceId)throw Error('Choose an existing order or posted Commercial supply.');
@@ -227,6 +241,8 @@ export async function invoiceAction(client,user,body,{ownIssuedStock=false}={}) 
   const previous=(await readRecords(s.Invoice,{[sourceField]:body.sourceId})).find(i=>issued(i)||i.sale_reversal);
   if(previous){
     if(depositTo&&depositTo!==previous.cash_sale_settlement?.treasury_account_id)throw Error('This invoice was already issued. Review its recorded payment before making any correction.');
+    if(body.receiptFileUris?.length && !sameSaleSlipPhotos(body.receiptFileUris,previous.receipt_file_uris))
+      throw Error('This invoice already has its original sales evidence. Open the recorded invoice.');
     return {...await loadInvoiceDocument(s,previous.id),reused:true};
   }
   const source=await s[body.sourceType==='order'?'SalesOrder':'FieldSale'].get(body.sourceId);if(!source)throw Error('Source sale not found.');if(source.supply_kind==='exchange')throw Error('An exchange has no sales invoice. Open its replacement records.');if(source.sale_reversal)throw Error('This sale was reversed. Record a new sale for the corrected transaction.');
@@ -240,12 +256,17 @@ export async function invoiceAction(client,user,body,{ownIssuedStock=false}={}) 
   const invoiceDate=dateOf(body.invoiceDate),sourceDate=source.order_date || source.transaction_date,due=dateOf(body.dueDate);
   if(invoiceDate>today() || invoiceDate<sourceDate || due<invoiceDate)throw Error('Choose an invoice date from the sale date through today, and a due date on or after it.');
   const destination=body.sourceType==='order'&&source.payment_type==='cash'?await cashSaleDestination(s,depositTo):null;
+  const photos=body.sourceType==='order'?saleSlipPhotos(body.receiptFileUris??source.receipt_file_uris):source.receipt_file_uris;
+  if(body.sourceType==='field' && body.receiptFileUris?.length && !sameSaleSlipPhotos(body.receiptFileUris,photos))
+    throw Error('This invoice uses the receipt photos from the recorded field sale.');
   const company=invoiceCompany((await readRecords(s.CompanySettings))[0]);if(!company.company_name)throw Error('Set up the company letterhead before issuing invoices.');
   const billTo=await billing(s,source,customer,options),number=await uniqueNumber(svc);
   let invoice,lines;
   const base={receipt_reference:source.receipt_reference||'',price_includes_vat:source.price_includes_vat===true,invoice_number:number,customer_id:customer.id,customer_name:customer.business_name,location_id:source.location_id || '',location_name:source.location_name || '',billing_mode:billTo.billing_mode,bill_to_location_id:billTo.bill_to_location_id,bill_to_location_name:billTo.bill_to_location_name,invoice_date:invoiceDate,due_date:due,invoice_document:{company,options},document_revision:1,document_created_by:user.id,source_number:source.order_number || source.sale_number,
     ...(body.sourceType==='order'?{sales_supply_acquisition_agent_id:Object.hasOwn(source,'sales_supply_acquisition_agent_id')?source.sales_supply_acquisition_agent_id:customer.acquired_by_id||customer.registered_employee_id||'',sales_supply_registration_user_id:Object.hasOwn(source,'sales_supply_registration_user_id')?source.sales_supply_registration_user_id:customer.registered_by_id||'',...(source.sales_supply_centralized_inventory?{sales_supply_centralized_inventory:source.sales_supply_centralized_inventory}:{})}:{})};
   if(body.sourceType==='field') {
+    if(Array.isArray(photos)&&photos.length)base.receipt_file_uris=photos;
+    if(source.sale_slip_policy===SALE_SLIP_POLICY)base.sale_slip_policy=SALE_SLIP_POLICY;
     if(source.status!=='approved_posted')throw Error('Generate a supply invoice only after the sale is posted.');
     await sourceJournal(s,source,'FieldSale');
     const sourceLines=await readRecords(s.FieldSaleLine,{field_sale_id:source.id});
@@ -271,6 +292,9 @@ export async function invoiceAction(client,user,body,{ownIssuedStock=false}={}) 
     if(sourceContext.dispatch_id)await assertRunSupplyStock(svc,sourceContext,lines,invoiceDate);
     const cash=source.payment_type==='cash';
     const sellerId=source.sales_supply_recorded_at?source.salesperson_id:sourceContext.salesperson_id||source.salesperson_id||'',sellerName=source.sales_supply_recorded_at?source.salesperson_name:sourceContext.salesperson_name||source.salesperson_name||'';
+    const originalOwnerId=sameSaleSlipPhotos(photos,source.receipt_file_uris) && (source.sales_supply_recorded_by || source.recorded_by);
+    base.receipt_file_uris=await client.claimSaleSlipPhotos(photos,{sourceType:'SalesOrder',sourceId:source.id,employeeId:sellerId,...(originalOwnerId && {originalOwnerId})});
+    base.sale_slip_policy=SALE_SLIP_POLICY;
     invoice=await s.Invoice.create({...base,price_includes_vat:quote.priceIncludesVat,sales_order_id:source.id,accounting_source:'sales_order',subtotal,tax_total:tax,total,amount_paid:0,balance:total,status:'posted',payment_type:cash?'cash':'credit',cash_deposited:false,warehouse_id:sourceContext.stock_warehouse_id,dispatch_id:sourceContext.dispatch_id,salesperson_id:sellerId,salesperson_name:sellerName,stock_holder_id:sourceContext.salesperson_id||'',stock_holder_name:sourceContext.salesperson_name||'',recorded_by:user.id});
     let cogs=0;
     for(const l of lines){const result=await stockIssue(svc,{productId:l.product_id,productName:l.product_name,warehouseId:sourceContext.stock_warehouse_id,warehouseIds:sourceContext.stock_warehouse_ids,quantity:l.quantity,movementType:'customer_delivery',documentType:'SalesOrder',documentId:source.id,movementDate:invoiceDate,reason:customer.business_name,saleableOnly:true,dispatchId:sourceContext.dispatch_id || undefined});l.cogs_total=result.totalValue;l.unit_cost=result.totalValue/l.quantity;cogs=round2(cogs+result.totalValue);}
@@ -287,7 +311,7 @@ export async function invoiceAction(client,user,body,{ownIssuedStock=false}={}) 
       deposited_by:user.id,deposited_at:new Date().toISOString(),
     }:{})});
     if(!cash)await s.Customer.update(customer.id,{balance:round2(Number(customer.balance || 0)+total)});
-    await s.SalesOrder.update(source.id,{status:'invoiced',invoice_id:invoice.id,amount_collected:cash?total:0,amount_due:cash?0:total,...(source.sales_supply_recorded_at?{sales_supply_journal_id:journal.id}:{}),...(sourceContext.dispatch_id?{salesperson_id:sellerId,salesperson_name:sellerName,driver_id:sourceContext.driver_id,driver_name:sourceContext.driver_name,vehicle_id:sourceContext.vehicle_id,vehicle_name:sourceContext.vehicle_name}: {})});
+    await s.SalesOrder.update(source.id,{status:'invoiced',invoice_id:invoice.id,receipt_file_uris:base.receipt_file_uris,sale_slip_policy:SALE_SLIP_POLICY,amount_collected:cash?total:0,amount_due:cash?0:total,...(source.sales_supply_recorded_at?{sales_supply_journal_id:journal.id}:{}),...(sourceContext.dispatch_id?{salesperson_id:sellerId,salesperson_name:sellerName,driver_id:sourceContext.driver_id,driver_name:sourceContext.driver_name,vehicle_id:sourceContext.vehicle_id,vehicle_name:sourceContext.vehicle_name}: {})});
   }
   if(!lines.length || lines.some(l=>!Number.isFinite(l.quantity) || l.quantity<=0 || !Number.isFinite(l.total) || !Number.isFinite(l.discount_amount) || l.discount_amount<0 || !Number.isFinite(l.unit_price) || l.unit_price<0 || l.tax_amount<0) || round2(lines.reduce((sum,l)=>sum+l.total,0))!==round2(invoice.total) || round2(lines.reduce((sum,l)=>sum+l.tax_amount,0))!==round2(invoice.tax_total))throw Error('Invoice lines do not reconcile to the source sale.');
   await s.InvoiceLine.bulkCreate(lines.map(l=>({...l,invoice_id:invoice.id})));

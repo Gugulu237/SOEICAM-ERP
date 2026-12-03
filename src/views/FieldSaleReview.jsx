@@ -16,7 +16,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import PageHeader from "@/components/shared/PageHeader";
 import StatusPill from "@/components/field/StatusPill";
 import ProposedJournal from "@/components/field/ProposedJournal";
-import ReceiptGallery from "@/components/field/ReceiptGallery";
+import SaleSlipPhotos from '@/components/sales/SaleSlipPhotos';
 import { invokeFieldOps, errorMessage, SALE_STATUS, PAYMENT_LABEL } from "@/lib/field-ops";
 import { formatXAF, formatDate, formatDateTime } from "@/lib/formatters";
 import { useToast } from "@/components/ui/use-toast";
@@ -25,6 +25,7 @@ import {ReversedSaleGuidance} from '@/components/sales/SaleCorrectionChooser';
 import {useNavigate} from '@/lib/router';
 import { Loader2 } from "lucide-react";
 import { readAll } from '@/lib/field-pos';
+import ReceiptUploader from '@/components/field/ReceiptUploader';
 
 const FILTERS = [
   { key: "queue", get label(){return ui("Awaiting review");}, statuses: ["submitted", "under_review", "posting_failed"] },
@@ -33,6 +34,11 @@ const FILTERS = [
   { key: "posted", get label(){return ui("Posted");}, statuses: ["approved_posted"] },
   { key: "draft", get label(){return ui("Drafts");}, statuses: ["draft"] },
 ];
+
+function hasSlipPhotos(photos) {
+  return Array.isArray(photos) && photos.length > 0 &&
+    photos.every(uri => typeof uri === 'string' && /^private\/.+/.test(uri));
+}
 
 export default function FieldSaleReview() {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
@@ -47,12 +53,17 @@ export default function FieldSaleReview() {
   const [selected, setSelected] = useState(null);
   const [lines, setLines] = useState([]);
   const [reason, setReason] = useState("");
+  const [approvalSlip,setApprovalSlip] = useState({saleId:'',photos:[]});
+  const [uploading,setUploading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const loadRequest = useRef(0);
 
   const active = FILTERS.find((f) => f.key === filter);
+  const additionalPhotos = approvalSlip.saleId === selected?.id ? approvalSlip.photos : [];
+  const needsPhoto = selected && selected.supply_kind !== 'exchange' && !hasSlipPhotos(selected.receipt_file_uris);
+  const canApprove = !busy && !uploading && (!needsPhoto || hasSlipPhotos(additionalPhotos));
 
   const load = async () => {
     const request = ++loadRequest.current;
@@ -68,6 +79,7 @@ export default function FieldSaleReview() {
 
   const open = async (sale) => {
     if (!sale || (commercialId && sale.commercial_id !== commercialId)) { setError(sourceMessage("This sale does not belong to the selected agent.")); return; }
+    setApprovalSlip(previous => previous.saleId === sale.id ? previous : {saleId:sale.id,photos:[]});
     setSelected(sale);
     setLines([]);
     setReason("");
@@ -82,18 +94,21 @@ export default function FieldSaleReview() {
   }, [id, commercialId]);
 
   const act = async (action, label) => {
+    if (busy || (action === 'approveSale' ? !canApprove : !reason.trim())) return;
     setBusy(true);
     try {
-      const res = await invokeFieldOps({ action, saleId: selected.id, reason: reason || undefined });
+      const res = await invokeFieldOps({ action, saleId: selected.id, reason: reason || undefined,
+        ...(action === 'approveSale' && hasSlipPhotos(additionalPhotos) ? {receiptFileUris:additionalPhotos} : {}) });
       if (action === "approveSale") {
         toast({ title: `${selected.sale_number} posted`, description: ui("Journal {0} created.", res.data.journalNumber) });
       } else {
         toast({ title: `${selected.sale_number} ${label}`, description: res.data.stockNote });
       }
+      setApprovalSlip({saleId:'',photos:[]});
       setSelected(null);
       load();
     } catch (e) {
-      toast({ title: ui("Action failed"), description: errorMessage(e), variant: "destructive" });
+      toast({ title: ui("Action failed"), description: uiMessage(errorMessage(e)), variant: "destructive" });
       if (selected) open(await erp.entities.FieldSale.get(selected.id));
     } finally {
       setBusy(false);
@@ -149,14 +164,15 @@ export default function FieldSaleReview() {
               <Row label={ui("Cash collected")} value={formatXAF(selected.amount_collected)} />
               {selected.amount_due > 0 && <Row label={ui("Outstanding")} value={formatXAF(selected.amount_due)} />}
               <Row label={ui("Cost of goods delivered")} value={formatXAF(selected.cost_of_goods)} />
-              <Row label={ui("Receipt reference")} value={selected.receipt_reference || "—"} />
+              {selected.receipt_reference && <Row label={ui("Receipt reference")} value={selected.receipt_reference} />}
               {selected.credit_override_reason && <Row label={ui("Credit override")} value={selected.credit_override_reason} />}
             </CardContent>
           </Card>
 
           <Card><CardHeader className="pb-2"><CardTitle className="text-base">{ui("Receipt evidence")}</CardTitle></CardHeader>
             <CardContent>
-              <ReceiptGallery fileUris={selected.receipt_file_uris} />
+              <SaleSlipPhotos fileUris={selected.receipt_file_uris} />
+              {!hasSlipPhotos(selected.receipt_file_uris) && <p className="text-sm text-muted-foreground">{ui('No receipt attached.')}</p>}
               {selected.notes && <p className="text-sm text-slate-600 mt-3">{selected.notes}</p>}
             </CardContent>
           </Card>
@@ -170,16 +186,21 @@ export default function FieldSaleReview() {
 
         {["submitted", "under_review", "posting_failed"].includes(selected.status) && (
           <Card className="mt-4"><CardContent className="pt-6 space-y-3">
+            {selected.supply_kind !== 'exchange' && <details key={selected.id} open={needsPhoto || undefined} className="rounded-xl border p-3">
+              <summary className="cursor-pointer text-sm font-medium">{ui(needsPhoto?'Attach sales slip':'Upload a clearer slip photo')}</summary>
+              <div className="mt-3"><ReceiptUploader purpose="sale-slip" fileUris={additionalPhotos}
+                onChange={photos=>setApprovalSlip({saleId:selected.id,photos})} onBusyChange={setUploading} disabled={busy}/></div>
+            </details>}
             <div>
               <Label>{ui("Reason (required to return or reject)")}</Label>
               <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder={ui("e.g. receipt unreadable")} />
             </div>
             <div className="flex flex-col sm:flex-row gap-2">
-              <Button className="flex-1" onClick={() => act("approveSale")} disabled={busy}>
+              <Button className="flex-1" onClick={() => act("approveSale")} disabled={!canApprove}>
                 {busy ? ui("Working…") : ui("Approve & post")}
               </Button>
-              <Button variant="outline" onClick={() => act("returnSale", "returned for correction")} disabled={busy || !reason}>{ui("Return for correction")}</Button>
-              <Button variant="outline" className="text-red-600" onClick={() => act("rejectSale", "rejected")} disabled={busy || !reason}>{ui("Reject")}</Button>
+              <Button variant="outline" onClick={() => act("returnSale", "returned for correction")} disabled={busy || !reason.trim()}>{ui("Return for correction")}</Button>
+              <Button variant="outline" className="text-red-600" onClick={() => act("rejectSale", "rejected")} disabled={busy || !reason.trim()}>{ui("Reject")}</Button>
             </div>
           </CardContent></Card>
         )}

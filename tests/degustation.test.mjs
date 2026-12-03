@@ -1,3 +1,4 @@
+import {fixtureSaleSlip} from './helpers/sale-slip.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
@@ -110,7 +111,7 @@ test('legacy mixed load: give at cost, sell, return unused allocation and reconc
   assert.equal((await f.s.Invoice.list()).length,0); assert.equal((await f.s.SalesOrder.list()).length,0);
   assert.equal((await f.s.Customer.get('customer-a')).balance,0);
   assert.equal(result.record.cost,undefined); assert.equal(result.record.employee_name,'Cashier');
-  const sale = { action: 'employeeRecordSupply', requestKey: crypto.randomUUID(), sourceType:'issued', dispatchId:dispatch.id, customerId:'customer-a', date, paymentType:'cash', receiptReference:'SALE-001', expectedTotal:2500, lines:[{product_id:'product-a',quantity:5,unit_price:500}] };
+  const sale = { action: 'employeeRecordSupply', requestKey: crypto.randomUUID(), sourceType:'issued', dispatchId:dispatch.id, customerId:'customer-a', date, paymentType:'cash', receiptFileUris:fixtureSaleSlip(f.actor.id), expectedTotal:2500, lines:[{product_id:'product-a',quantity:5,unit_price:500}] };
   await employeeStockAction(f.client,f.actor,sale);
   let recon = await dispatchReconciliationData(f.client.asServiceRole,await f.s.Dispatch.get(dispatch.id));
   assert.equal(recon.hasVariance,false); assert.equal(recon.rows[0].sold,5); assert.equal(recon.rows[0].degustation_given,1); assert.equal(recon.rows[0].degustation_remaining,1); assert.equal(recon.rows[0].actual,1); assert.equal(recon.totalSales,2500); assert.equal(recon.degustationCost,200);

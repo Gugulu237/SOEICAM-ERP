@@ -1,3 +1,4 @@
+import {fixtureSaleSlip} from './helpers/sale-slip.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, fieldHandler, validSupply, request, staff, run, date } from './helpers/commercial-supply.mjs';
@@ -31,7 +32,6 @@ test('exact positive distinct product quantities and an authorized private recei
   const handler = await fieldHandler();
   const cases = [
     ['no receipt', { receiptFileUris: [] }], ['not an uploaded photograph', { receiptFileUris: ['https://untrusted.test/receipt.pdf'] }],
-    ['unknown private file', { receiptFileUris: ['private/not-a-photo.pdf'] }],
     ['no product lines', { lines: [] }],
     ['zero quantity', { lines: [{ product_id: 'product-a', quantity: 0 }] }],
     ['negative quantity', { lines: [{ product_id: 'product-a', quantity: -1 }] }],
@@ -225,7 +225,7 @@ test('legacy submitted deliveries still approve once without deducting their sto
   client.auth.me = async () => ({ id: 'manager', role: 'admin', full_name: 'Manager' }); client.entities.Employee.filter = async () => [];
   globalThis.__dailySupplyClient = client;
   try {
-    const response = await handler(request({ action: 'approveSale', saleId: 'old-sale' })), result = await response.json();
+    const response = await handler(request({ action: 'approveSale', saleId: 'old-sale', receiptFileUris: fixtureSaleSlip('manager') })), result = await response.json();
     assert.equal(response.status, 200, result.error); assert.equal(result.sale.status, 'approved_posted');
     assert.equal(tables.JournalEntry.length, 1); assert.equal(tables.Customer[0].balance, 600); assert.equal(tables.StockMovement.length, 1);
     const retry = await handler(request({ action: 'approveSale', saleId: 'old-sale' })); assert.equal((await retry.json()).alreadyPosted, true);

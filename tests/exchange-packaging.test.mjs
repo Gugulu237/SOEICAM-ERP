@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {fixtureSaleSlip} from './helpers/sale-slip.mjs';
 import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
 import {fixture,functionRoute,request,date} from './helpers/cashier.mjs';
@@ -119,7 +120,7 @@ test('employee exchanges without a vehicle remain unreceived until counted reque
 });
 
 test('reversing the paid-product sale leaves separate exchange recovery and replacement cost intact',async()=>{
- const f=await setup(),result=await f.call({...f.body,paymentType:'credit',expectedTotal:500,lines:[{product_id:'product-a',quantity:1,unit_price:500,discount_pct:0}]}),before=await recovered(f.s),record=(await f.s.SpoilageRecord.list())[0];
+ const f=await setup(),result=await f.call({...f.body,receiptFileUris:fixtureSaleSlip(gm.id),paymentType:'credit',expectedTotal:500,lines:[{product_id:'product-a',quantity:1,unit_price:500,discount_pct:0}]}),before=await recovered(f.s),record=(await f.s.SpoilageRecord.list())[0];
  const input={invoiceId:result.invoiceId},preview=await saleReversalAction(f.client,gm,{action:'previewSaleReversal',...input});assert.equal(preview.can_restore_stock,true);assert.equal(preview.items[0].quantity,1);
  await saleReversalAction(f.client,gm,{action:'reverseSale',...input,reviewToken:preview.reviewToken,reason:'Customer returned purchased item',stockDisposition:'return_stock',warehouseId:'factory',confirmed:true});
  assert.deepEqual(await recovered(f.s),before);assert.equal((await f.s.StockBalance.get(record.exchange_packaging_result.source_balance_id)).quantity,0);assert.equal((await f.s.StockBalance.filter({stock_origin:'sale_reversal'}))[0].quantity,1);assert.equal((await f.s.Account.get('cogs')).balance,0);assert.equal((await f.s.Account.filter({account_number:'CUSTOMER-REPLACEMENTS'}))[0].balance,400,'fresh no-charge replacements retain their actual expense');assert.equal((await f.s.SpoilageRecord.get(record.id)).status,'replaced');

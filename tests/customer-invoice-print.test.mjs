@@ -18,12 +18,12 @@ const fixturePlugin = {
       auth: `export async function authenticateRequest(){const context=globalThis.__customerPrint.context;if(!context)throw Object.assign(Error('Please sign in.'),{status:401});return context;}
         export const apiError=error=>Response.json({error:error.message},{status:error.status||400,headers:{'Cache-Control':'private, no-store'}});`,
       db: 'export const transaction=fn=>fn();export const database=()=>{throw Error("Unexpected database call");};',
-      files: 'export const validateReceiptPhotos=()=>{},validateExpenseReceipt=()=>{};',
+      files: 'export const validateReceiptPhotos=()=>{},validateExpenseReceipt=()=>{},claimSaleSlipPhotos=()=>{throw Error("Printing must never claim a sales slip");};',
       entities: 'export const serviceEntities=new Proxy({},{get:(_,name)=>globalThis.__customerPrint.stores[name]});export const entityStore=name=>serviceEntities[name];',
       'server-only': '',
     };
     b.onResolve({filter:/^(?:@\/server\/auth|\.\/(?:auth|entities|db|files)\.js|server-only)$/}, args => {
-      if (args.path.startsWith('./') && !args.importer.includes('/src/server/')) return;
+      if (args.path.startsWith('./') && !args.importer.replaceAll('\\','/').includes('/src/server/')) return;
       const name = args.path.split('/').at(-1).replace(/\.js$/,'');
       return {path:name, namespace:'customer-invoice-fixture'};
     });
@@ -68,7 +68,7 @@ test('Customers-only staff can print their recent posted invoice and exact headq
   await setup(t);
   for (const id of ['customer-a','east']) {
     const response=await print(id,'posted-invoice');
-    assert.equal(response.status,200);
+    assert.equal(response.status,200,await response.clone().text());
     assert.match(response.headers.get('content-type'), /^text\/html/);
     assert.equal(response.headers.get('cache-control'),'private, no-store');
     const html=await response.text();
@@ -146,6 +146,35 @@ test('the recent invoice link is encoded and excluded from opening or reversed e
   assert.equal(customerInvoiceDetailPath('branch & town',row,{fromSales:true}),path+'?from=sales');
   assert.equal(customerInvoiceDetailPath('branch',{...row,opening_batch_id:'history'}),null);
   assert.equal(customerInvoiceDetailPath('branch',{...row,sale_reversal:{}}),null);
+});
+
+test('staff invoice detail exposes saved slip photos only to a reviewer and keeps them off customer documents', async t => {
+  const rows = await setup(t);
+  const invoice = rows.Invoice[0];
+  const source = {id:'slip-order', customer_id:invoice.customer_id, invoice_id:invoice.id,
+    receipt_reference:'OLD-REF-15', receipt_file_uris:['private/saved-slip']};
+  invoice.sales_order_id = source.id;
+  rows.SalesOrder.push(source);
+  const detail = async () => {
+    const response = await read('east',invoice.id);
+    assert.equal(response.status,200);
+    return response.json();
+  };
+  const customerClerk = await detail();
+  assert.equal(customerClerk.invoice.receipt_reference,'OLD-REF-15');
+  assert.doesNotMatch(JSON.stringify(customerClerk),/saved-slip|sale_slip_photos/);
+  const context = globalThis.__customerPrint.context;
+  globalThis.__customerPrint.context = {...context,role:'admin',user:{...context.user,role:'admin'}};
+  const manager = await detail();
+  assert.deepEqual(manager.sale_slip_photos,['private/saved-slip']);
+  const defaultDocument = await loadInvoiceDocument(globalThis.__customerPrint.stores,invoice.id);
+  const printed = await print('east',invoice.id);
+  assert.equal(printed.status,200);
+  for (const output of [await printed.text(), JSON.stringify(defaultDocument), invoiceHtml(manager), invoiceText(manager), invoiceEmail(manager), JSON.stringify(salesInvoiceDocument(manager))])
+    assert.doesNotMatch(output,/saved-slip|sale_slip_photos/);
+  source.receipt_file_uris = [];
+  assert.equal((await detail()).invoice.receipt_reference,'OLD-REF-15');
+  assert.equal((await detail()).sale_slip_photos,undefined);
 });
 
 test('the standard invoice keeps its original date and number with verified VAT figures, and both accounting versions remain available', async t => {

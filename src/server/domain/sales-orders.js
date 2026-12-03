@@ -7,6 +7,7 @@ import {requireStaff,round2,round3,today} from './field-ops.js';
 import {readRecords} from './commercial-workspace.js';
 import {salesStockSource,salesSourceProducts} from './sales-stock-source.js';
 import {invoiceAction} from './sales-invoices.js';
+import {saleSlipPhotos} from './sale-slip.js';
 import {invoiceCompany,invoiceDefaults} from '../../lib/invoice-documents.js';
 import {finishedProduct,periodDates} from './commercial-rules.js';
 import {FACTORY_SALES_LOCATION_TYPES,companySalesWarehouse} from '../../lib/sales-stock.js';
@@ -99,6 +100,8 @@ export async function salesOrderAction(client,user,body,{ownIssuedStock=false}={
   if(body.stockReplacements!=null)input.stockReplacements=body.stockReplacements;
   if(body.originalInvoiceId)input.originalInvoiceId=text(body.originalInvoiceId,200);
   if(body.replacementsDeclared!=null)input.replacementsDeclared=body.replacementsDeclared;
+  if(body.receiptFileUris!=null && (!Array.isArray(body.receiptFileUris)||body.receiptFileUris.length))
+    input.receiptFileUris=[...saleSlipPhotos(body.receiptFileUris)].sort();
   if(body.receiptReference!=null){if(typeof body.receiptReference!=='string'||body.receiptReference.length>200||/[\x00-\x1f\x7f]/.test(body.receiptReference))throw Error('Enter a receipt reference of at most 200 characters.');input.receiptReference=body.receiptReference.trim();}
   const requestId='SSO-'+hash([user.id,body.requestKey]).slice(0,40),payload=hash(input),prior=await s.AuditLog.get(requestId);
   if(prior){
@@ -116,7 +119,8 @@ export async function salesOrderAction(client,user,body,{ownIssuedStock=false}={
   if(replacementError)throw Error(replacementError);
   const seller=await resolveSeller(s,sellerId,currentSeller,currentSellerRole);
   const exchangeOnly=Array.isArray(body.lines)&&body.lines.length===0&&replacements.length>0;
-  if(!input.receiptReference&&!(exchangeOnly&&centralPolicy))throw Error('Enter the reference number of the receipt issued before recording this sale.');
+  if(!exchangeOnly)saleSlipPhotos(input.receiptFileUris);
+  if(exchangeOnly&&!centralPolicy&&!input.receiptReference)throw Error('Enter the reference number of the receipt issued before recording this sale.');
   if(!exchangeOnly&&!['cash','credit'].includes(body.paymentType))throw Error('Choose cash or credit for this sale.');
   if(depositTo&&(exchangeOnly||body.paymentType!=='cash'))throw Error('Only cash sales use a deposit account.');
   const customer=await s.Customer.get(input.customerId);
@@ -167,7 +171,7 @@ export async function salesOrderAction(client,user,body,{ownIssuedStock=false}={
   }
   const terms=number(customer.payment_terms_days??0,'payment terms',3650);if(!Number.isInteger(terms))throw Error('Enter whole days for the customer payment terms.');
   const now=new Date().toISOString();
-  const values={supply_kind:exchangeOnly?'exchange':replacements.length?'sale_exchange':'sale',stock_replacements:replacements.map(row=>({...row,product_name:products.find(p=>p.id===row.product_id)?.name,unit:products.find(p=>p.id===row.product_id)?.unit})),stock_replacements_declared:body.replacementsDeclared??replacements.length>0,price_includes_vat:true,customer_id:customer.id,customer_name:customer.business_name,location_id:point?.id||'',location_name:point?.name||'',warehouse_id:context.stock_warehouse_id,warehouse_name:context.stock_warehouse_name,dispatch_id:context.dispatch_id,vehicle_id:context.vehicle_id,vehicle_name:context.vehicle_name,driver_id:context.driver_id,driver_name:context.driver_name,salesperson_id:seller.id,salesperson_name:seller.name,route_id:context.route_id,order_date:suppliedOn,delivery_date:suppliedOn,payment_type:exchangeOnly?'exchange':body.paymentType,payment_terms_days:exchangeOnly?0:terms,notes:input.notes,receipt_reference:input.receiptReference,subtotal,discount_total:round2(lines.reduce((n,l)=>n+l.discount_amount,0)),tax_total:tax,total,status:'draft',sales_supply_source:context.source_type,sales_supply_seller_id:input.sellerId,sales_supply_seller_role:seller.role,sales_supply_stockholder_id:context.salesperson_id||'',sales_supply_stockholder_name:context.salesperson_name||'',sales_supply_recorded_by:user.id,sales_supply_recorded_at:now,sales_supply_request_id:requestId};
+  const values={supply_kind:exchangeOnly?'exchange':replacements.length?'sale_exchange':'sale',stock_replacements:replacements.map(row=>({...row,product_name:products.find(p=>p.id===row.product_id)?.name,unit:products.find(p=>p.id===row.product_id)?.unit})),stock_replacements_declared:body.replacementsDeclared??replacements.length>0,price_includes_vat:true,customer_id:customer.id,customer_name:customer.business_name,location_id:point?.id||'',location_name:point?.name||'',warehouse_id:context.stock_warehouse_id,warehouse_name:context.stock_warehouse_name,dispatch_id:context.dispatch_id,vehicle_id:context.vehicle_id,vehicle_name:context.vehicle_name,driver_id:context.driver_id,driver_name:context.driver_name,salesperson_id:seller.id,salesperson_name:seller.name,route_id:context.route_id,order_date:suppliedOn,delivery_date:suppliedOn,payment_type:exchangeOnly?'exchange':body.paymentType,payment_terms_days:exchangeOnly?0:terms,notes:input.notes,receipt_reference:input.receiptReference||'',subtotal,discount_total:round2(lines.reduce((n,l)=>n+l.discount_amount,0)),tax_total:tax,total,status:'draft',sales_supply_source:context.source_type,sales_supply_seller_id:input.sellerId,sales_supply_seller_role:seller.role,sales_supply_stockholder_id:context.salesperson_id||'',sales_supply_stockholder_name:context.salesperson_name||'',sales_supply_recorded_by:user.id,sales_supply_recorded_at:now,sales_supply_request_id:requestId};
   if(centralPolicy)Object.assign(values,{sales_supply_centralized_inventory:{policy:centralPolicy.policy,activation_id:centralPolicy.activation_id,effective_date:centralPolicy.effective_date,employee_id:seller.id,recorded_by:user.id}});
   if(centralPolicy&&replacements.length)Object.assign(values,{stock_replacements:values.stock_replacements.map(row=>({...row,replacement_product_name:products.find(p=>p.id===row.replacement_product_id)?.name})),exchange_packaging_original_invoice_id:original?.id||null,exchange_packaging_original_invoice_number:original?.invoice_number||null,...(exchangeOnly?{warehouse_id:context.replacement_warehouse_id,warehouse_name:context.replacement_warehouse_name}:{})});
   Object.assign(values,{sales_supply_acquisition_agent_id:customer.acquired_by_id||customer.registered_employee_id||'',sales_supply_registration_user_id:customer.registered_by_id||''});
@@ -180,7 +184,7 @@ export async function salesOrderAction(client,user,body,{ownIssuedStock=false}={
   // Reserve the exact central replacement stock before a combined sale draws
   // from the wider company pool. The enclosing transaction posts both or neither.
   if(centralPolicy)await postReplacements();
-  const result=exchangeOnly?null:await invoiceAction(client,user,{action:'createSalesInvoice',sourceType:'order',sourceId:order.id,invoiceDate:suppliedOn,dueDate:due,treasuryAccountId:depositTo,options:{...invoiceDefaults(customer,company),reference:input.receiptReference}},{ownIssuedStock});
+  const result=exchangeOnly?null:await invoiceAction(client,user,{action:'createSalesInvoice',sourceType:'order',sourceId:order.id,invoiceDate:suppliedOn,dueDate:due,treasuryAccountId:depositTo,receiptFileUris:input.receiptFileUris,options:{...invoiceDefaults(customer,company),reference:input.receiptReference||''}},{ownIssuedStock});
   if(!centralPolicy)await postReplacements();
   if(exchangeOnly)await s.SalesOrder.update(order.id,{status:'delivered',amount_collected:0,amount_due:0,exchange_completed_at:now});
   const posted=await s.SalesOrder.get(order.id);

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {fixtureSaleSlip} from './helpers/sale-slip.mjs';
 import { commercialUI, hookRuntime } from './helpers/commercial-ui.mjs';
 import { fixture, fieldHandler, request, staff, date, user, validSupply } from './helpers/commercial-supply.mjs';
 
@@ -60,10 +61,11 @@ async function inlineSupply(role, photo = false, dashboardPending = false, withE
     }
     ui.buttons.find(button => button.label === 'On credit').onClick(); draw();
 
-    ui.receipt.onReferenceChange('INLINE-PROOF'); draw();
+    assert.equal(ui.receipt.purpose, 'sale-slip');
+    assert.equal(ui.buttons.find(button => button.label === 'Record supply').disabled, true);
     await ui.buttons.find(button => button.label === 'Record supply').onClick();
     assert.match(draw(), /Attach a clear supply receipt photo/); assert.equal(tables.FieldSale.length, 0);
-    ui.receipt.onChange(['private/fixture.jpg']); draw();
+    ui.receipt.onChange(fixtureSaleSlip(user.id)); draw();
     const save = ui.buttons.find(button => button.label === 'Record supply');
     assert.equal(save.disabled, false);
     await Promise.all([save.onClick(), save.onClick()]);

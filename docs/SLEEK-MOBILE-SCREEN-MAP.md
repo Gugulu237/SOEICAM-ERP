@@ -20,7 +20,7 @@ The screen structures are connected to existing ERP records and checked operatio
 | 8 | Ventes | `/sales?tab=all` | Search, period/type filters, summaries and receipt rows; full reports retained |
 | 9 | Nouvelle vente 1/3 | `/sales/new`, first step | Customer/branch, date and authorized salesperson selection |
 | 10 | Nouvelle vente 2/3 | Same workflow, Products step | Inline products/quantities, replacements, prices and discounts |
-| 11 | Nouvelle vente 3/3 | Same workflow, Review step | Review, payment, receipt reference and checked confirmation |
+| 11 | Nouvelle vente 3/3 | Same workflow, Review step | Review, payment, sales slip photo and checked confirmation |
 | 12 | Détail vente | Select sale or invoice; `/sales/<id>` or `/sales/invoices/<id>` | Customer, items, totals, tracking and existing document tools |
 | 13 | Clients | `/customers` | Searchable directory, neighbourhoods, owner/debt, branches and map/add actions |
 | 14 | Fiche client | Select customer; `/customers?view=list&customer=<id>` | Metrics, contact, GPS, acquisition owner, branches and recent sales |

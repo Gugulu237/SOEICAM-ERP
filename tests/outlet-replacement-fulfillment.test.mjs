@@ -1,3 +1,4 @@
+import {fixtureSaleSlip} from './helpers/sale-slip.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {AsyncLocalStorage} from 'node:async_hooks';
@@ -35,7 +36,7 @@ async function setup(db,collectionDate=date) {
     expiry_date:'2099-01-02',quantity,unit_cost:100,total_value});
   await stock('SOLD',6,600);
   await salesOrderAction(env.client,manager,{action:'recordSuppliedOrder',sourceType:'company',sellerId:'cashier',customerId:'customer-a',date:collectionDate,
-    requestKey:crypto.randomUUID(),receiptReference:'SALE',paymentType:'credit',expectedTotal:3000,
+    requestKey:crypto.randomUUID(),receiptFileUris:fixtureSaleSlip(manager.id),paymentType:'credit',expectedTotal:3000,
     lines:[{product_id,quantity:6,unit_price:500,discount_pct:0}],replacementsDeclared:false,stockReplacements:[]});
   const collect=async(quantity,due,ref)=>{
     const {record}=await recordOutletExpiryReceipt(env.client,manager,{action:'recordOutletExpiryReceipt',date:collectionDate,requestKey:crypto.randomUUID(),

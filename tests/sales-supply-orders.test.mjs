@@ -1,3 +1,4 @@
+import {fixtureSaleSlip} from './helpers/sale-slip.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
@@ -15,10 +16,10 @@ import {FEATURE_AUTHORITY} from '../src/server/domain/roles.js';
 const admin={id:'gm',role:'admin',full_name:'General Manager'};
 test('omitting the salesperson uses the signed-in employee rather than the selected stock holder',async()=>{
   const f=await setup(),self=await f.s.Employee.create({role:'employee',status:'active',full_name:'Signed in seller',user_id:'seller-login'});
-  const actor={id:'seller-login',role:'user',full_name:'Signed in seller'};f.client.entities.Employee.filter=async()=>[self];
+  const actor={id:'seller-login',role:'user',full_name:'Signed in seller'};f.client.auth.me=async()=>actor;f.client.entities.Employee.filter=async()=>[self];
   const catalogue=await salesOrderAction(f.client,actor,{action:'salesOrderWorkspace'});assert.equal(catalogue.currentSellerId,self.id);
   const {sellerId,...input}=f.body;void sellerId;
-  const result=await salesOrderAction(f.client,actor,input);
+  const result=await salesOrderAction(f.client,actor,{...input,receiptFileUris:fixtureSaleSlip(actor.id)});
   assert.equal(result.order.salesperson_id,self.id);assert.equal(result.order.sales_supply_recorded_by,actor.id);assert.equal(result.order.sales_supply_stockholder_id,f.agent.id);
 });
 
@@ -44,7 +45,7 @@ async function setup(db){
     else{if(f.rows.AuditLog.some(r=>r.id===row.id))throw Error('Duplicate save reference');f.rows.AuditLog.push(row);}
     return row;
   };
-  const body={action:'recordSuppliedOrder',receiptReference:'RCPT-100',requestKey:crypto.randomUUID(),sourceType:'issued',dispatchId:'run-a',customerId:'customer-a',sellerId:'cashier',date,paymentType:'cash',expectedTotal:1000,notes:'Delivered now',lines:[{product_id:'product-a',quantity:2,unit_price:500,discount_pct:0}]};
+  const body={action:'recordSuppliedOrder',receiptFileUris:fixtureSaleSlip(admin.id),requestKey:crypto.randomUUID(),sourceType:'issued',dispatchId:'run-a',customerId:'customer-a',sellerId:'cashier',date,paymentType:'cash',expectedTotal:1000,notes:'Delivered now',lines:[{product_id:'product-a',quantity:2,unit_price:500,discount_pct:0}]};
   return {...f,s,agent,driver,factory,body,call:body=>salesOrderAction(f.client,admin,body)};
 }
 
@@ -291,18 +292,16 @@ test('loaded vehicle choices use the stored registration, independently of its d
   const data=await f.call({action:'salesOrderWorkspace'});assert.equal(data.runs[0].vehicle_registration,'CE 456 CD');
 });
 
-test('receipt reference is required before stock or ledger writes, saved on the order and invoice, and bound to retries',async()=>{
+test('a paper reference alone cannot post a sale and the uploaded evidence is bound to retries',async()=>{
   const f=await setup(),before=structuredClone(f.rows);
-  for(const receiptReference of [undefined,'','   ',5,'x'.repeat(201),'A\nB']){
-    await assert.rejects(f.call({...f.body,receiptReference}),/receipt reference|reference number of the receipt/i);
+  for(const receiptFileUris of [undefined,[],['https://example.test/slip.jpg'],15]){
+    await assert.rejects(f.call({...f.body,receiptReference:'PAPER-025',receiptFileUris}),/receipt photo|slip photo/i);
     assert.deepEqual(f.rows,before);
   }
-  const body={...f.body,receiptReference:'  PAPER-025  '},result=await f.call(body);
-  assert.equal(result.order.receipt_reference,'PAPER-025');
-  const invoice=await f.s.Invoice.get(result.invoiceId);
-  assert.equal(invoice.receipt_reference,'PAPER-025');assert.equal(invoice.invoice_document.options.reference,'PAPER-025');
-  assert.equal((await f.call({...body,receiptReference:'PAPER-025'})).reused,true);
-  await assert.rejects(f.call({...body,receiptReference:'PAPER-OTHER'}),/different supply details/);
+  const result=await f.call(f.body),invoice=await f.s.Invoice.get(result.invoiceId);
+  assert.deepEqual(invoice.receipt_file_uris,f.body.receiptFileUris);
+  assert.equal((await f.call(f.body)).reused,true);
+  await assert.rejects(f.call({...f.body,receiptFileUris:fixtureSaleSlip(admin.id)}),/different supply details/);
   assert.equal((await f.s.SalesOrder.list()).length,1);assert.equal((await f.s.Invoice.list()).length,1);assert.equal((await f.s.StockMovement.list()).length,1);
 });
 
@@ -348,7 +347,7 @@ test('a late replacement failure rolls back the sale, invoice, stock, quarantine
 
 for(const sourceType of ['company','warehouse','issued'])test(sourceType+' replacement-only receipt creates an accounted exchange without an invoice or customer debt',async()=>{
   const f=await setup();await f.s.Customer.update('customer-a',{balance:400,credit_limit:100,credit_status:'blocked'});
-  const cashBefore=await f.s.CashCollection.list(),args={...f.body,sourceType,dispatchId:sourceType==='issued'?'run-a':'',warehouseId:sourceType==='warehouse'?'factory':'',lines:[],paymentType:'exchange',expectedTotal:0,replacementsDeclared:true,stockReplacements:[{product_id:'product-a',quantity:3,reason:'damaged',expiry_date:''}]};
+  const cashBefore=await f.s.CashCollection.list(),args={...f.body,sourceType,dispatchId:sourceType==='issued'?'run-a':'',warehouseId:sourceType==='warehouse'?'factory':'',lines:[],paymentType:'exchange',receiptReference:'EXCHANGE-1',receiptFileUris:[],expectedTotal:0,replacementsDeclared:true,stockReplacements:[{product_id:'product-a',quantity:3,reason:'damaged',expiry_date:''}]};
   const result=await f.call(args);assert.equal(result.exchangeOnly,true);assert.equal(result.invoiceId,'');assert.equal(result.order.supply_kind,'exchange');assert.equal(result.order.status,'delivered');assert.equal(result.order.total,0);
   assert.equal((await f.s.Invoice.list()).length,0);assert.equal((await f.s.SalesOrderLine.list()).length,0);assert.deepEqual(await f.s.CashCollection.list(),cashBefore);assert.equal((await f.s.Customer.get('customer-a')).balance,400);
   assert.equal((await f.s.StockBalance.get(sourceType==='issued'?'stock':f.factory.id)).quantity,sourceType==='issued'?7:17);
@@ -377,7 +376,7 @@ test('a late exchange-only audit failure rolls back replacement stock and accoun
   const db=new PGlite();try{
     const f=await setup(db),route=await functionRoute(),create=f.s.AuditLog.create;
     globalThis.__cashierClient=f.client;globalThis.__cashierTransaction=async fn=>{await db.exec('BEGIN');try{const result=await fn();await db.exec('COMMIT');return result;}catch(e){await db.exec('ROLLBACK');throw e;}};
-    const body={...f.body,lines:[],expectedTotal:0,paymentType:'exchange',stockReplacements:[{product_id:'product-a',quantity:3,reason:'damaged'}]},before=(await db.query('SELECT * FROM fixture_entity ORDER BY entity,id')).rows;
+    const body={...f.body,lines:[],expectedTotal:0,paymentType:'exchange',receiptReference:'EXCHANGE-1',receiptFileUris:[],stockReplacements:[{product_id:'product-a',quantity:3,reason:'damaged'}]},before=(await db.query('SELECT * FROM fixture_entity ORDER BY entity,id')).rows;
     f.s.AuditLog.create=async value=>{if(value.action==='record_supplied_order')throw Error('Late exchange audit failure');return create(value);};
     const call=()=>route(request(body),{params:Promise.resolve({name:'fieldOps'})});const failed=await call();assert.equal(failed.status,400);assert.deepEqual((await db.query('SELECT * FROM fixture_entity ORDER BY entity,id')).rows,before);
     f.s.AuditLog.create=create;const ok=await call();assert.equal(ok.status,200,JSON.stringify(await ok.clone().json()));const retry=await call();assert.equal((await retry.json()).reused,true);assert.equal((await f.s.StockBalance.get('stock')).quantity,7);assert.equal((await f.s.JournalEntry.list()).length,1);assert.equal((await f.s.Invoice.list()).length,0);
@@ -390,7 +389,7 @@ for(const sourceType of ['company','warehouse','issued'])for(const exchangeOnly 
  const stock=()=>f.call({action:'salesOrderStock',...source,date});
  const before=sourceType==='issued'?10:20;
  assert.equal((await stock()).products.find(p=>p.id==='product-a').available,before);
- const args={...f.body,...source,...(exchangeOnly?{lines:[],paymentType:'exchange',expectedTotal:0,replacementsDeclared:true,stockReplacements:[{product_id:'product-a',quantity:2,reason:'damaged',expiry_date:''}]}:{})};
+ const args={...f.body,...source,...(exchangeOnly?{lines:[],paymentType:'exchange',receiptReference:'EXCHANGE-1',receiptFileUris:[],expectedTotal:0,replacementsDeclared:true,stockReplacements:[{product_id:'product-a',quantity:2,reason:'damaged',expiry_date:''}]}:{})};
  const result=await f.call(args);assert.equal(result.exchangeOnly,exchangeOnly);
  assert.equal((await stock()).products.find(p=>p.id==='product-a').available,before-2);
  assert.equal((await f.s.Invoice.list()).length,exchangeOnly?0:1);
@@ -437,7 +436,7 @@ test('on-behalf issued stock must belong to the selected seller while company an
  for(const action of ['salesOrderStock','recordSuppliedOrder'])await assert.rejects(f.call({...body,action}),/assigned to the selected salesperson/);
  assert.equal((await f.s.StockBalance.get('stock')).quantity,10);assert.equal((await f.s.SalesOrder.list()).length,0);
  for(const sourceType of ['company','warehouse']){
-  const options={...body,sourceType,dispatchId:'',warehouseId:sourceType==='warehouse'?'factory':'',requestKey:crypto.randomUUID(),paymentType:'credit'};
+  const options={...body,receiptFileUris:fixtureSaleSlip(admin.id),sourceType,dispatchId:'',warehouseId:sourceType==='warehouse'?'factory':'',requestKey:crypto.randomUUID(),paymentType:'credit'};
   const preview=await f.call({...options,action:'salesOrderStock'});assert.equal(preview.source.source_type,sourceType);
   const result=await f.call(options);assert.equal(result.order.salesperson_id,other.id);assert.equal(result.order.sales_supply_recorded_by,admin.id);assert.equal(result.order.dispatch_id,'');assert.equal(result.order.sales_supply_stockholder_id,'');
  }
@@ -458,7 +457,8 @@ test('seller role snapshots use the principal role and ignore client or feature-
  for(const principalAdmin of [true,false]){
   const f=await setup();await f.s.Employee.update('cashier',{role:'employee'});
   const actor=principalAdmin?admin:{id:'cashier-login',role:'user',[FEATURE_AUTHORITY]:{module:'sales',role:'admin'}};
-  const result=await salesOrderAction(f.client,actor,{...f.body,sales_supply_seller_role:'commercial'});
+  f.client.auth.me=async()=>actor;
+  const result=await salesOrderAction(f.client,actor,{...f.body,receiptFileUris:fixtureSaleSlip(actor.id),sales_supply_seller_role:'commercial'});
   const expected=principalAdmin?'admin':'employee',audit=(await f.s.AuditLog.list()).find(row=>row.action==='record_supplied_order');
   assert.equal(result.order.sales_supply_seller_role,expected);assert.equal(audit.sales_supply_seller_role,expected);
  }

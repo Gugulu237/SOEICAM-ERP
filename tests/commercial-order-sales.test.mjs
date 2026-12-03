@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {fixtureSaleSlip} from './helpers/sale-slip.mjs';
 import assert from 'node:assert/strict';
 import {commercialOrderSales} from '../src/server/domain/commercial-order-sales.js';
 import {fixture as cashierFixture,user,date} from './helpers/cashier.mjs';
@@ -151,13 +152,13 @@ test('the checked sale posting workflow supplies the exact proof expected by the
  await s.StockBalance.update('stock',{warehouse_id:'factory'});
  const seller=await s.Employee.create({role:'commercial',status:'active',full_name:'Selected commercial'});
  const create=s.AuditLog.create;s.AuditLog.create=async row=>{if(!row.id)return create(row);f.rows.AuditLog.push(structuredClone(row));return structuredClone(row);};
- const body={action:'recordSuppliedOrder',requestKey:crypto.randomUUID(),sourceType:'company',sellerId:seller.id,customerId:'customer-a',date,paymentType:'cash',receiptReference:'REC-1',expectedTotal:1000,lines:[{product_id:'product-a',quantity:2,unit_price:500,discount_pct:0}]};
+ const body={action:'recordSuppliedOrder',requestKey:crypto.randomUUID(),sourceType:'company',sellerId:seller.id,customerId:'customer-a',date,paymentType:'cash',receiptFileUris:fixtureSaleSlip(admin.id),expectedTotal:1000,lines:[{product_id:'product-a',quantity:2,unit_price:500,discount_pct:0}]};
  const result=await salesOrderAction(f.client,admin,body),before=structuredClone(f.rows);
  const report=await commercialOrderSales(f.client.asServiceRole,{commercialId:seller.id,from:date,to:date});
  assert.equal(report.sales.length,1);assert.equal(report.sales[0].source_id,result.order.id);assert.equal(report.sales[0].commercial_id,seller.id);
  assert.equal(report.sales[0].recorded_by,user.id);assert.equal(report.sales[0].total,1000);assert.equal(report.lines[0].quantity,2);
  assert.deepEqual(f.rows,before);assert.equal(f.rows.FieldSale.length,0);assert.equal(f.rows.CashCollection.filter(r=>r.field_sale_id===report.sales[0].id).length,0);
- const credit=await salesOrderAction(f.client,admin,{...body,requestKey:crypto.randomUUID(),paymentType:'credit'});
+ const credit=await salesOrderAction(f.client,admin,{...body,requestKey:crypto.randomUUID(),receiptFileUris:fixtureSaleSlip(admin.id),paymentType:'credit'});
  const preview=await saleReversalAction(f.client,admin,{action:'previewSaleReversal',invoiceId:credit.invoiceId});
  await saleReversalAction(f.client,admin,{action:'reverseSale',invoiceId:credit.invoiceId,reviewToken:preview.reviewToken,reason:'Correct recorded supply',stockDisposition:'retain_stock',costTreatmentPolicy:preview.retained_cost_review.policy,confirmed:true});
  const afterCorrection=structuredClone(f.rows),corrected=await commercialOrderSales(f.client.asServiceRole,{commercialId:seller.id,from:date,to:date});

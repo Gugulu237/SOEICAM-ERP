@@ -4,6 +4,7 @@ import path from 'node:path';
 import { build } from 'esbuild';
 import { PGlite } from '@electric-sql/pglite';
 import { fixtureRows, matches, receiptValidator, request, validSupply, user } from './helpers/commercial-supply.mjs';
+import {bindFixtureSaleSlips} from './helpers/sale-slip.mjs';
 
 // Exercise the real HTTP function boundary and handler. Authentication is a
 // fixture; all entity writes live in an actual PostgreSQL transaction so a late
@@ -51,9 +52,39 @@ async function databaseFixture(db) {
       deleteMany: async query => { for (const row of (await all()).filter(row => matches(row, query))) await db.query('DELETE FROM fixture_entity WHERE entity=$1 AND id=$2', [entity, row.id]); },
     }];
   }));
-  return { entities, client: { auth: { me: async () => user }, entities: { Employee: { filter: async () => [await entities.Employee.get('agent-a')] } },
-    asServiceRole: { entities }, validateReceiptPhotos: receiptValidator } };
+  return { entities, client: bindFixtureSaleSlips({ auth: { me: async () => user }, entities: { Employee: { filter: async () => [await entities.Employee.get('agent-a')] } },
+    asServiceRole: { entities }, validateReceiptPhotos: receiptValidator }) };
 }
+
+test('a missing private slip rolls back the entire field sale, including any temporary source row', async () => {
+  const db = new PGlite();
+  try {
+    const {client} = await databaseFixture(db), route = await functionRoute();
+    globalThis.__dailySupplyClient = client;
+    globalThis.__supplyTransaction = async callback => {
+      await db.exec('BEGIN');
+      try {
+        const result = await callback();
+        await db.exec('COMMIT');
+        return result;
+      } catch (error) {
+        await db.exec('ROLLBACK');
+        throw error;
+      }
+    };
+    const rows = async () => (await db.query('SELECT * FROM fixture_entity ORDER BY entity,id')).rows;
+    const before = await rows();
+    const body = validSupply({receiptFileUris:['private/' + crypto.randomUUID()]});
+    const response = await route(request(body), {params:Promise.resolve({name:'fieldOps'})});
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /receipt photograph|slip photo/i);
+    assert.deepEqual(await rows(), before);
+  } finally {
+    delete globalThis.__dailySupplyClient;
+    delete globalThis.__supplyTransaction;
+    await db.close();
+  }
+});
 
 test('automatic field-sale cost proof rolls back a mismatched physical issue and retries the exact request once',async()=>{
  const db=new PGlite();

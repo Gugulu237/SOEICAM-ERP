@@ -1,3 +1,4 @@
+import {fixtureSaleSlip} from './helpers/sale-slip.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, date, user as seller } from './helpers/cashier.mjs';
@@ -64,7 +65,7 @@ async function priorExchange({ priorRecovery, ordinaryUnits }) {
     ...body });
   const sold = 2 + ordinaryUnits;
   await stock(sold, saleUnitCost, 'SALE-LOT');
-  const sale = await order({ paymentType: 'credit', expectedTotal: sold * 500, receiptReference: 'TEST-SALE',
+  const sale = await order({ paymentType: 'credit', expectedTotal: sold * 500, receiptFileUris: fixtureSaleSlip(manager.id),
     lines: [{ product_id: productId, quantity: sold, unit_price: 500, discount_pct: 0 }], replacementsDeclared: false, stockReplacements: [] });
   await stock(2, replacementUnitCost, 'REPLACEMENT-LOT');
   await order({ paymentType: 'exchange', expectedTotal: 0, receiptReference: 'TEST-EXCHANGE', lines: [], replacementsDeclared: true,

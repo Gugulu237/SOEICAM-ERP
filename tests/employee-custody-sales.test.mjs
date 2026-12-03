@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {fixtureSaleSlip} from './helpers/sale-slip.mjs';
 import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
 import {fixture,functionRoute,request,date} from './helpers/cashier.mjs';
@@ -22,7 +23,7 @@ async function setup(db){
  await s.StockBalance.create({warehouse_id:'factory',product_id:'product-a',quantity:20,unit_cost:200,total_value:4000,lot_number:'LOT',qc_status:'approved'});
  const actor={id:'cashier-login',role:'user'},body={action:'issueDistributionStock',commercialId:'cashier',driverId:'',vehicleId:'',warehouseId:'factory',requestKey:crypto.randomUUID(),lines:[{product_id:'product-a',quantity:5}],date};
  const issue=()=>distributionControlAction(f.client,gm,body);
- const sale=dispatchId=>({action:'employeeRecordSupply',requestKey:crypto.randomUUID(),sourceType:'issued',dispatchId,customerId:'customer-a',date,paymentType:'cash',receiptReference:'R-001',expectedTotal:1000,lines:[{product_id:'product-a',quantity:2,unit_price:500}]});
+ const sale=(dispatchId,receiptFileUris=fixtureSaleSlip(actor.id))=>({action:'employeeRecordSupply',requestKey:crypto.randomUUID(),sourceType:'issued',dispatchId,customerId:'customer-a',date,paymentType:'cash',receiptFileUris,expectedTotal:1000,lines:[{product_id:'product-a',quantity:2,unit_price:500}]});
  return {...f,s,actor,body,issue,sale};
 }
 test('unpaired employee issue, own sale, retry and physical return conserve stock and post the sale once',async()=>{
@@ -42,8 +43,10 @@ test('a manager-entered sale belongs to the selected commercial monthly history 
  const f=await setup();await f.s.Employee.update('cashier',{role:'commercial'});
  const {dispatch}=await f.issue(),staffFilter=f.client.entities.Employee.filter;
  f.client.entities.Employee.filter=async()=>[];
- const result=await salesOrderAction(f.client,gm,{...f.sale(dispatch.id),action:'recordSuppliedOrder',sellerId:'cashier'});
+ f.client.auth.me=async()=>gm;
+ const result=await salesOrderAction(f.client,gm,{...f.sale(dispatch.id,fixtureSaleSlip(gm.id)),action:'recordSuppliedOrder',sellerId:'cashier'});
  f.client.entities.Employee.filter=staffFilter;
+ f.client.auth.me=async()=>f.actor;
  const invoice=await f.s.Invoice.get(result.invoiceId),event=await f.s.AuditLog.get(result.order.sales_supply_request_id);
  assert.equal(result.order.salesperson_id,'cashier');assert.equal(result.order.sales_supply_recorded_by,gm.id);assert.equal(invoice.salesperson_id,'cashier');assert.equal(invoice.recorded_by,gm.id);assert.equal(event.user_id,gm.id);
  const before=structuredClone(f.rows),workspace=await employeeStockAction(f.client,f.actor,{action:'employeeStockWorkspace'});
@@ -57,18 +60,20 @@ test('a manager-entered sale belongs to the selected commercial monthly history 
 
 test('a delegated replacement-only exchange remains visible with its checked completion evidence',async()=>{
  const f=await setup();await f.s.Employee.update('cashier',{role:'commercial'});const {dispatch}=await f.issue(),staffFilter=f.client.entities.Employee.filter;f.client.entities.Employee.filter=async()=>[];
- const result=await salesOrderAction(f.client,gm,{...f.sale(dispatch.id),action:'recordSuppliedOrder',sellerId:'cashier',lines:[],paymentType:'exchange',expectedTotal:0,replacementsDeclared:true,stockReplacements:[{product_id:'product-a',quantity:2,reason:'damaged',expiry_date:''}]});
+ const result=await salesOrderAction(f.client,gm,{...f.sale(dispatch.id,[]),receiptReference:'R-001',action:'recordSuppliedOrder',sellerId:'cashier',lines:[],paymentType:'exchange',expectedTotal:0,replacementsDeclared:true,stockReplacements:[{product_id:'product-a',quantity:2,reason:'damaged',expiry_date:''}]});
  f.client.entities.Employee.filter=staffFilter;const workspace=await employeeStockAction(f.client,f.actor,{action:'employeeStockWorkspace'});assert.deepEqual(workspace.sales.map(s=>s.id),[result.order.id]);assert.equal(workspace.sales[0].total,0);assert.equal(workspace.sales[0].status,'delivered');
 });
 
 test('monthly history includes delegated company and warehouse sales while preserving existing own-issued history',async()=>{
  const f=await setup();await f.s.Employee.update('cashier',{role:'commercial'});const staffFilter=f.client.entities.Employee.filter;
  const expected=[];
+ f.client.auth.me=async()=>gm;
  for(const sourceType of ['company','warehouse']){
   f.client.entities.Employee.filter=async()=>[];
-  const result=await salesOrderAction(f.client,gm,{...f.sale(''),action:'recordSuppliedOrder',sourceType,warehouseId:sourceType==='warehouse'?'factory':'',sellerId:'cashier'});expected.push(result.order.id);
+  const result=await salesOrderAction(f.client,gm,{...f.sale('',fixtureSaleSlip(gm.id)),action:'recordSuppliedOrder',sourceType,warehouseId:sourceType==='warehouse'?'factory':'',sellerId:'cashier'});expected.push(result.order.id);
  }
  f.client.entities.Employee.filter=staffFilter;
+ f.client.auth.me=async()=>f.actor;
  const legacy=await f.s.SalesOrder.create({order_number:'LEGACY-DRAFT',salesperson_id:'cashier',sales_supply_recorded_by:f.actor.id,dispatch_id:'former-run',order_date:date,status:'draft',total:200});expected.push(legacy.id);
  await f.s.SalesOrder.create({order_number:'UNVERIFIED',salesperson_id:'cashier',sales_supply_recorded_by:gm.id,dispatch_id:'former-run',order_date:date,status:'invoiced',total:500});
  const workspace=await employeeStockAction(f.client,f.actor,{action:'employeeStockWorkspace'});assert.deepEqual(workspace.sales.map(s=>s.id).sort(),expected.sort());assert.equal(workspace.sales.find(s=>s.id===legacy.id).status,'draft');
@@ -133,7 +138,7 @@ test('custom job profiles include eligible employees and exclude all Hotesse tem
 
 test('replacement-only employee supplies keep damaged goods in custody quarantine until physical return',async()=>{
  const f=await setup(),{dispatch}=await f.issue();
- const input={...f.sale(dispatch.id),lines:[],paymentType:'exchange',expectedTotal:0,replacementsDeclared:true,stockReplacements:[{product_id:'product-a',quantity:2,reason:'damaged',expiry_date:''}]};
+ const input={...f.sale(dispatch.id,[]),receiptReference:'R-001',lines:[],paymentType:'exchange',expectedTotal:0,replacementsDeclared:true,stockReplacements:[{product_id:'product-a',quantity:2,reason:'damaged',expiry_date:''}]};
  const result=await employeeStockAction(f.client,f.actor,input);assert.equal(result.exchangeOnly,true);assert.equal(result.invoiceId,'');assert.equal((await f.s.Invoice.list()).length,0);assert.equal((await f.s.Customer.get('customer-a')).balance,0);
  const record=(await f.s.SpoilageRecord.list())[0];assert.ok(!record.return_received_at);const bin=await f.s.Warehouse.get(record.collection_warehouse_id);assert.equal(bin.source_warehouse_id,dispatch.vehicle_warehouse_id);assert.equal(bin.warehouse_type,'quarantine');
  await dispatchAction(f.client,gm,{action:'returnDispatchStock',dispatchId:dispatch.id,countedLines:[{product_id:'product-a',quantity:3}]});

@@ -1,3 +1,4 @@
+import {fixtureSaleSlip} from './helpers/sale-slip.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
@@ -30,7 +31,7 @@ async function setup(db,{cash=false,zeroCost=false}={}){
  await s.StockBalance.update('stock',{warehouse_id:'factory',...(zeroCost?{unit_cost:0,total_value:0}:{})});
  const order=await s.SalesOrder.create({order_number:'SO-1',customer_id:'customer-a',customer_name:'Customer A',warehouse_id:'factory',order_date:date,payment_type:cash?'cash':'credit',status:'draft',subtotal:1000,tax_total:0,total:1000,sales_supply_recorded_by:'seller-user'});
  await s.SalesOrderLine.create({order_id:order.id,product_id:'product-a',product_name:'YOLA',quantity:2,unit:'ea',unit_price:500,tax_rate:0,tax_amount:0,total:1000});
- const document=await invoiceAction(f.client,gm,{action:'createSalesInvoice',sourceType:'order',sourceId:order.id,invoiceDate:date,dueDate:date,options:invoiceDefaults({business_name:'Customer A'})});
+ const document=await invoiceAction(f.client,gm,{action:'createSalesInvoice',sourceType:'order',sourceId:order.id,receiptFileUris:fixtureSaleSlip(gm.id),invoiceDate:date,dueDate:date,options:invoiceDefaults({business_name:'Customer A'})});
  const input={invoiceId:document.invoice.id};
  return {...f,s,order,document,input,preview:()=>saleReversalAction(f.client,gm,{action:'previewSaleReversal',...input}),reverse:async(patch={})=>saleReversalAction(f.client,gm,{action:'reverseSale',...input,reviewToken:(await saleReversalAction(f.client,gm,{action:'previewSaleReversal',...input})).reviewToken,reason:'Incorrect sale during audit',stockDisposition:'retain_stock',confirmed:true,...(!patch.stockDisposition||patch.stockDisposition==='retain_stock'?{costTreatmentPolicy:retainedCostPolicy}:{}),...patch})};
 }

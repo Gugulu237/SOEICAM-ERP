@@ -1,3 +1,4 @@
+import {fixtureSaleSlip} from './helpers/sale-slip.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
@@ -14,7 +15,23 @@ const admin={id:'gm',role:'admin',full_name:'General Manager'};
 async function setup(db){const f=await fixture(db);f.client.auth.me=async()=>admin;await f.entities.CompanySettings.update('settings',{company_name:'SOEICAM',tax_id:'VERIFIED-TAX',registration_number:'VERIFIED-REG',next_invoice_number:1});await f.entities.StockBalance.update('stock',{warehouse_id:'factory'});return f;}
 async function order(f,{cash=false}={}){const o=await f.entities.SalesOrder.create({order_number:'SO-1',customer_id:'customer-a',customer_name:'Customer A',warehouse_id:'factory',order_date:date,payment_type:cash?'cash':'credit',status:'draft',subtotal:1000,tax_total:0,total:1000});await f.entities.SalesOrderLine.create({order_id:o.id,product_id:'product-a',product_name:'YOLA',quantity:2,unit:'ea',unit_price:500,unit_cost:9999,tax_rate:0,tax_amount:0,total:1000});return o;}
 async function field(f){const s=await f.entities.FieldSale.create({sale_number:'FS-1',customer_id:'customer-a',customer_name:'Customer A',transaction_date:date,status:'approved_posted',subtotal:1000,tax_total:0,total:1000,amount_collected:400,amount_due:600,payment_type:'cash',due_date:date,receipt_file_uris:['private/proof']});const journal=await f.entities.JournalEntry.create({status:'posted',source_document_id:s.id,source_document_type:'FieldSale',entry_date:date});await f.entities.FieldSale.update(s.id,{journal_id:journal.id});await f.entities.FieldSaleLine.create({field_sale_id:s.id,product_id:'product-a',product_name:'YOLA',quantity:2,unit:'ea',unit_price:500,line_total:1000,tax_amount:0,line_cost:400});await f.entities.Customer.update('customer-a',{balance:600});return await f.entities.FieldSale.get(s.id);}
-const body=(source,type='order')=>({action:'createSalesInvoice',sourceType:type,sourceId:source.id,invoiceDate:date,dueDate:date,options:invoiceDefaults({business_name:'Customer A',email:'accounts@example.test'})});
+const slips = new WeakMap();
+test('order invoice previews show the receipt to its seller and hide it from unrelated sales staff',async()=>{
+  const f=await setup(),source=await order(f);
+  const photos=['private/assigned-seller-slip'];
+  await f.entities.SalesOrder.update(source.id,{salesperson_id:'assigned-seller',receipt_file_uris:photos});
+  const employee={id:'staff',user_id:'staff-login',role:'employee',allowed_modules:['sales'],status:'active'};
+  f.client.auth.staff=async()=>employee;
+  const preview=()=>invoiceAction(f.client,{id:employee.user_id,role:'user'},{action:'invoiceSource',sourceType:'order',sourceId:source.id});
+  assert.doesNotMatch(JSON.stringify(await preview()),/assigned-seller-slip/);
+  employee.id='assigned-seller';
+  assert.deepEqual((await preview()).source.receipt_file_uris,photos);
+});
+function orderSlip(source) {
+  if (!slips.has(source)) slips.set(source, fixtureSaleSlip(admin.id));
+  return slips.get(source);
+}
+const body=(source,type='order')=>({...(type==='order'?{receiptFileUris:orderSlip(source)}:{}),action:'createSalesInvoice',sourceType:type,sourceId:source.id,invoiceDate:date,dueDate:date,options:invoiceDefaults({business_name:'Customer A',email:'accounts@example.test'})});
 
 test('warehouse invoice posts once using real FEFO cost, preserves quantities and client terms, and retries without another stock issue',async()=>{
   const f=await setup(),o=await order(f),b=body(o);b.options.terms='30 days by agreement';b.saveCustomerDefaults=true;

@@ -39,6 +39,7 @@ import { saleItemPostings } from '../../lib/item-posting.js';
 import { outletAction } from '../domain/outlet-workspace.js';
 import { currentSupplyRun, assertRunSupplyStock } from '../domain/commercial-runs.js';
 import { supplyRequestFingerprint } from '../domain/commercial-request.js';
+import { saleSlipPhotos, sameSaleSlipPhotos, SALE_SLIP_POLICY } from '../domain/sale-slip.js';
 import { dispatchAction } from '../domain/dispatch-operations.js';
 import { stockUnit } from '../../lib/item-units.js';
 import { fieldSupplyPayment } from '../../lib/commercial-daily.js';
@@ -129,8 +130,8 @@ async function buildSaleJournal(client, sale, lines) {
 
 // The request route wraps each write in one serializable transaction. Stock,
 // customer receivables, collected cash and this journal commit together.
-async function recordSaleAccounting(svc, sale, lines, actor, automatic = false) {
-  const plan = await buildSaleJournal(svc, sale, lines);
+async function recordSaleAccounting(svc, sale, lines, actor, automatic = false, verifiedPlan) {
+  const plan = verifiedPlan ?? await buildSaleJournal(svc, sale, lines);
   if (sale.status === 'approved_posted') return { journal: { id: sale.journal_id, journal_number: sale.journal_number }, reused: true };
   const result = await postJournal(svc, {
     entryDate: sale.transaction_date,
@@ -379,15 +380,19 @@ export default async function (req) {
         if (limit > 0 && round2((customer.balance || 0) + amountDue) > limit && !(role === 'admin' && String(body.creditOverrideReason || '').trim())) throw new Error('The unpaid balance exceeds this customer\'s credit limit');
       }
 
-      let receiptUris = (Array.isArray(body.receiptFileUris) ? body.receiptFileUris : []).filter(Boolean);
+      let receiptUris = Array.isArray(body.receiptFileUris) ? body.receiptFileUris : [];
       if (receiptUris.length > 8 || receiptUris.some(uri => typeof uri !== 'string' || !uri.startsWith('private/') || uri.length > 2000)) throw new Error('Attach valid private receipt photos');
       const receiptReference = String(body.receiptReference || '').trim();
+      const originalPhotoOwner = receiptUris.length && sameSaleSlipPhotos(sale?.receipt_file_uris, receiptUris) ? sale.recorded_by : null;
+      const retainedLegacyPhotos = originalPhotoOwner && !sale.sale_slip_policy;
       if (submit) {
         if (!receiptUris.length) throw new Error('A readable photograph of the supply receipt is required to record the sale');
-        if (!receiptReference) throw new Error('The receipt reference is required to record the sale');
-        receiptUris = await base44.validateReceiptPhotos(receiptUris, employee.id);
+        if (exchangeOnly) {
+          if (!receiptReference) throw new Error('The receipt reference is required to record the sale');
+          receiptUris = await base44.validateReceiptPhotos(receiptUris, employee.id);
+        } else saleSlipPhotos(receiptUris);
         await assertRunSupplyStock(svc, run, combinedLines, transactionDate);
-        const recorded = await readRecords(svc.entities.FieldSale, { commercial_id: employee.id, customer_id: customer.id, transaction_date: transactionDate });
+        const recorded = receiptReference ? await readRecords(svc.entities.FieldSale, { commercial_id: employee.id, customer_id: customer.id, transaction_date: transactionDate }) : [];
         if (recorded.some(row => row.id !== sale?.id && (row.stock_moved_at || !['draft','returned','cancelled'].includes(row.status))
           && String(row.receipt_reference || '').trim().toLocaleLowerCase() === receiptReference.toLocaleLowerCase())) {
           throw new Error('This customer receipt is already recorded for this day. Open the existing sale instead of submitting it again.');
@@ -400,7 +405,7 @@ export default async function (req) {
         ...run,
         commercial_id: employee.id,
         commercial_name: employee.full_name,
-        recorded_by: user.id,
+        recorded_by: !submit && originalPhotoOwner ? originalPhotoOwner : user.id,
         customer_id: customer.id,
         customer_name: customer.business_name || '',
         location_id: location?.id || '',
@@ -420,6 +425,7 @@ export default async function (req) {
         due_date: amountDue > 0 ? addDays(transactionDate, terms) : '',
         receipt_reference: receiptReference,
         receipt_file_uris: receiptUris,
+        ...((!exchangeOnly || !submit) && !retainedLegacyPhotos && {sale_slip_policy:SALE_SLIP_POLICY}),
         stock_replacements: replacements,
         stock_replacements_declared: body.replacementsDeclared??replacements.length>0,
         notes: body.notes || '',
@@ -430,11 +436,20 @@ export default async function (req) {
       };
       payload.request_fingerprint = supplyRequestFingerprint(body, payload, lines.map(line => ({ product_id: line.product.id, unit_price: line.unitPrice })));
 
-      if (!sale) {
+      const isNew = !sale;
+      if (isNew) {
         payload.sale_number = await nextSequence(svc, 'next_field_sale_number', 'FS', 6);
         payload.idempotency_key = body.idempotencyKey || '';
-        sale = await svc.entities.FieldSale.create(payload);
-      } else {
+        // Allocate a real source ID without trusting the incoming proof as a stored legacy attachment.
+        sale = await svc.entities.FieldSale.create(submit && !exchangeOnly ? {...payload,receipt_file_uris:[]} : payload);
+      }
+      if (submit && !exchangeOnly) {
+        payload.receipt_file_uris = await base44.claimSaleSlipPhotos(receiptUris, {sourceType:'FieldSale',sourceId:sale.id,employeeId:employee.id,
+          ...(originalPhotoOwner && {originalOwnerId:originalPhotoOwner})});
+        payload.sale_slip_policy = SALE_SLIP_POLICY;
+        if (isNew) await svc.entities.FieldSale.update(sale.id, {receipt_file_uris:payload.receipt_file_uris,sale_slip_policy:SALE_SLIP_POLICY});
+      }
+      if (!isNew) {
         await svc.entities.FieldSale.update(sale.id, payload);
         await svc.entities.FieldSaleLine.deleteMany({ field_sale_id: sale.id });
       }
@@ -535,7 +550,7 @@ export default async function (req) {
               amount_collected: cashPortion,
               collection_date: payload.collection_date || transactionDate,
               method: 'cash',
-              reference: receiptReference,
+              reference: receiptReference || sale.sale_number,
               status: 'held_by_commercial',
               handed_over_amount: 0,
               received_amount: 0,
@@ -599,7 +614,15 @@ export default async function (req) {
       const lines = await svc.entities.FieldSaleLine.filter({ field_sale_id: sale.id });
       if (!lines.length) throw new Error('This sale has no lines');
 
-      const { journal } = await recordSaleAccounting(svc, sale, lines, { id: user.id, name: employee?.full_name || user.full_name });
+      const plan = await buildSaleJournal(svc, sale, lines);
+      if (sale.supply_kind !== 'exchange') {
+        const photos = saleSlipPhotos(body.receiptFileUris ?? sale.receipt_file_uris);
+        const retained = sameSaleSlipPhotos(photos, sale.receipt_file_uris);
+        const verified = await base44.claimSaleSlipPhotos(photos, {sourceType:'FieldSale',sourceId:sale.id,employeeId:sale.commercial_id,
+          ...(retained && sale.recorded_by && {originalOwnerId:sale.recorded_by})});
+        await svc.entities.FieldSale.update(sale.id, {receipt_file_uris:verified,sale_slip_policy:SALE_SLIP_POLICY});
+      }
+      const { journal } = await recordSaleAccounting(svc, sale, lines, { id: user.id, name: employee?.full_name || user.full_name }, false, plan);
 
       return Response.json({
         sale: await svc.entities.FieldSale.get(sale.id),

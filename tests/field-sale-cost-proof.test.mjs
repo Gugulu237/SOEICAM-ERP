@@ -1,3 +1,4 @@
+import {fixtureSaleSlip} from './helpers/sale-slip.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture,fieldHandler,validSupply,request,staff,date} from './helpers/commercial-supply.mjs';
@@ -8,7 +9,7 @@ const message=/Recorded field-sale costs do not match actual delivered stock/;
 function manager(f){f.client.auth.me=async()=>({id:'manager',role:'admin',full_name:'Manager'});f.client.entities.Employee.filter=async()=>[];}
 function legacy(){
  const f=fixture(),{tables:t}=f;
- t.FieldSale.push({id:'legacy',sale_number:'FS-LEGACY',commercial_id:staff.id,commercial_name:staff.full_name,customer_id:'customer-a',customer_name:'Customer A',status:'submitted',stock_moved_at:new Date().toISOString(),custodian_warehouse_id:'van-stock',transaction_date:date,payment_type:'credit',subtotal:1000,tax_total:0,total:1000,amount_collected:0,amount_due:1000,cost_of_goods:400});
+ t.FieldSale.push({id:'legacy',sale_number:'FS-LEGACY',commercial_id:staff.id,commercial_name:staff.full_name,customer_id:'customer-a',customer_name:'Customer A',status:'submitted',receipt_file_uris:fixtureSaleSlip(staff.user_id),recorded_by:staff.user_id,stock_moved_at:new Date().toISOString(),custodian_warehouse_id:'van-stock',transaction_date:date,payment_type:'credit',subtotal:1000,tax_total:0,total:1000,amount_collected:0,amount_due:1000,cost_of_goods:400});
  t.FieldSaleLine.push({id:'legacy-line',field_sale_id:'legacy',product_id:'product-a',quantity:2,unit_cost:200,line_cost:400,line_total:1000,tax_amount:0});
  t.StockMovement.push({id:'legacy-issue',document_type:'FieldSale',document_id:'legacy',movement_type:'field_delivery',status:'approved',source_warehouse_id:'van-stock',product_id:'product-a',quantity:2,total_value:400,unit_cost:200,movement_date:date});
  Object.assign(t.StockBalance[0],{quantity:8,total_value:1600});manager(f);return f;

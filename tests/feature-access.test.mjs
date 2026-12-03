@@ -1,3 +1,4 @@
+import {claimFixtureSaleSlips, fixtureSaleSlip} from './helpers/sale-slip.mjs';
 import {saveManualJournal} from '../src/server/domain/manual-journals.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -45,7 +46,7 @@ async function requestClient(){
    'auth.js':'export const authenticateRequest=async()=>globalThis.__featureTest.context;',
    'entities.js':'export const serviceEntities=new Proxy({},{get:(_,k)=>globalThis.__featureTest.stores[k]});export const entityStore=k=>globalThis.__featureTest.stores[k];',
    'db.js':'export const transaction=fn=>fn();export const database=()=>({unsafe:async()=>[]});',
-   'files.js':'export const validateReceiptPhotos=async()=>{},validateExpenseReceipt=async()=>{};',
+   'files.js':'export const validateReceiptPhotos=async()=>{},validateExpenseReceipt=async()=>{},claimSaleSlipPhotos=(...args)=>globalThis.__featureTest.claimFixtureSaleSlips(...args);',
    'request-timing.js':'export const timingForRequest=()=>null;',
   };
   b.onResolve({filter:/server-only|(?:auth|entities|db|files|request-timing)\.js$/},args=>{
@@ -58,7 +59,7 @@ async function requestClient(){
  return (await compiled).createClientFromRequest(new Request('http://localhost/api/functions/fieldOps'));
 }
 test('actual request client lets general staff use checked Inventory and Sales features and records the real seller once',async()=>{
- const f=await fixture(),ctx=context();globalThis.__featureTest={context:ctx,stores:f.entities};
+ const f=await fixture(),ctx=context();globalThis.__featureTest={context:ctx,stores:f.entities,claimFixtureSaleSlips};
  const create=f.entities.AuditLog.create;f.entities.AuditLog.create=async value=>{if(!value.id)return create(value);if(f.rows.AuditLog.some(r=>r.id===value.id))throw Error('Duplicate request');f.rows.AuditLog.push(structuredClone(value));return structuredClone(value);};
  try{
   await f.entities.Employee.update('cashier',{role:'delivery_worker',full_name:'Actual worker'});
@@ -68,7 +69,7 @@ test('actual request client lets general staff use checked Inventory and Sales f
   await assert.rejects(client.entities.JournalEntry.filter({}),/does not allow|permit/);
   const sales=client.auth.forFeature('sales'),actor=await sales.auth.me();
   const options=await salesOrderAction(sales,actor,{action:'salesOrderWorkspace'});assert.equal(options.defaultSource,'company');
-  const body={action:'recordSuppliedOrder',receiptReference:'RCPT-100',sourceType:'company',requestKey:crypto.randomUUID(),date,customerId:'customer-a',sellerId:'cashier',paymentType:'credit',expectedTotal:1000,lines:[{product_id:'product-a',quantity:2,unit_price:500,discount_pct:0}]};
+  const body={action:'recordSuppliedOrder',receiptFileUris:fixtureSaleSlip(ctx.user.id),sourceType:'company',requestKey:crypto.randomUUID(),date,customerId:'customer-a',sellerId:'cashier',paymentType:'credit',expectedTotal:1000,lines:[{product_id:'product-a',quantity:2,unit_price:500,discount_pct:0}]};
   const result=await salesOrderAction(sales,actor,body);assert.equal(result.order.sales_supply_recorded_by,user.id);assert.equal(result.order.salesperson_id,'cashier');assert.equal((await f.entities.JournalEntry.list()).length,1);assert.equal((await f.entities.InvoiceLine.list())[0].cogs_total,600);
   assert.equal((await salesOrderAction(sales,actor,body)).reused,true);
   const reply=await (await compiled).invoke(new Request('http://localhost/api/functions/fieldOps',{method:'POST',body:JSON.stringify(body)}));assert.equal(reply.status,200);assert.equal((await reply.json()).reused,true);
@@ -109,7 +110,7 @@ test('Accounting checkbox authorizes a balanced manual draft for general staff w
 
 test('Cashier and Accounting checkboxes open invoice lookups without requiring the Sales checkbox',async()=>{
  for(const module of ['cashier','accounting']){
-  const f=await fixture(),ctx=context([module]);globalThis.__featureTest={context:ctx,stores:f.entities};
+  const f=await fixture(),ctx=context([module]);globalThis.__featureTest={context:ctx,stores:f.entities,claimFixtureSaleSlips};
   try{await requestClient();const response=await (await compiled).invoke(new Request('http://localhost/api/functions/fieldOps',{method:'POST',body:JSON.stringify({action:'invoiceWorkspace'})}));assert.equal(response.status,200);assert.equal((await response.json()).permissions.can_create,false);}finally{delete globalThis.__featureTest;}
  }
 });
@@ -127,12 +128,12 @@ test('approval grants authorize only the specific checked decision target',()=>{
 
 test('actual request client refuses company stock issues and sales for drivers and commercial agents despite saved grants',async()=>{
  for(const template of ['driver','commercial']){
-  const f=await fixture(),ctx=context(['inventory','sales','accounting','distribution'],template);globalThis.__featureTest={context:ctx,stores:f.entities};
+  const f=await fixture(),ctx=context(['inventory','sales','accounting','distribution'],template);globalThis.__featureTest={context:ctx,stores:f.entities,claimFixtureSaleSlips};
   try{
    const before=structuredClone(f.rows),client=await requestClient(),sales=client.auth.forFeature('sales'),actor=await sales.auth.me();
    assert.equal(effectiveRole(actor,ctx.employee),template);
    await assert.rejects(client.entities.StockBalance.create({product_id:'product-a',quantity:100}));
-   const body={action:'recordSuppliedOrder',receiptReference:'RCPT-100',sourceType:'company',requestKey:crypto.randomUUID(),date,customerId:'customer-a',sellerId:'cashier',paymentType:'credit',expectedTotal:1000,lines:[{product_id:'product-a',quantity:2,unit_price:500,discount_pct:0}]};
+   const body={action:'recordSuppliedOrder',receiptFileUris:fixtureSaleSlip(ctx.user.id),sourceType:'company',requestKey:crypto.randomUUID(),date,customerId:'customer-a',sellerId:'cashier',paymentType:'credit',expectedTotal:1000,lines:[{product_id:'product-a',quantity:2,unit_price:500,discount_pct:0}]};
    await assert.rejects(salesOrderAction(sales,actor,body),/Not permitted/);
    const response=await (await compiled).invoke(new Request('http://localhost/api/functions/fieldOps',{method:'POST',body:JSON.stringify(body)}));assert.equal(response.status,400);
    assert.deepEqual(f.rows,before);

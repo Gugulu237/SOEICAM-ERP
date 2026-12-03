@@ -34,8 +34,8 @@ export const HANDOVER_STATUS = {
 
 export const PAYMENT_LABEL = { cash: "Cash", credit: "Credit", exchange: "Exchange" };
 
-export async function uploadReceipt(file) {
-  const { file_uri } = await erp.integrations.Core.UploadPrivateFile({ file });
+export async function uploadReceipt(file, purpose) {
+  const { file_uri } = await erp.integrations.Core.UploadPrivateFile({ file, purpose });
   return file_uri;
 }
 

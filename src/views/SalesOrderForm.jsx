@@ -1,11 +1,13 @@
 import {useUnsavedChanges} from '@/hooks/useUnsavedChanges';
 import WorkspaceLoading from '@/components/shared/WorkspaceLoading';
 import {usePhoneLayout} from '@/hooks/usePhoneLayout';
+import ReceiptUploader from '@/components/field/ReceiptUploader';
 import MobileSaleFlow,{MobileSaleDetail} from '@/components/sales/MobileSaleFlow';
 import CashSaleDepositSelect from '@/components/sales/CashSaleDepositSelect';
 import ExchangePackagingNotice,{exchangePackagingWarningText} from '@/components/field/ExchangePackagingNotice';
 import {watchSalesStock} from '@/lib/sales-stock-refresh';
 import OutletReplacementPanel from '@/components/sales/OutletReplacementPanel';
+import SaleSlipPhotos from '@/components/sales/SaleSlipPhotos';
 import SaleReplacements from '@/components/field/SaleReplacements';
 import {validateSaleReplacements,validateReplacementDeclaration} from '@/lib/sale-replacements';
 import {inclusiveSaleLine,STANDARD_VAT_RATE} from '@/lib/sale-vat';
@@ -42,10 +44,11 @@ export default function SalesOrderForm({ownIssuedStock=false}){
   const {id}=useParams(),navigate=useNavigate(),back=useBack(ownIssuedStock?'/my-stock':'/sales'),{toast}=useToast(),today=businessDate();
   const [catalogue,setCatalogue]=useState(null),[order,setOrder]=useState(null),[loading,setLoading]=useState(true),[loadError,setLoadError]=useState(''),[retry,setRetry]=useState(0);
   const [source,setSource]=useState(''),[stockResult,setStockResult]=useState(null),[sourceLoading,setSourceLoading]=useState(false),[sourceError,setSourceError]=useState(''),[stockRetry,setStockRetry]=useState(0);
-  const [form,setForm]=useState({customer_id:'',location_id:'',payment_type:'cash',notes:'',receipt_reference:'',date:today,seller_id:'',replacements_declared:null}),[lines,setLines]=useState([]),[points,setPoints]=useState([]),[pointsError,setPointsError]=useState(''),[pointsLoading,setPointsLoading]=useState(false);
+  const [form,setForm]=useState({customer_id:'',location_id:'',payment_type:'cash',notes:'',receipt_reference:'',receipt_file_uris:[],date:today,seller_id:'',replacements_declared:null}),[lines,setLines]=useState([]),[points,setPoints]=useState([]),[pointsError,setPointsError]=useState(''),[pointsLoading,setPointsLoading]=useState(false);
   const [replacements,setReplacements]=useState([]);
   const [originalInvoices,setOriginalInvoices]=useState([]);
   const [pointsCustomerId,setPointsCustomerId]=useState(''),[pointsRetry,setPointsRetry]=useState(0);
+  const [uploading,setUploading]=useState(false);
   const [saving,setSaving]=useState(false),[saveError,setSaveError]=useState('');
   const [step,setStep]=useState(0),[pickerOpen,setPickerOpen]=useState(false),[sourcePickerOpen,setSourcePickerOpen]=useState(false);
   const busy=useRef(false),requestKey=useRef(crypto.randomUUID());
@@ -62,7 +65,7 @@ export default function SalesOrderForm({ownIssuedStock=false}){
   useEffect(()=>{
     let active=true;setLoading(true);setLoadError('');
     Promise.all([call({action:'salesOrderWorkspace'}),id?Promise.all([erp.entities.SalesOrder.get(id),readAll(erp.entities.SalesOrderLine,{order_id:id})]):null])
-      .then(([data,record])=>{if(!active)return;setCatalogue(data);if(record){const [saved,rows]=record;setOrder(saved);setSource(data.centralized_inventory?.enabled&&['draft','confirmed','ready'].includes(saved.status)?'company':saved.dispatch_id?'issued:'+saved.dispatch_id:saved.sales_supply_source==='company'?'company':'warehouse:'+saved.warehouse_id);setForm({customer_id:saved.customer_id,location_id:saved.location_id||'',payment_type:saved.payment_type||'cash',notes:saved.notes||'',receipt_reference:saved.receipt_reference||'',date:saved.order_date||today,seller_id:['draft','confirmed','ready'].includes(saved.status)?data.canChooseSeller&&(!ownIssuedStock||data.centralized_inventory?.enabled)?(saved.sales_supply_seller_id||saved.salesperson_id||data.currentSellerId||''):data.currentSellerId||'':saved.sales_supply_seller_id||saved.salesperson_id||''});setLines(rows);setReplacements(saved.stock_replacements||[]);setForm(f=>({...f,replacements_declared:saved.stock_replacements_declared??Boolean(saved.stock_replacements?.length)}));}
+      .then(([data,record])=>{if(!active)return;setCatalogue(data);if(record){const [saved,rows]=record;setOrder(saved);setSource(data.centralized_inventory?.enabled&&['draft','confirmed','ready'].includes(saved.status)?'company':saved.dispatch_id?'issued:'+saved.dispatch_id:saved.sales_supply_source==='company'?'company':'warehouse:'+saved.warehouse_id);setForm({customer_id:saved.customer_id,location_id:saved.location_id||'',payment_type:saved.payment_type||'cash',notes:saved.notes||'',receipt_reference:saved.receipt_reference||'',receipt_file_uris:saved.receipt_file_uris||[],date:saved.order_date||today,seller_id:['draft','confirmed','ready'].includes(saved.status)?data.canChooseSeller&&(!ownIssuedStock||data.centralized_inventory?.enabled)?(saved.sales_supply_seller_id||saved.salesperson_id||data.currentSellerId||''):data.currentSellerId||'':saved.sales_supply_seller_id||saved.salesperson_id||''});setLines(rows);setReplacements(saved.stock_replacements||[]);setForm(f=>({...f,replacements_declared:saved.stock_replacements_declared??Boolean(saved.stock_replacements?.length)}));}
         else{
           setOrder(null);
           const link=new URLSearchParams(typeof window==='undefined'?'':window.location.search);
@@ -108,7 +111,14 @@ export default function SalesOrderForm({ownIssuedStock=false}){
     return {...line,pricing_error:null,tax_rate:STANDARD_VAT_RATE,price_includes_vat:true,discount_amount:amounts.discount,tax_amount:amounts.tax,total:amounts.total};
   }),[lines,locked]);
   const exchangeOnly=!lines.length&&replacements.length>0;
-  const receiptRequired=!exchangeOnly||!centralExchange;
+  const receiptRequired=exchangeOnly&&!centralExchange;
+  const missingSlip=!exchangeOnly&&!form.receipt_file_uris.length;
+  const receiptControl=locked?null:exchangeOnly?(
+    <label className="block min-w-0 space-y-1 text-sm">{ui(receiptRequired?'Receipt reference number *':'Receipt reference number')}<Input required={receiptRequired} aria-label={ui('Receipt reference number')} autoComplete="off" maxLength={200} value={form.receipt_reference} placeholder={ui('Number on the receipt issued')} onChange={e=>setForm(f=>({...f,receipt_reference:e.target.value}))}/></label>
+  ):(
+    <ReceiptUploader purpose="sale-slip" fileUris={form.receipt_file_uris} disabled={saving}
+      onChange={uris=>{setSaveError('');setForm(f=>({...f,receipt_file_uris:uris}));}} onBusyChange={setUploading}/>
+  );
   const exchangeControls={central:centralExchange,packaging:sourceData?.packaging,locationConfigured:sourceData?!!sourceData.source?.replacement_warehouse_id:undefined};
   const originalInvoiceField=centralExchange&&replacements.length>0&&<label className="block space-y-1 text-sm">{ui('Original invoice (optional)')}
     <select aria-label={ui('Original invoice (optional)')} className={selectClass} value={form.original_invoice_id||''} onChange={event=>setForm(f=>({...f,original_invoice_id:event.target.value}))}>
@@ -153,6 +163,7 @@ export default function SalesOrderForm({ownIssuedStock=false}){
     const exchangeError=validateReplacementDeclaration(form.replacements_declared,replacements)||validateSaleReplacements({lines:calculated,stock_replacements:replacements,transaction_date:form.date},products.map(p=>({...p,quantity:p.available})),{central:centralExchange});
     if(exchangeError)return exchangeError;
     if(!exchangeOnly&&totals.total<=0)return 'Enter a positive sale total.';
+    if(index>=2&&missingSlip)return 'Attach a clear supply receipt photo before recording the sale.';
     if(index>=2&&receiptRequired&&!form.receipt_reference.trim())return 'Enter the reference number of the receipt issued before recording this sale.';
     if(index>=2&&missingCashAccount)return 'Choose a deposit account';
     return '';
@@ -169,14 +180,14 @@ export default function SalesOrderForm({ownIssuedStock=false}){
   function goTo(next){setStep(next);setSaveError('');if(typeof window!=='undefined')window.scrollTo?.({top:0,behavior:'instant'});}
   function advance(){const message=stepError(0)||stepError(1);if(message){setSaveError(ui(message));return;}goTo(2);}
   async function save(){
-    if(busy.current||locked||!sourceData)return;
+    if(busy.current||uploading||locked||!sourceData)return;
     const validation=stepError(2);if(validation){setSaveError(ui(validation));return;}
     const ids=new Set();
     for(const line of calculated){const p=products.find(p=>p.id===line.product_id),q=Number(line.quantity);if(!p||!Number.isFinite(q)||q<=0||q>p.available||ids.has(line.product_id)){setSaveError(ui('Choose distinct finished products and quantities available at this source.'));return;}ids.add(line.product_id);}
     busy.current=true;setSaving(true);setSaveError('');
     try{
       const selectedInvoice=originalInvoices.find(i=>i.id===form.original_invoice_id&&i.date<=form.date&&(!i.locationId||i.locationId===form.location_id));
-      const result=await call({action:'recordSuppliedOrder',requestKey:requestKey.current,orderId:id||undefined,updatedDate:order?.updated_date,...sourceInput(source),...(canChooseSeller?{sellerId:form.seller_id}:{}),customerId:form.customer_id,locationId:form.location_id,date:form.date,receiptReference:form.receipt_reference.trim(),paymentType:exchangeOnly?'exchange':form.payment_type,...(isCash&&cashAccountId?{treasuryAccountId:cashAccountId}:{}),...(centralExchange&&replacements.length&&selectedInvoice?{originalInvoiceId:selectedInvoice.id}:{}),replacementsDeclared:form.replacements_declared,stockReplacements:replacements,expectedTotal:totals.total,notes:form.notes,lines:calculated.map(l=>({product_id:l.product_id,quantity:l.quantity,unit_price:l.unit_price,discount_pct:l.discount_pct||0}))});
+      const result=await call({action:'recordSuppliedOrder',requestKey:requestKey.current,orderId:id||undefined,updatedDate:order?.updated_date,...sourceInput(source),...(canChooseSeller?{sellerId:form.seller_id}:{}),customerId:form.customer_id,locationId:form.location_id,date:form.date,...(exchangeOnly?{receiptReference:form.receipt_reference.trim()}:{receiptFileUris:form.receipt_file_uris}),paymentType:exchangeOnly?'exchange':form.payment_type,...(isCash&&cashAccountId?{treasuryAccountId:cashAccountId}:{}),...(centralExchange&&replacements.length&&selectedInvoice?{originalInvoiceId:selectedInvoice.id}:{}),replacementsDeclared:form.replacements_declared,stockReplacements:replacements,expectedTotal:totals.total,notes:form.notes,lines:calculated.map(l=>({product_id:l.product_id,quantity:l.quantity,unit_price:l.unit_price,discount_pct:l.discount_pct||0}))});
       toast({title:ui(exchangeOnly?'Exchange recorded and stock deducted':'Sale recorded and stock deducted'),description:exchangePackagingWarningText(result.order)});
       markSaved();
       navigate(ownIssuedStock?'/my-stock':result.invoiceId?'/sales/invoices/'+result.invoiceId:'/sales/'+result.order.id);
@@ -199,7 +210,7 @@ export default function SalesOrderForm({ownIssuedStock=false}){
       customerId={customer.id} locationId={form.location_id} deliveryDate={form.date} allowWrites={!saving}
       onDelivered={()=>setStockRetry(n=>n+1)}/>;
   if(phone&&locked)return <MobileSaleDetail order={order} lines={calculated} products={products} replacements={replacements} sellerName={sellerName} sourceLabel={sourceLabel} back={back} navigate={navigate}/>;
-  if(phone&&wizard)return <MobileSaleFlow pendingReplacements={pendingReplacements} record={order} cashDeposit={cashDeposit} initialPurpose={typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('purpose')==='exchange'?'replacement':'sale'} step={step} goTo={goTo} advance={advance} back={back} form={form} setForm={setForm} customer={customer} catalogue={catalogue} points={points} pointsLoading={pointsLoading} pointsError={pointsError} pointsCustomerId={pointsCustomerId} retryPoints={()=>setPointsRetry(n=>n+1)} canChooseSeller={canChooseSeller} changeSeller={changeSeller} sellerName={sellerName} today={today} sourceLabel={sourceLabel} products={products} lines={lines} calculated={calculated} changeLine={changeLine} setProductQuantity={setProductQuantity} replacements={replacements} setReplacements={setReplacements} exchangeOnly={exchangeOnly} exchangeControls={exchangeControls} receiptRequired={receiptRequired} originalInvoiceField={originalInvoiceField} totals={totals} saving={saving} saveError={saveError} save={save} canSave={!missingCashAccount&&!calculated.some(line=>line.pricing_error)&&!!sourceData&&!sourceLoading&&!sourceError&&pointsCustomerId===form.customer_id&&!pointsLoading&&!pointsError&&(lines.length>0||replacements.length>0)&&!!form.customer_id&&!!form.seller_id&&!!form.date} onRefreshStock={()=>setStockRetry(n=>n+1)} sourceLoading={sourceLoading} sourceError={sourceError} sourceControls={<>
+  if(phone&&wizard)return <MobileSaleFlow pendingReplacements={pendingReplacements} record={order} cashDeposit={cashDeposit} initialPurpose={typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('purpose')==='exchange'?'replacement':'sale'} step={step} goTo={goTo} advance={advance} back={back} form={form} setForm={setForm} customer={customer} catalogue={catalogue} points={points} pointsLoading={pointsLoading} pointsError={pointsError} pointsCustomerId={pointsCustomerId} retryPoints={()=>setPointsRetry(n=>n+1)} canChooseSeller={canChooseSeller} changeSeller={changeSeller} sellerName={sellerName} today={today} sourceLabel={sourceLabel} products={products} lines={lines} calculated={calculated} changeLine={changeLine} setProductQuantity={setProductQuantity} replacements={replacements} setReplacements={setReplacements} exchangeOnly={exchangeOnly} exchangeControls={exchangeControls} receiptControl={receiptControl} originalInvoiceField={originalInvoiceField} totals={totals} saving={saving} saveError={saveError} save={save} canSave={!uploading&&!missingSlip&&!missingCashAccount&&!calculated.some(line=>line.pricing_error)&&!!sourceData&&!sourceLoading&&!sourceError&&pointsCustomerId===form.customer_id&&!pointsLoading&&!pointsError&&(lines.length>0||replacements.length>0)&&!!form.customer_id&&!!form.seller_id&&!!form.date} onRefreshStock={()=>setStockRetry(n=>n+1)} sourceLoading={sourceLoading} sourceError={sourceError} sourceControls={<>
     {central?<p className="rounded-lg border bg-secondary px-3 py-2 text-xs font-semibold text-primary">{ui('Company stock')}</p>:<SaleStockPicker open={sourcePickerOpen} onOpenChange={setSourcePickerOpen} value={source} options={sourceOptions} onChange={setSource} disabled={saving} fallbackLabel={source?sourceLabel:''}/>}
     <div className="flex items-center justify-between gap-2"><LearnMore title={ui('Stock source')}><p>{ui('Your sale deducts from company stock when recorded. No goods issue or unsold-stock return is required.')}</p></LearnMore><button type="button" onClick={()=>setStockRetry(n=>n+1)} disabled={sourceLoading} className="min-h-11 text-xs text-primary underline">{ui('Refresh stock')}</button></div>
     {sourceLoading&&<p role="status" className="text-xs text-muted-foreground">{ui('Checking available finished stock...')}</p>}{sourceError&&<p role="alert" className="text-xs text-red-700">{uiMessage(sourceError)}</p>}
@@ -207,12 +218,13 @@ export default function SalesOrderForm({ownIssuedStock=false}){
   return <div className="min-w-0 space-y-4">
     <PageHeader back={{onClick:back,label:ui('Back'),disabled:saving}} title={order?ui('Sales Order {0}',order.order_number):ui('Record a sale or exchange')} subtitle={order?<StatusBadge status={order.status}/>:undefined} actions={order?.invoice_id&&<Button onClick={()=>navigate('/sales/invoices/'+order.invoice_id)}><FileText size={16} className="mr-1"/>{ui('Open invoice')}</Button>}/>
     <ExchangePackagingNotice record={order}/>
+    {locked && <SaleSlipPhotos fileUris={order?.receipt_file_uris} reference={order?.receipt_reference} />}
     <div className="mx-auto w-full min-w-0 max-w-3xl rounded-xl border bg-white p-4 sm:p-6">
       {wizard&&<div className="mb-6"><p className="mb-3 text-xs font-semibold uppercase tracking-wide text-green-700">{ui('Step {0} of 2',step===2?2:1)}</p><nav aria-label={ui('Sale steps')} className="grid grid-cols-2 gap-2">{['Customer & products','Review & payment'].map((label,position)=>{const index=position===0?0:2;return <button type="button" key={label} disabled={saving||index>step} aria-current={step===index?'step':undefined} onClick={()=>goTo(index)} className={'rounded-xl border px-2 py-3 text-xs font-semibold '+(step===index?'border-green-700 bg-green-700 text-white':index<step?'border-green-200 bg-green-50 text-green-800':'text-slate-400')}><span className="mb-1 flex justify-center">{index<step?<Check size={16}/>:position+1}</span>{ui(label)}</button>;})}</nav><h2 className="mt-5 text-xl font-bold">{ui(step===2?'Review and record':'Build your sale')}</h2></div>}
       <fieldset disabled={saving||locked} className="min-w-0 space-y-5">
         {(!wizard||step!==2)&&<>
         <div className="grid min-w-0 gap-4 sm:grid-cols-2">
-          <div className="sm:col-span-2"><CustomerPicker customers={catalogue?.customers.filter(c=>!c.parent_id||c.id===form.customer_id)||[]} value={form.customer_id} disabled={saving||locked} fallbackName={order?.customer_name} onChange={id=>{const c=catalogue.customers.find(c=>c.id===id);setReplacements([]);setForm(f=>({...f,replacements_declared:null,customer_id:id,location_id:'',payment_type:Number(c?.payment_terms_days)>0?'credit':'cash'}));}}/></div>
+          <div className="sm:col-span-2"><CustomerPicker customers={catalogue?.customers.filter(c=>!c.parent_id||c.id===form.customer_id)||[]} value={form.customer_id} disabled={saving||locked} fallbackName={order?.customer_name} onChange={id=>{const c=catalogue.customers.find(c=>c.id===id);setReplacements([]);setForm(f=>({...f,replacements_declared:null,customer_id:id,receipt_file_uris:id===f.customer_id?f.receipt_file_uris:[],location_id:'',payment_type:Number(c?.payment_terms_days)>0?'credit':'cash'}));}}/></div>
           {(points.length>0||form.location_id)&&<label className="space-y-1 text-sm">{ui('Delivered To (Branch)')}<select aria-label={ui('Delivered To (Branch)')} className={selectClass} value={form.location_id} disabled={saving||locked||pointsLoading||pointsCustomerId!==form.customer_id} onChange={e=>setForm(f=>({...f,location_id:e.target.value}))}><option value="">{points.length?ui('Choose delivery point'):customer?.business_name}</option>{points.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}{form.location_id&&!points.some(p=>p.id===form.location_id)&&<option disabled={!locked} value={form.location_id}>{locked?order?.location_name:ui('Previous delivery point is unavailable. Choose the current destination.')}</option>}</select></label>}
           {!exchangeOnly&&<label className="space-y-1 text-sm">{ui('Payment Type')}<select aria-label={ui('Payment Type')} className={selectClass} value={form.payment_type} onChange={e=>setForm(f=>({...f,payment_type:e.target.value}))}><option value="cash">{ui('Cash')}</option><option value="credit">{ui('Credit')}</option></select></label>}
           <label className="space-y-1 text-sm">{ui('Sale date *')}<Input required aria-label={ui('Sale date')} type="date" max={today} value={form.date} onChange={e=>setForm(f=>({...f,date:e.target.value}))}/></label>
@@ -256,7 +268,7 @@ export default function SalesOrderForm({ownIssuedStock=false}){
         {!locked&&!exchangeOnly&&<SaleBillingPreview customerName={customer?.business_name} amountDue={form.payment_type==='credit'?totals.total:0}/>}
         {originalInvoiceField}
         {locked&&order?.exchange_packaging_original_invoice_number&&<p className="text-sm"><a className="text-primary underline" href={'/sales/invoices/'+order.exchange_packaging_original_invoice_id}>{ui('Original invoice')}: {order.exchange_packaging_original_invoice_number}</a></p>}
-        <label className="block min-w-0 space-y-1 text-sm">{ui(receiptRequired?'Receipt reference number *':'Receipt reference number')}<Input required={receiptRequired} aria-label={ui('Receipt reference number')} autoComplete="off" maxLength={200} value={form.receipt_reference} placeholder={ui('Number on the receipt issued')} onChange={e=>setForm(f=>({...f,receipt_reference:e.target.value}))}/></label>
+        {receiptControl}
         <label className="block space-y-1 text-sm">{ui('Notes')}<Input value={form.notes} maxLength={2000} onChange={e=>setForm(f=>({...f,notes:e.target.value}))}/></label>
         <div className="space-y-1 text-right text-sm"><p>{ui('Net sales')}: {formatAccountingXAF(totals.net)}</p><p>{ui(!locked?'VAT included (19.25%)':order?.price_includes_vat?'VAT included':'Tax')}: {formatAccountingXAF(totals.tax)}</p><p className="text-lg font-bold">{ui('Total')}: {formatAccountingXAF(totals.total)}</p></div>
         </>}
@@ -264,7 +276,7 @@ export default function SalesOrderForm({ownIssuedStock=false}){
       {saveError&&<p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{uiMessage(saveError)}</p>}
       {wizard&&step<2&&<div className="sticky bottom-0 mt-5 flex gap-3 border-t bg-white py-4">{step>0&&<Button type="button" variant="outline" disabled={saving} onClick={()=>goTo(0)}><ArrowLeft size={17}/>{ui('Back')}</Button>}<Button type="button" className="min-h-12 flex-1" disabled={saving} onClick={advance}>{ui('Review sale')}<ArrowRight size={17} className="ml-2"/></Button></div>}
       {wizard&&step===2&&<Button type="button" variant="outline" className="mt-4 w-full" disabled={saving} onClick={()=>goTo(0)}>{ui('Edit products')}</Button>}
-      {!locked&&(!wizard||step===2)&&<Button className="mt-5 w-full sm:w-auto" disabled={saving||missingCashAccount||calculated.some(line=>line.pricing_error)||!sourceData||sourceLoading||!!sourceError||pointsCustomerId!==form.customer_id||pointsLoading||!!pointsError||(!lines.length&&!replacements.length)||!form.customer_id||!form.seller_id||!form.date} onClick={save}><Save size={16} className="mr-2"/>{saving?ui('Recording...'):ui(exchangeOnly?'Record exchange & deduct stock':'Record sale & deduct stock')}</Button>}
+      {!locked&&(!wizard||step===2)&&<Button className="mt-5 w-full sm:w-auto" disabled={saving||uploading||missingSlip||missingCashAccount||calculated.some(line=>line.pricing_error)||!sourceData||sourceLoading||!!sourceError||pointsCustomerId!==form.customer_id||pointsLoading||!!pointsError||(!lines.length&&!replacements.length)||!form.customer_id||!form.seller_id||!form.date} onClick={save}><Save size={16} className="mr-2"/>{saving?ui('Recording...'):ui(exchangeOnly?'Record exchange & deduct stock':'Record sale & deduct stock')}</Button>}
     </div>
     <SaleProductPicker open={pickerOpen&&!locked} onOpenChange={setPickerOpen} products={products.map(p=>({...p,available:quantityAfterReplacements(p,replacements)}))} lines={lines} onQuantityChange={setProductQuantity} disabled={saving||sourceLoading||!!sourceError}/>
   </div>;

@@ -1,3 +1,4 @@
+import {fixtureSaleSlip} from './helpers/sale-slip.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash, randomUUID} from 'node:crypto';
@@ -31,7 +32,7 @@ async function setup() {
   await s.StockBalance.create({warehouse_id:'factory',product_id:'product-a',quantity:24,unit_cost:40,total_value:960,
     lot_number:'TEST-LOT',qc_status:'approved',expiry_date:'2099-01-01'});
   const supply = customerId => salesOrderAction(client, manager, {action:'recordSuppliedOrder',sourceType:'warehouse',warehouseId:'factory',sellerId:'cashier',
-    customerId,date:collectionDay,requestKey:randomUUID(),receiptReference:'TEST-SALE-'+customerId,paymentType:'credit',expectedTotal:6000,
+    customerId,date:collectionDay,requestKey:randomUUID(),receiptFileUris:fixtureSaleSlip(manager.id),paymentType:'credit',expectedTotal:6000,
     lines:[{product_id:'product-a',quantity:12,unit_price:500,discount_pct:0}],replacementsDeclared:false,stockReplacements:[]});
   await supply('customer-a');
   const collect = async (due, reference, customerId='customer-a') => (await recordOutletExpiryReceipt(client,manager,{action:'recordOutletExpiryReceipt',
