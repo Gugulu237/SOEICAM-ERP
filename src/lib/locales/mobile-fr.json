@@ -1091,5 +1091,14 @@
   "Salary expense already posted for {0}": "Charges de personnel déjà comptabilisées pour {0}",
   "Journal entries": "Écritures comptables",
   "Check these wages against this payroll before approving it.": "Rapprochez ces salaires du présent état de paie avant de le valider.",
-  "Journal references": "Références des écritures"
+  "Journal references": "Références des écritures",
+  "Operating receipts": "Encaissements d’exploitation",
+  "Operating payments": "Décaissements d’exploitation",
+  "Net cash from operating activities": "Flux net de trésorerie des activités d’exploitation",
+  "Investing receipts": "Encaissements d’investissement",
+  "Investing payments": "Décaissements d’investissement",
+  "Net cash from investing activities": "Flux net de trésorerie des activités d’investissement",
+  "Financing receipts": "Encaissements de financement",
+  "Financing payments": "Décaissements de financement",
+  "Net cash from financing activities": "Flux net de trésorerie des activités de financement"
 }
