@@ -1,4 +1,5 @@
 import ReportExport from '@/components/shared/ReportExport';
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
 import { cashFlowDocument } from '@/lib/report-models';
 
 /* localized-messages */
@@ -17,7 +18,6 @@ import StatementAccountDrilldown from './StatementAccountDrilldown';
 import { formatDate } from '@/lib/formatters';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { ChevronDown, ChevronRight, Download, RefreshCw } from 'lucide-react';
 
 const selectClass = 'h-10 rounded-md border border-slate-200 bg-white px-3 text-sm';
@@ -49,7 +49,7 @@ export default function CashFlowStatement() {
     return (account === 'all' || h.cash_account_ids.includes(account)) && (activity === 'all' || (activity === 'transfer' ? h.internal_transfer > 0 : h.allocations.some(a => a.activity === activity))) && (!q || [h.journal_number, h.description, h.reference, ...h.cash_accounts, ...h.counterpart_accounts].join(' ').toLowerCase().includes(q));
   }), [report, search, account, activity, showHistory]);
   const pages = Math.max(1, Math.ceil(history.length / 50)), shown = history.slice((page - 1) * 50, page * 50);
-  const changed = report && (range.from !== report.from || range.to !== report.to);
+  const exportDisabled = loading || !!error || !report || range.from !== report.from || range.to !== report.to;
   const download = () => {
     const url = URL.createObjectURL(new Blob([cashFlowCsv(report)], { type: 'text/csv;charset=utf-8;' }));
     const link = document.createElement('a'); link.href = url; link.download = `SOEICAM-Cash-Flow-${report.from}-to-${report.to}.csv`; document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -67,14 +67,18 @@ export default function CashFlowStatement() {
     }
   };
   return <div className="space-y-5">
-    <form data-statement-export className="flex flex-wrap items-end gap-3 rounded-lg border bg-white p-4 print:hidden" onSubmit={e => { e.preventDefault(); run(range); }}>
-      <div><Label htmlFor="cashflow-from">{ui("From")}</Label><Input id="cashflow-from" type="date" required disabled={loading} value={range.from} onChange={e => setRange({ ...range, from: e.target.value })} /></div>
-      <div><Label htmlFor="cashflow-to">{ui("To")}</Label><Input id="cashflow-to" type="date" required disabled={loading} value={range.to} onChange={e => setRange({ ...range, to: e.target.value })} /></div>
-      <Button type="submit" disabled={loading}><RefreshCw size={15} className={`mr-2 ${loading ? 'animate-spin' : ''}`} />{loading ? ui("Running report...") : ui("Run cash flow")}</Button>
-      <Button type="button" variant="outline" disabled={!report || loading || changed} onClick={download}><Download size={15} className="mr-2" />{ui("Export statement & history")}</Button>
-      <ReportExport disabled={!report || loading || !!error || changed} getReport={() => cashFlowDocument(report)} />
-      {changed && <p className="w-full text-sm text-slate-700">{ui("Dates changed. Run cash flow to update the report.")}</p>}
-    </form>
+    <div data-statement-export className="space-y-3 rounded-lg border bg-white p-4 print:hidden">
+      <AccountingPeriodPicker idPrefix="cashflow" from={range.from} to={range.to} onChange={dates=>{
+        if (dates.from===range.from && dates.to===range.to) return;
+        setRange(dates);
+        return run(dates);
+      }}/>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" disabled={loading} onClick={()=>run(range)}><RefreshCw size={15} className={`mr-2 ${loading ? 'animate-spin' : ''}`} />{loading ? ui("Running report...") : ui("Run cash flow")}</Button>
+        <Button type="button" variant="outline" disabled={exportDisabled} onClick={download}><Download size={15} className="mr-2" />{ui("Export statement & history")}</Button>
+        <ReportExport disabled={exportDisabled} getReport={() => cashFlowDocument(report)} />
+      </div>
+    </div>
     {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">{uiMessage(error)} <span>{ui("Correct the issue and choose Run cash flow to retry.")}</span></div>}
     {loading && <p role="status" className="text-sm text-slate-500">{ui("Reading the posted cash ledger and checking balances...")}</p>}
     {report && !loading && <>

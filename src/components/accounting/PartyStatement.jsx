@@ -8,11 +8,12 @@ import React, { useState, useEffect, useMemo } from "react";
 import { erp } from "@/api/erpClient";
 import { formatXAF, formatDate } from "@/lib/formatters";
 import { round2 } from "@/lib/posting";
+import {partyStatementPeriod, documentPeriodMetadata} from '@/lib/party-statement-period';
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 // partyType: "customer" | "supplier". Charges = invoices/bills, credits = payments.
-export default function PartyStatement({ partyType }) {
+export default function PartyStatement({ partyType, period = {} }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const [parties, setParties] = useState([]);
@@ -38,11 +39,11 @@ export default function PartyStatement({ partyType }) {
     return()=>{active=false;};
   }, [partyId, partyType]);
 
-  const rows = useMemo(() => {
+  const {rows, opening, closing, undated} = useMemo(() => {
     const charges = docs.map((d) => ({
       date: partyType === "customer" ? d.invoice_date : d.bill_date,
       ref: d.invoice_number || d.bill_number,
-      description: d.opening_batch_id ? ui("Opening balance") : partyType === "customer" ? "Invoice" : ui("Supplier bill"),
+      description: d.opening_batch_id ? ui("Opening balance") : ui(partyType === "customer" ? "Invoice" : "Supplier bill"),
       charge: round2(d.total), credit: 0,
     }));
     const credits = payments.map((p) => ({
@@ -51,18 +52,18 @@ export default function PartyStatement({ partyType }) {
       description: ui("Payment ({0})", (p.payment_method || "").replace("_", " ")),
       charge: 0, credit: round2(p.amount),
     }));
-    let balance = 0;
-    return [...charges, ...credits]
-      .sort((a, b) => (a.date || "").localeCompare(b.date || ""))
-      .map((r) => { balance = round2(balance + r.charge - r.credit); return { ...r, balance }; });
-  }, [docs, payments, partyType, interfaceLanguage]);
+    return partyStatementPeriod([...charges, ...credits], period);
+  }, [docs, payments, partyType, period, interfaceLanguage]);
 
   const label = partyType === "customer" ? "Customer" : "Supplier";
+  const undatedMessage = undated ? ui('{0} transactions have no accounting date and are excluded from these balances.', undated) : '';
+  const exportRows = rows.map(row => [row.date, row.ref, row.description, row.charge, row.credit, row.balance]);
+  if (period.from) exportRows.unshift([period.from, '', ui('Opening balance'), '', '', opening]);
 
   return (
     <div>
       <div className="bg-white rounded-lg border border-slate-200 p-4 mb-4 max-w-md">
-        <Label>{label}</Label>
+        <Label>{ui(label)}</Label>
         <Select value={partyId} onValueChange={value=>{setLoading(true);setDocs([]);setPayments([]);setPartyId(value);}}>
           <SelectTrigger><SelectValue placeholder={ui("Select {0}", label.toLowerCase())} /></SelectTrigger>
           <SelectContent>
@@ -74,7 +75,8 @@ export default function PartyStatement({ partyType }) {
       {loading&&<p role="status">{ui('Loading statement...')}</p>}
       {partyId && !loading && !error && (
         <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
-          <div className="p-4"><ReportExport report={{title:`${label} statement`,metadata:[[label,parties.find(p=>p.id===partyId)?.business_name||parties.find(p=>p.id===partyId)?.name||partyId],['Period','All recorded dates']],notes:['Invoices / bills exclude drafts and cancellations. Payments include posted payments only.'],sections:[{title:'Transactions',columns:['Date','Reference','Description',...['Charge','Payment','Running balance'].map(label=>({label,type:'money'}))],rows:rows.map(r=>[r.date,r.ref,r.description,r.charge,r.credit,r.balance]),totals:[['','','Closing balance','','',rows.at(-1)?.balance||0]]}]}}/></div>
+          {undatedMessage && <p role="alert" className="p-4 text-sm text-amber-800">{undatedMessage}</p>}
+          <div className="p-4"><ReportExport report={{title:`${label} statement`,metadata:[[label,parties.find(p=>p.id===partyId)?.business_name||parties.find(p=>p.id===partyId)?.name||partyId],...documentPeriodMetadata(period)],notes:['Invoices / bills exclude drafts and cancellations. Payments include posted payments only.',...(undatedMessage?[undatedMessage]:[])],sections:[{title:'Transactions',columns:['Date','Reference','Description',...['Charge','Payment','Running balance'].map(label=>({label,type:'money'}))],rows:exportRows,totals:[['','','Closing balance','','',closing]]}]}}/></div>
           <div className="max-w-full overflow-x-auto"><table className="w-full text-sm">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-left text-slate-500">
@@ -87,6 +89,10 @@ export default function PartyStatement({ partyType }) {
               </tr>
             </thead>
             <tbody>
+              {period.from && <tr className="bg-slate-50 font-medium">
+                <td className="px-4 py-2" colSpan={5}>{ui("Opening balance")}</td>
+                <td className="px-4 py-2 text-right">{formatXAF(opening)}</td>
+              </tr>}
               {rows.length === 0 && <tr><td colSpan={6} className="px-4 py-10 text-center text-slate-400">{ui("No transactions")}</td></tr>}
               {rows.map((r, i) => (
                 <tr key={i} className="border-b border-slate-100">
@@ -99,14 +105,12 @@ export default function PartyStatement({ partyType }) {
                 </tr>
               ))}
             </tbody>
-            {rows.length > 0 && (
               <tfoot>
                 <tr className="font-bold bg-slate-50">
                   <td className="px-4 py-3" colSpan={5}>{ui("Closing balance")}</td>
-                  <td className="px-4 py-3 text-right">{formatXAF(rows[rows.length - 1].balance)}</td>
+                  <td className="px-4 py-3 text-right">{formatXAF(closing)}</td>
                 </tr>
               </tfoot>
-            )}
           </table></div>
         </div>
       )}

@@ -6,6 +6,7 @@ import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
 import React, { useMemo } from "react";
 import { formatXAF } from "@/lib/formatters";
 import { agingBucket } from "@/lib/ar-ap";
+import { businessDate } from '@/lib/business-date';
 
 const BUCKETS = [
   ["current", "Current"],
@@ -16,7 +17,7 @@ const BUCKETS = [
 ];
 
 // docs: [{ party_name, due_date, balance }] — open documents only
-export default function AgingTable({ docs, title="Aging report" }) {
+export default function AgingTable({ docs, title="Aging report", metadata=[], notes=[] }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const { rows, totals } = useMemo(() => {
@@ -35,7 +36,7 @@ export default function AgingTable({ docs, title="Aging report" }) {
 
   return (
     <div className="bg-white rounded-lg border border-slate-200 overflow-x-auto">
-      <div className="p-4"><ReportExport report={{title,metadata:[['As at',new Date().toISOString().slice(0,10)]],sections:[{title,columns:['Party',...BUCKETS.map(([,label])=>({label,type:'money'})),{label:'Total',type:'money'}],rows:rows.map(r=>[r.party,...BUCKETS.map(([key])=>r[key]),r.total]),totals:[['Totals',...BUCKETS.map(([key])=>totals[key]),totals.total]]}]}}/></div>
+      <div className="p-4"><ReportExport report={{title,metadata:[['As at',businessDate()],...metadata],notes,sections:[{title,columns:['Party',...BUCKETS.map(([,label])=>({label,type:'money'})),{label:'Total',type:'money'}],rows:rows.map(r=>[r.party,...BUCKETS.map(([key])=>r[key]),r.total]),totals:[['Totals',...BUCKETS.map(([key])=>totals[key]),totals.total]]}]}}/></div>
       <table className="w-full text-sm">
         <thead>
           <tr className="bg-slate-50 border-b border-slate-200 text-left text-slate-500">

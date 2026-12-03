@@ -52,15 +52,18 @@ test('report screen runs dates, filters history without changing totals, paginat
     assert.match(french, /tr.sorerie/i);
     paint();
     const history = () => r.elements.find(e => e.props.onClick && e.props['aria-expanded'] !== undefined && e.children.flat().includes('Cash movement history'))?.props;
+    const period = () => r.elements.find(e => e.props.idPrefix === 'cashflow').props;
+    assert.deepEqual([period().from,period().to],['2026-01-01','2026-10-19']);
     assert.equal(history()['aria-expanded'], false);
     history().onClick(); html = paint();
     assert.equal(history()['aria-expanded'], true); assert.match(html, /Page 1 of 2/); assert.ok(!html.includes('/accounting/journals/j50'));
     button('Next').onClick(); html = paint(); assert.match(html, /Page 2 of 2/); assert.match(html, /\/accounting\/journals\/j50/); assert.equal(calls, 1);
     prop('Search cash history').onChange({ target: { value: 'Receipt 50' } }); html = paint(); assert.match(html, /1 movements/); assert.match(html, /51 XAF/); assert.equal(calls, 1);assert.equal(r.reportExport.getReport().sections.at(-1).rows.length,51);
-    prop('cashflow-from').onChange({ target: { value: '2026-10-02' } }); html = paint(); assert.match(html, /Dates changed/); assert.equal(r.reportExport.disabled, true);
-    const submit = r.elements.find(e => e.tag === 'form').props.onSubmit; submit({ preventDefault() {} }); await r.flush(); html = paint();
+    const changed=period().onChange({from:'2026-10-02',to:'2026-10-31'}); paint(); assert.equal(r.reportExport.disabled,true);
+    await changed; html=paint();
     assert.equal(history()['aria-expanded'], false); history().onClick(); html = paint();
     assert.match(html, /No cash movements match/); assert.equal(calls, 2); assert.equal(r.reportExport.disabled, false);
-    fail = true; r.elements.find(e => e.tag === 'form').props.onSubmit({ preventDefault() {} }); await r.flush(); html = paint(); assert.match(html, /Connection unavailable/); assert.ok(!html.includes('Cash account reconciliation')); assert.equal(r.reportExport.disabled, true);
+    assert.deepEqual(r.reportExport.getReport().metadata.slice(0,2),[['From','2026-10-02'],['To','2026-10-31']]);
+    fail = true; await button('Run cash flow').onClick(); html = paint(); assert.match(html, /Connection unavailable/); assert.ok(!html.includes('Cash account reconciliation')); assert.equal(r.reportExport.disabled, true);
   } finally { r.cleanup(); delete globalThis.__flowUI; }
 });

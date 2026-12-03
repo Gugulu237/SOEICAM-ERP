@@ -57,6 +57,21 @@ test('new schedules suggest only the one active supplier payable mapped to an el
  await entities.Account.update('payable',{is_active:false});
  assert.equal((await read()).default_payable_account_id,'');
 });
+test('recurring-period filters include the first and last charge dates and use the recorded bill date',async()=>{
+  const f=await setup(),s=f.entities;
+  const filters={from:date,to:date};
+  assert.equal((await recurringExpenseWorkspace(s,context,filters)).rows.length,1);
+  const nextMonth=shiftMonth(month,1);
+  const oneMonth=await recurringExpenseWorkspace(s,context,{from:nextMonth+'-01',to:nextMonth+'-28',today:shiftMonth(month,2)+'-05'});
+  assert.equal(oneMonth.due_pending_count,1);assert.deepEqual(oneMonth.rows.map(row=>row.period),[nextMonth]);
+  await recordRecurringExpense(s,context,await f.body('accrue'));
+  const bookedDate=shiftMonth(month,-1)+'-27',bill=(await s.Bill.list())[0];
+  await s.Bill.update(bill.id,{bill_date:bookedDate});
+  assert.equal((await recurringExpenseWorkspace(s,context,filters)).rows.length,0);
+  const matched=await recurringExpenseWorkspace(s,context,{from:bookedDate,to:bookedDate});
+  assert.equal(matched.rows.length,1);assert.equal(matched.rows[0].bill_date,bookedDate);
+  assert.equal(matched.summaries[0].accrued_unpaid_total,bill.balance);
+});
 test('monthly charges appear on reads, catch up after missed months and do not silently post financial records',async()=>{
   const f=await setup(),before=structuredClone(f.rows);
   const first=await recurringExpenseWorkspace(f.entities,context),later=await recurringExpenseWorkspace(f.entities,context,{today:shiftMonth(month,3)+'-10'});

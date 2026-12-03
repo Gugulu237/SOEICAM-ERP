@@ -14,9 +14,10 @@ async function renderer(){
   b.onResolve({filter:/^react\/jsx-runtime$/},a=>component.test(a.importer)?{path:'jsx',namespace:'capture'}:undefined);
   b.onLoad({filter:/.*/,namespace:'capture'},()=>({contents:`import {jsx as x,jsxs as xs,Fragment} from ${JSON.stringify(require.resolve('react/jsx-runtime'))};export {Fragment};export const jsx=(tag,props,key)=>{globalThis.__recurringUI.capture(tag,props,props?.children);return x(tag,props,key);};export const jsxs=(tag,props,key)=>{globalThis.__recurringUI.capture(tag,props,props?.children);return xs(tag,props,key);};`,resolveDir:process.cwd()}));
   b.onResolve({filter:/^react$/},a=>component.test(a.importer)?{path:a.importer,namespace:'hooks'}:undefined);
-  b.onLoad({filter:/.*/,namespace:'hooks'},({path:key})=>({contents:`import React from ${JSON.stringify(require.resolve('react'))};const key=${JSON.stringify(key)};export default React;export const useState=v=>globalThis.__recurringUI.state(key,v),useRef=v=>globalThis.__recurringUI.ref(key,v),useEffect=(fn,deps)=>globalThis.__recurringUI.effect(key,fn,deps),useCallback=fn=>fn;`,resolveDir:process.cwd()}));
+  b.onLoad({filter:/.*/,namespace:'hooks'},({path:key})=>({contents:`import React from ${JSON.stringify(require.resolve('react'))};const key=${JSON.stringify(key)};export default React;export const useState=v=>globalThis.__recurringUI.state(key,v),useRef=v=>globalThis.__recurringUI.ref(key,v),useEffect=(fn,deps)=>globalThis.__recurringUI.effect(key,fn,deps),useCallback=(fn,deps)=>{const memo=globalThis.__recurringUI.ref(key,null);if(!memo.current||deps.some((v,i)=>v!==memo.current.deps[i]))memo.current={fn,deps};return memo.current.fn;};`,resolveDir:process.cwd()}));
   const mocks={
-   '@/lib/recurring-expense-client':'export const recurringExpenseRequest=body=>globalThis.__recurringUI.request(body);',
+   '@/lib/recurring-expense-client':'export const recurringExpenseRequest=(body,range)=>globalThis.__recurringUI.request(body,range);',
+   '@/components/accounting/AccountingPeriodPicker':"export default props=>{globalThis.__recurringUI.capture('period-picker',props);return null;};",
    '@/hooks/useCurrentUser':'export const useCurrentUser=()=>({isAdmin:globalThis.__recurringUI.admin});',
    '@/hooks/usePhoneLayout':'export const usePhoneLayout=()=>!!globalThis.__recurringUI.phone;',
    '@/lib/router':'export const useNavigate=()=>()=>{};',
@@ -157,5 +158,32 @@ test('recurring landing exposes direct setup and grouped real unpaid balances wi
   assert.match(mobile.slice(0,firstDrawer),/New recurring expense/);
   assert.match(mobile.slice(0,firstDrawer),/Accrue due charges \/ pay later/);
   assert.equal(calls.length,1);assert.equal(calls[0],undefined);
+ }finally{r.cleanup();globalThis.window=previousWindow;delete globalThis.__recurringUI;}
+});
+
+test('changing the mobile recurring period shows historical paid charges without writing or displaying a late response',async()=>{
+ const render=await renderer(),r=runtime(),previousWindow=globalThis.window,reads=[];
+ globalThis.__recurringUI=r;r.phone=true;globalThis.window={addEventListener(){},removeEventListener(){},matchMedia:()=>({matches:true})};
+ const payload={...setupData(),rows:[],summaries:[]},first={from:'2025-04-01',to:'2025-04-30'},second={from:'2025-05-01',to:'2025-05-31'};
+ const draw=()=>{r.beforeRender();return render('workspace',{});};
+ let finishApril;
+ r.request=(body,range)=>{
+  assert.equal(body,undefined);reads.push(range);
+  if(range.from===first.from)return new Promise(resolve=>{finishApril=resolve;});
+  const settled={id:'settled',account_name:'Historical settled rent',status:'paid',amount:1234,balance:0,period:'2025-05',bill_date:'2025-05-01'};
+  return Promise.resolve({...payload,rows:range.from?[settled]:[],summaries:[{id:'may',account_name:range.from?'Current May result':'All-date result'}]});
+ };
+ try{
+  draw();await r.flush();draw();assert.deepEqual(reads,[{from:'',to:''}]);
+  element(r,'period-picker').onChange(first);draw();await r.flush();
+  element(r,'period-picker').onChange(second);draw();await r.flush();
+  const history=draw();assert.match(history,/Current May result/);assert.match(history,/Historical settled rent/);
+  assert.equal(element(r,'select',e=>e.props['aria-label']==='Expense status').value,'all');
+  assert.equal(element(r,'option',e=>e.props.value==='overview'),undefined);
+  finishApril({...payload,summaries:[{id:'april',account_name:'Late April result'}]});
+  await new Promise(resolve=>setImmediate(resolve));
+  const result=draw();assert.match(result,/Current May result/);assert.doesNotMatch(result,/Late April result/);
+  assert.ok(reads.some(range=>range.from===first.from&&range.to===first.to));
+  assert.ok(reads.some(range=>range.from===second.from&&range.to===second.to));
  }finally{r.cleanup();globalThis.window=previousWindow;delete globalThis.__recurringUI;}
 });

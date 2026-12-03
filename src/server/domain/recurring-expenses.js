@@ -81,8 +81,9 @@ export async function recurringExpenseWorkspace(stores,context,{from,to,reportOn
   const byBill=new Map(bills.map(b=>[b.id,b])),byAccount=new Map(accounts.map(account=>[account.id,account])),cashIds=new Set(treasury.map(row=>row.gl_account_id)),rows=[];
   for(const account of accounts.filter(a=>a.recurring_expense))for(const month of recurringMonths(account.recurring_expense,today.slice(0,7))){
     const row=occurrence(account,month);if(!row)continue;
-    if(from&&row.bill_date<from||to&&row.bill_date>to)continue;
     const bill=byBill.get(row.id);
+    const billDate=bill?.bill_date||row.bill_date;
+    if(from&&billDate<from||to&&billDate>to)continue;
     const blockedReason=!active(account)||!recurringExpenseAccount(account)?'Reactivate the expense account before posting.':!bill&&payrollManaged(account)?'Salaries are managed in Payroll.':!reportOnly&&!bill&&!suppliers.some(supplier=>supplier.id===row.supplier_id&&supplier.is_active!==false&&!supplier.supplier_removed_at)?'Choose an active supplier or landlord before recognizing this charge.':!reportOnly&&!bill&&!validPayable(byAccount.get(row.payable_account_id),cashIds)?'Choose an active supplier payable account.':'';
     rows.push({...row,...(bill?{amount:Number(bill.total??row.amount),bill_date:bill.bill_date||row.bill_date,due_date:bill.due_date||row.due_date,supplier_id:bill.supplier_id||row.supplier_id,supplier_name:bill.supplier_name||row.supplier_name,payable_account_id:bill.payable_account_id||row.payable_account_id,payable_account_name:bill.payable_account_name||byAccount.get(bill.payable_account_id)?.name||''}:{}),status:bill?.status||'pending',amount_paid:Number(bill?.amount_paid||0),balance:bill?Number(bill.balance):row.amount,bill_id:bill?.id||'',pending_payment:payments.some(p=>p.bill_id===bill?.id),payroll_managed:payrollManaged(account),blocked:!!blockedReason,blocked_reason:blockedReason});
     if(rows.length>10000)throw Error('Use a narrower recurring expense reporting period.');

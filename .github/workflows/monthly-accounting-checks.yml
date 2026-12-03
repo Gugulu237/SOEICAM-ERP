@@ -6,6 +6,16 @@ on:
       - 'src/components/accounting/**'
       - 'src/views/FixedAssets.jsx'
       - 'src/views/RecurringExpenses.jsx'
+      - 'src/views/FinancialStatements.jsx'
+      - 'src/views/GeneralLedger.jsx'
+      - 'src/views/TrialBalance.jsx'
+      - 'src/views/Treasury.jsx'
+      - 'src/views/Receivables.jsx'
+      - 'src/views/Payables.jsx'
+      - 'src/components/expenses/**'
+      - 'src/lib/accounting-period.js'
+      - 'src/lib/party-statement-period.js'
+      - 'src/lib/*-register.js'
       - 'src/app/api/accounting/**'
       - 'src/lib/asset*.js'
       - 'src/lib/recurring-*.js'
@@ -17,6 +27,13 @@ on:
       - 'tests/*depreciation*.test.mjs'
       - 'tests/recurring-*.test.mjs'
       - 'tests/financial-statements-ledger.test.mjs'
+      - 'tests/accounting-period*.test.mjs'
+      - 'tests/*-reports-ui.test.mjs'
+      - 'tests/statement-account-drilldown-ui.test.mjs'
+      - 'tests/register-document-loaders.test.mjs'
+      - 'tests/cash-flow-ui.test.mjs'
+      - 'tests/treasury-period-ui.test.mjs'
+      - 'tests/income-statement-sources-ui.test.mjs'
       - 'package*.json'
       - '.github/workflows/monthly-accounting-checks.yml'
 permissions:
@@ -43,5 +60,19 @@ jobs:
           tests/account-asset*.test.mjs tests/asset-register*.test.mjs
           tests/*depreciation*.test.mjs tests/fixed-assets*.test.mjs
           tests/recurring-*.test.mjs tests/financial-statements-ledger.test.mjs
+      - name: Verify accounting date selection, statements, registers and exports
+        env:
+          ACCOUNTING_TEST_CHROME: /usr/bin/google-chrome
+        run: >-
+          node --test --test-concurrency=2 tests/accounting-period*.test.mjs
+          tests/ledger-reports-ui.test.mjs tests/statement-account-drilldown-ui.test.mjs
+          tests/register-document-loaders.test.mjs tests/cash-flow-ui.test.mjs
+          tests/journal-register-audit-ui.test.mjs tests/treasury-period-ui.test.mjs
+          tests/income-statement-sources-ui.test.mjs
+      - name: Lint accounting period and expense controls
+        run: >-
+          npx eslint --quiet src/components/accounting/AccountingPeriodPicker.jsx
+          src/components/expenses/ExpenseFilterBar.jsx src/components/expenses/ExpenseRegister.jsx
+          src/lib/accounting-period.js src/lib/expense-register.js
       - name: Build application
         run: npm run build

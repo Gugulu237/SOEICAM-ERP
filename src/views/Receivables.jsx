@@ -1,4 +1,6 @@
 import { readAll } from '@/lib/field-pos';
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
+import {inDocumentPeriod, documentPeriodMetadata} from '@/lib/party-statement-period';
 
 /* localized-interface */
 import { ui } from '@/lib/i18n';
@@ -24,6 +26,8 @@ export default function Receivables() {
 
   const navigate = useNavigate();
   const [invoices, setInvoices] = useState([]);
+  const [period, setPeriod] = useState({from:'', to:''});
+  const [tab, setTab] = useState('invoices');
   const [loading, setLoading] = useState(true);
   const [error,setError] = useState('');
 
@@ -33,7 +37,8 @@ export default function Receivables() {
       .catch(e=>setError(e.message)).finally(() => setLoading(false));
   }, []);
 
-  const open = invoices.filter((i) => (i.balance || 0) > 0);
+  const documents = invoices.filter(row => inDocumentPeriod(row.invoice_date, period));
+  const open = documents.filter((i) => (i.balance || 0) > 0);
   const outstanding = open.reduce((s, i) => s + i.balance, 0);
   const overdue = open.filter((i) => agingBucket(i.due_date) !== "current").reduce((s, i) => s + i.balance, 0);
 
@@ -64,26 +69,31 @@ export default function Receivables() {
         }
       />
 
+      <div className="mb-4">
+        <p className="mb-1 text-sm font-medium">{ui(tab === 'statement' ? 'Transaction date' : 'Invoice date')}</p>
+        <AccountingPeriodPicker {...period} onChange={setPeriod} allowOpen />
+      </div>
+      {tab !== 'statement' && <><p className="mb-2 text-xs text-muted-foreground">{ui('Current balances for invoices dated in the selected period.')}</p>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
         <KPICard title={ui("Total Outstanding")} value={formatXAF(outstanding)} subtitle={ui("{0} open invoices", open.length)} />
         <KPICard title={ui("Overdue")} value={formatXAF(overdue)} subtitle={ui("Past due date")} color="text-red-600" />
-        <KPICard title={ui("Invoices")} value={invoices.length} subtitle={ui("Customer receivables")} />
-      </div>
+        <KPICard title={ui("Invoices")} value={documents.length} subtitle={ui("Invoice date")} />
+      </div></>}
 
-      <Tabs defaultValue="invoices">
+      <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="invoices">{ui("Invoices")}</TabsTrigger>
           <TabsTrigger value="aging">{ui("Aging")}</TabsTrigger>
           <TabsTrigger value="statement">{ui("Customer Statement")}</TabsTrigger>
         </TabsList>
         <TabsContent value="invoices" className="mt-4">
-          <DataTable exportTitle="Accounts receivable" columns={cols} data={invoices} searchFields={["invoice_number", "customer_name"]} />
+          <DataTable exportTitle="Accounts receivable" exportMetadata={documentPeriodMetadata(period)} exportNotes={[ui('Current balances for invoices dated in the selected period.')]} columns={cols} data={documents} searchFields={["invoice_number", "customer_name"]} />
         </TabsContent>
         <TabsContent value="aging" className="mt-4">
-          <AgingTable title="Customer aging report" docs={open.map((i) => ({ party_name: i.customer_name, due_date: i.due_date, balance: i.balance }))} />
+          <AgingTable title="Customer aging report" metadata={documentPeriodMetadata(period)} notes={[ui('Current balances for invoices dated in the selected period.')]} docs={open.map((i) => ({ party_name: i.customer_name, due_date: i.due_date, balance: i.balance }))} />
         </TabsContent>
         <TabsContent value="statement" className="mt-4">
-          <PartyStatement partyType="customer" />
+          <PartyStatement partyType="customer" period={period} />
         </TabsContent>
       </Tabs>
     </div>

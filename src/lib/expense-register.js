@@ -1,6 +1,8 @@
 import { readAll } from '@/lib/field-pos';
 import { tableReport, money } from '@/lib/report-models';
 import {ui} from './i18n.js';
+import {businessDate} from './business-date.js';
+import {accountingPeriodRange} from './accounting-period.js';
 /* localized-metadata */
 // Expense register & reporting.
 // Every operating expense is a treasury expense transaction, so the register and
@@ -17,18 +19,22 @@ export const PERIOD_PRESETS = [
   { key: "all", get label(){return ui("All Time");} },
 ];
 
-const pad = (n) => String(n).padStart(2, "0");
-const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-
 // Date range for a quick period button.
-export function presetRange(key) {
-  const today = new Date();
-  const y = today.getFullYear(), m = today.getMonth();
-  if (key === "month") return { from: iso(new Date(y, m, 1)), to: iso(today) };
-  if (key === "last_month") return { from: iso(new Date(y, m - 1, 1)), to: iso(new Date(y, m, 0)) };
-  if (key === "quarter") return { from: iso(new Date(y, Math.floor(m / 3) * 3, 1)), to: iso(today) };
-  if (key === "year") return { from: iso(new Date(y, 0, 1)), to: iso(today) };
-  return { from: "", to: "" };
+export function presetRange(key, today = businessDate()) {
+  const year = today.slice(0, 4);
+  const month = Number(today.slice(5, 7));
+  if (key === "month") return {from:today.slice(0, 7) + "-01", to:today};
+  if (key === "year") return {from:year + "-01-01", to:today};
+  if (key === "quarter") {
+    const firstMonth = Math.floor((month - 1) / 3) * 3 + 1;
+    return {from:year + "-" + String(firstMonth).padStart(2, "0") + "-01", to:today};
+  }
+  if (key === "last_month") {
+    const previousEnd = new Date(today.slice(0, 7) + "-01T12:00:00Z");
+    previousEnd.setUTCDate(0);
+    return accountingPeriodRange({mode:"month", month:previousEnd.toISOString().slice(0, 7)});
+  }
+  return {from:"", to:""};
 }
 
 // Server-side query for the expense ledger: period, type and account.
@@ -120,7 +126,7 @@ export async function exportExpensesCsv(query, label = "report") {
   const url = URL.createObjectURL(new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" }));
   const a = document.createElement("a");
   a.href = url;
-  a.download = `expenses-${label}-${iso(new Date())}.csv`;
+  a.download = `expenses-${label}-${businessDate()}.csv`;
   a.click();
   URL.revokeObjectURL(url);
   return rows.length;

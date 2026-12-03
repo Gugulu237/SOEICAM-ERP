@@ -1,10 +1,11 @@
 import ReportExport from '@/components/shared/ReportExport';
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
 import { readAll } from '@/lib/field-pos';
 
 /* localized-interface */
 import { ui } from '@/lib/i18n';
 import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { erp } from "@/api/erpClient";
 import { useNavigate } from "@/lib/router";
 import { formatXAF, formatDate } from "@/lib/formatters";
@@ -27,6 +28,7 @@ export default function Treasury() {
   const { isAdmin, isCashier } = useCurrentUser();
   const [accounts, setAccounts] = useState([]);
   const [transactions, setTransactions] = useState([]);
+  const [period, setPeriod] = useState({from:'',to:''});
   const [loading, setLoading] = useState(true);
   const [error,setError] = useState('');
   const [dialog, setDialog] = useState(null); // 'expense' | 'transfer' | 'account'
@@ -44,6 +46,14 @@ export default function Treasury() {
   const canOperate = isAdmin || isCashier;
   const active = accounts.filter((a) => a.is_active !== false);
   const totalFunds = active.reduce((s, a) => s + (a.balance || 0), 0);
+  const visibleTransactions = useMemo(() => {
+    if (!period.from && !period.to) return transactions;
+    return transactions.filter(transaction => {
+      const date = transaction.transaction_date?.slice(0,10);
+      return date && (!period.from || date >= period.from) && (!period.to || date <= period.to);
+    });
+  }, [transactions, period]);
+  const exportDates = [['From',period.from],['To',period.to]].filter(([,date]) => date);
 
   const txCols = [
     { key: "transaction_date", label: ui("Date"), render: (v) => formatDate(v) },
@@ -104,7 +114,10 @@ export default function Treasury() {
       </div>
 
       <h3 className="font-semibold text-slate-900 mb-3">{ui("Transactions")}</h3>
-      <DataTable exportTitle="Treasury transactions" columns={txCols} data={transactions} searchFields={["transaction_number", "treasury_account_name", "description"]} />
+      <AccountingPeriodPicker idPrefix="treasury-transactions" className="mb-3" allowOpen from={period.from} to={period.to} onChange={setPeriod} />
+      <DataTable exportTitle="Treasury transactions" columns={txCols} data={visibleTransactions}
+        exportMetadata={exportDates.length ? exportDates : [['Period',ui('All dates')]]}
+        searchFields={["transaction_number", "treasury_account_name", "description"]} />
 
       {dialog === "expense" && <ExpenseDialog accounts={active} onClose={() => setDialog(null)} onDone={() => { setDialog(null); load(); }} />}
       {dialog === "transfer" && <TransferDialog accounts={active} onClose={() => setDialog(null)} onDone={() => { setDialog(null); load(); }} />}

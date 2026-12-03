@@ -14,8 +14,7 @@ import { ledgerStatuses } from '@/server/domain/journal-validation';
 import { businessDate } from '@/lib/business-date';
 import PageHeader from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
 
 export default function TrialBalance() {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
@@ -24,8 +23,11 @@ export default function TrialBalance() {
   const [accounts, setAccounts] = useState([]);
   const [journalsById, setJournalsById] = useState({});
   const [allLines, setAllLines] = useState([]);
-  const [fromDate, setFromDate] = useState(() => businessDate().slice(0,4) + '-01-01');
-  const [toDate, setToDate] = useState(() => businessDate());
+  const [period, setPeriod] = useState(() => {
+    const to = businessDate();
+    return {from: to.slice(0,4) + '-01-01', to};
+  });
+  const {from: fromDate, to: toDate} = period;
   const [loading, setLoading] = useState(true);
   const [error,setError] = useState('');
 
@@ -65,15 +67,8 @@ export default function TrialBalance() {
         }
       />
 
-      <div className="bg-white rounded-lg border border-slate-200 p-4 mb-6 flex flex-col sm:flex-row gap-4 items-end">
-        <div>
-          <Label>{ui("From")}</Label>
-          <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
-        </div>
-        <div>
-          <Label>{ui("To")}</Label>
-          <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
-        </div>
+      <div className="bg-white rounded-lg border border-slate-200 p-4 mb-6 flex flex-wrap gap-4 items-end">
+        <AccountingPeriodPicker from={fromDate} to={toDate} onChange={setPeriod} idPrefix="trial-period" className="min-w-0 flex-1" />
         {!reportError && <div className={`px-3 py-2 rounded-md text-sm font-medium ${balanced ? "bg-green-50 text-green-700" : "bg-red-50 text-red-700"}`}>
           {balanced ? ui("✓ Total debits equal total credits") : ui("✗ Trial balance does not balance")}
         </div>}
