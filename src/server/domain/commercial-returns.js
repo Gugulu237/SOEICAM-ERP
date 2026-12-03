@@ -57,7 +57,7 @@ async function replace(stores, record, context, date, actorId, replacement=null,
     warehouseId: context.stock_warehouse_id, warehouseIds: context.stock_warehouse_ids, quantity, movementType: 'promotional_issue', documentType: 'SpoilageRecord',
     documentId: record.id, dispatchId: context.dispatch_id, movementDate: date, saleableOnly: true,
     reason: `No-charge customer-product replacement for ${record.customer_name} (${record.record_number})` });
-  const automatic=returnedProduct?await planAutomaticExchangePackaging(stores,record,returnedProduct,issue.totalValue,treasury):null;
+  const automatic=returnedProduct?await planAutomaticExchangePackaging(stores,record,returnedProduct,issue.totalValue):null;
   let journal = null;
   if (issue.totalValue > 0) {
     const recovery=automatic?.recovered.filter(row=>row.value>0)||[];

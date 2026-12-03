@@ -67,16 +67,14 @@ test('missing, ambiguous and incompatible container mappings warn without blocki
  }
 });
 
-test('automatic recovery recognizes supported container cost through the item asset and warns when it cannot be valued', async () => {
+test('automatic recovery uses a dedicated inventory subaccount and excludes unsupported valuations', async () => {
   const f = await setup();
   const product = await f.s.Product.get('product-a');
-  const plan = () => planAutomaticExchangePackaging(f.s, { quantity: 2 }, product, 400, []);
-  const scenarios = [
+  const plan = () => planAutomaticExchangePackaging(f.s, { quantity: 2 }, product, 400);
+  for (const [mapping, warning] of [
     [{ inventory_account_id: 'inventory' }, /supported component cost/],
     [{ current_cost: 250 }, /exceeds the replacement stock value/],
-    [{ current_cost: 100, inventory_account_id: 'revenue' }, /valid packaging inventory account/],
-  ];
-  for (const [mapping, warning] of scenarios) {
+  ]) {
     await f.s.Product.update(f.cup.id, mapping);
     const result = await plan();
     assert.equal(result.recovered_value, 0);
@@ -84,10 +82,17 @@ test('automatic recovery recognizes supported container cost through the item as
     assert.equal(result.warnings.length, 1);
     assert.match(result.warnings[0], warning);
   }
-  await f.s.Product.update(f.cup.id, { inventory_account_id: 'inventory' });
+
+  const inventory = await f.s.Account.get('inventory');
+  await f.s.Account.update(inventory.id, { name: 'Inventory Assets' });
+  await f.s.Product.update(f.cup.id, { current_cost: 100 });
   const supported = await plan();
   assert.equal(supported.recovered_value, 200);
-  assert.deepEqual(supported.recovered.map(row => [row.quantity, row.value, row.account_id]), [[2, 200, 'inventory']]);
+  const [row] = supported.recovered;
+  const asset = await f.s.Account.get(row.account_id);
+  assert.equal(asset.parent_id, inventory.id);
+  assert.equal(asset.name, 'Recovered Packaging');
+  assert.deepEqual([row.quantity, row.value], [2, 200]);
   assert.deepEqual(supported.warnings, []);
 });
 

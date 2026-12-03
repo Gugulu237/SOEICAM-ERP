@@ -151,6 +151,9 @@ async function verifyAppropriatedCustody(base44,dispatchId,warehouseId){
   if(quantity!==summary.total_quantity||value!==summary.total_value)throw appropriationError();
 }
 
+const recoveryProvenance = lot => Object.fromEntries(Object.entries(lot || {}).filter(([key]) =>
+  key.startsWith('inventory_recovery_') || key === 'outlet_expiry_receipt_id' || key === 'outlet_expiry_spoilage_id'));
+
 export async function stockIssue(base44, { productId, productName, warehouseId, warehouseIds, quantity, movementType, documentType, documentId, movementDate, reason, saleableOnly, dispatchId, preserveRecordedValue = true, restoreAppropriatedValue = false, excludeAppropriated = false, onlyAppropriated = false }) {
   let remaining = round3(quantity);
   if (remaining <= 0) throw new Error("Quantity must be greater than zero");
@@ -170,12 +173,20 @@ export async function stockIssue(base44, { productId, productName, warehouseId, 
   const restoration=restoreAppropriatedValue===true&&movementType==='warehouse_transfer'&&documentType==='Dispatch'&&documentId===dispatchId&&typeof dispatchId==='string'&&!!dispatchId;
   if(restoreAppropriatedValue&&!restoration)throw appropriationError();
   if(onlyAppropriated&&(!giveaway||excludeAppropriated||!preserveRecordedValue))throw appropriationError();
-  const usable = all
+  let usable = all
     .filter((b) => (b.quantity || 0) > 0)
     .filter((b) => !b.inventory_recovery_disposition || movementType==='production_issue'&&saleableOnly&&b.inventory_recovery_disposition==='reuse_review'&&b.qc_status==='approved'&&b.inventory_recovery_reuse_approval_reference)
     .filter(b=>{const appropriation=marked.get(b.id);if(!appropriation)return !onlyAppropriated;if((giveaway||restoration)&&appropriation.dispatch_id!==dispatchId)throw appropriationError();return !excludeAppropriated&&(giveaway||restoration)&&preserveRecordedValue===true;})
     .filter((b) => !saleableOnly || !stockLotHoldReason(b, dateStr))
     .sort((a, b) => String(a.expiry_date || "9999-12-31").localeCompare(String(b.expiry_date || "9999-12-31")));
+
+  const production = movementType === 'production_issue' && documentType === 'ProductionOrder' && saleableOnly && preserveRecordedValue;
+  if (!production && usable.some(lot => lot.inventory_recovery_account_id)) {
+    // Other issue journals use the product's inventory account. Leave lots
+    // carried in a different account available for manufacturing.
+    const product = await base44.entities.Product.get(productId);
+    usable = usable.filter(lot => !lot.inventory_recovery_account_id || lot.inventory_recovery_account_id === product?.inventory_account_id);
+  }
 
   if (usable.some(b=>!validStockQuantity(recordedStockQuantity(b.quantity)) || !Number.isFinite(Number(b.unit_cost || 0)) || Number(b.unit_cost || 0)<0)) throw new Error('Reconcile invalid lot quantities or costs before issuing stock');
   if (preserveRecordedValue && usable.some(b=>b.total_value==null || !['number','string'].includes(typeof b.total_value) || String(b.total_value).trim()==='' || !Number.isFinite(Number(b.total_value)) || Number(b.total_value)<0)) throw new Error('Reconcile invalid recorded lot values before issuing stock.');
@@ -183,11 +194,6 @@ export async function stockIssue(base44, { productId, productName, warehouseId, 
   const available = stockQuantityTotal(usable.map(b => b.quantity));
   if (available < remaining) {
     throw new Error(`Insufficient stock for ${productName || "product"}: ${available} available, ${remaining} required`);
-  }
-  const recoveryAccounts=new Set(usable.map(b=>b.inventory_recovery_account_id).filter(Boolean));
-  if(recoveryAccounts.size){
-    const product=await base44.entities.Product.get(productId);
-    if(recoveryAccounts.size!==1||!recoveryAccounts.has(product?.inventory_account_id))throw Error('Use the assembly build to consume recovered packaging with a different historical inventory account.');
   }
   for(const warehouse of new Set(usable.filter(balance=>marked.get(balance.id)).map(balance=>balance.warehouse_id)))await verifyAppropriatedCustody(base44,dispatchId,warehouse);
 
@@ -218,7 +224,9 @@ export async function stockIssue(base44, { productId, productName, warehouseId, 
       qcStatus: b.qc_status || "approved",
       ...(b.production_order_id ? { productionOrderId: b.production_order_id } : {}),
       ...(b.batch_number ? { batchNumber: b.batch_number } : {}),
-      ...(b.inventory_recovery_id?{recoveryId:b.inventory_recovery_id,inventoryAccountId:b.inventory_recovery_account_id}:{}),
+      ...(b.inventory_recovery_id ? {recoveryId:b.inventory_recovery_id} : {}),
+      ...(b.inventory_recovery_account_id ? {inventoryAccountId:b.inventory_recovery_account_id} : {}),
+      ...(b.inventory_recovery_id || b.inventory_recovery_account_id ? {recoveryProvenance:recoveryProvenance(b)} : {}),
       ...(appropriation?{appropriation:{...appropriation,quantity:take,value:appropriatedValue},...(restoration?{restoredValue:appropriatedValue}:{})}:{}),
     });
     remaining = round3(remaining - take);
@@ -235,7 +243,8 @@ export async function stockIssue(base44, { productId, productName, warehouseId, 
       expiry_date: l.expiryDate || undefined,
       ...(l.productionOrderId ? { production_order_id: l.productionOrderId } : {}),
       ...(l.batchNumber ? { batch_number: l.batchNumber } : {}),
-      ...(l.recoveryId?{inventory_recovery_id:l.recoveryId,inventory_account_id:l.inventoryAccountId||undefined}:{}),
+      ...(l.recoveryId ? {inventory_recovery_id:l.recoveryId} : {}),
+      ...(l.inventoryAccountId ? {inventory_account_id:l.inventoryAccountId} : {}),
       unit_cost: round2(l.unitCost),
       total_value: l.totalValue ?? round2(l.quantity * l.unitCost),
       document_type: documentType || "",
@@ -251,7 +260,7 @@ export async function stockIssue(base44, { productId, productName, warehouseId, 
   return { layers, totalValue: round2(layers.reduce((s, l) => s + (l.totalValue ?? l.quantity * l.unitCost), 0)) };
 }
 
-export async function stockReceive(base44, { productId, productName, warehouseId, warehouseName, quantity, unitCost, totalValue, lotNumber, expiryDate, movementType, documentType, documentId, movementDate, reason, qcStatus, productionOrderId, batchNumber }) {
+export async function stockReceive(base44, { productId, productName, warehouseId, warehouseName, quantity, unitCost, totalValue, lotNumber, expiryDate, movementType, documentType, documentId, movementDate, reason, qcStatus, productionOrderId, batchNumber, recoveryLayer }) {
   const qty = round3(quantity);
   if (qty <= 0) throw new Error("Quantity must be greater than zero");
   if(totalValue!==undefined&&(!Number.isFinite(Number(totalValue))||Number(totalValue)<0))throw Error('Reconcile invalid recorded lot values before receiving stock.');
@@ -266,8 +275,14 @@ export async function stockReceive(base44, { productId, productName, warehouseId
   // Previously expensed promotional custody is a separate physical allocation.
   // Receiving sale stock with the same printed lot must not merge its value
   // into that allocation or clear any protected appropriation evidence.
+  const recoveryId = recoveryLayer?.recoveryId || '';
+  const recoveryAccount = recoveryLayer?.inventoryAccountId || '';
   let existing;
-  for(const row of matching){const marked=appropriatedDegustation(row);if(!marked&&!existing)existing=row;}
+  for(const row of matching){
+    const marked=appropriatedDegustation(row);
+    if (!marked && !existing && (row.inventory_recovery_id || '') === recoveryId && (row.inventory_recovery_account_id || '') === recoveryAccount) existing=row;
+  }
+  if (!existing && recoveryId && !recoveryLayer?.recoveryProvenance) throw Error('Reconcile the original recovered packaging lot before returning these units.');
 
   if (existing) {
     const preserving=totalValue!==undefined,oldQty=Number(preserving?existing.quantity:existing.quantity||0),oldValue=Number(preserving?existing.total_value:existing.total_value||0);
@@ -295,6 +310,9 @@ export async function stockReceive(base44, { productId, productName, warehouseId
       unit_cost: round2(totalValue===undefined?unitCost:value/qty),
       total_value: round2(value),
       qc_status: qcStatus || "approved",
+      ...recoveryProvenance(recoveryLayer?.recoveryProvenance),
+      ...(recoveryId ? {inventory_recovery_id:recoveryId} : {}),
+      ...(recoveryAccount ? {inventory_recovery_account_id:recoveryAccount} : {}),
       ...(productionOrderId ? { production_order_id: productionOrderId } : {}),
       ...(batchNumber ? { batch_number: batchNumber } : {}),
     });
@@ -306,6 +324,8 @@ export async function stockReceive(base44, { productId, productName, warehouseId
     quantity: qty,
     movement_type: movementType,
     destination_warehouse_id: warehouseId,
+    ...(recoveryId ? {inventory_recovery_id:recoveryId} : {}),
+    ...(recoveryAccount ? {inventory_account_id:recoveryAccount} : {}),
     lot_number: lotNumber || "",
     expiry_date: expiryDate || undefined,
     ...(productionOrderId ? { production_order_id: productionOrderId } : {}),
@@ -334,7 +354,7 @@ export async function stockTransfer(base44, { productId, productName, fromWareho
       productId, productName, warehouseId: toWarehouseId, warehouseName: toWarehouseName,
       quantity: l.quantity, unitCost: l.restoredValue!==undefined?l.restoredValue/l.quantity:l.unitCost, totalValue:l.restoredValue??l.totalValue, lotNumber: l.lotNumber, expiryDate: l.expiryDate,
       movementType, documentType, documentId, movementDate, reason, qcStatus: l.qcStatus,
-      productionOrderId: l.productionOrderId, batchNumber: l.batchNumber,
+      productionOrderId: l.productionOrderId, batchNumber: l.batchNumber, recoveryLayer:l,
     });
   }
 

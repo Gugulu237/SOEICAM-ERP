@@ -1,6 +1,6 @@
 
 /* localized-interface */
-import {validPostingRuleAccount} from '@/lib/posting-rule-types';
+import {recoveredPackagingChart,recoveredPackagingRule,validPostingRuleAccount} from '@/lib/posting-rule-types';
 import {STOCK_COUNT_OFFSET_LABEL,STOCK_COUNT_OFFSET_RULE} from '@/lib/inventory-adjustment-treatment';
 import {readAll} from '@/lib/field-pos';
 import {Button} from '@/components/ui/button';
@@ -19,19 +19,23 @@ export default function PostingRulesManager() {
   const { toast } = useToast();
   const [rules, setRules] = useState([]);
   const [accounts, setAccounts] = useState([]);
+  const [recoveryAccountId, setRecoveryAccountId] = useState(null);
   const [loading, setLoading] = useState(true),[error,setError]=useState(""),[revision,setRevision]=useState(0);
 
   useEffect(() => {
     let active=true;setLoading(true);setError("");Promise.all([
       readAll(erp.entities.PostingRule),
-      readAll(erp.entities.Account,{is_active:true},"account_number"),
-    ]).then(([r, a]) => {
+      readAll(erp.entities.Account,{},"account_number"),
+      isAdmin ? readAll(erp.entities.TreasuryAccount) : [],
+    ]).then(([r, a, treasury]) => {
       if(!r.some(rule=>rule.rule_key===STOCK_COUNT_OFFSET_RULE))r.push({id:'pending-inventory-count-offset',rule_key:STOCK_COUNT_OFFSET_RULE,label:ui(STOCK_COUNT_OFFSET_LABEL),description:ui('Expense offset debited for physical count shortages and credited for surpluses.'),account_id:'',is_active:true,unsaved:true});
       if(!r.some(rule=>rule.rule_key==='supplier_prepayment'))r.push({id:'pending-supplier-prepayment',rule_key:'supplier_prepayment',label:ui('Supplier prepayments'),description:ui('Amounts paid to suppliers before goods are received'),account_id:'',is_active:true,unsaved:true});
       if(!active)return;if(!r.some(rule=>rule.rule_key==='marketing_degustation_expense'))r.push({id:'pending-degustation',rule_key:'marketing_degustation_expense',label:'Marketing · Dégustation',description:ui('Inventory cost of products given to customers'),account_id:'',is_active:true,unsaved:true});setRules(r.sort((x, y) => (x.rule_key || "").localeCompare(y.rule_key || "")));
-      setAccounts(a.sort((x, y) => x.account_number.localeCompare(y.account_number)));
+      const recovery = recoveredPackagingChart(a, treasury);
+      setRecoveryAccountId(recovery.valid ? recovery.account?.id : null);
+      setAccounts(a.filter(account=>account.is_active===true || (recovery.valid && account.id===recovery.account?.id)).sort((x, y) => x.account_number.localeCompare(y.account_number)));
     }).catch(e=>{if(active)setError(e.message);}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};
-  }, [revision]);
+  }, [revision, isAdmin]);
 
   async function updateRule(rule, accountId) {
     const acc = accounts.find((a) => a.id === accountId);
@@ -64,11 +68,13 @@ export default function PostingRulesManager() {
               <td data-label={ui("Posting Rule")} className="px-4 py-3 font-medium">{r.label || r.rule_key}</td>
               <td data-label={ui("Description")} className="px-4 py-3 text-slate-500">{r.description}</td>
               <td data-label={ui("Mapped Account")} className="px-4 py-3">
-                {isAdmin ? (
-                  <Select value={r.account_id} onValueChange={(v) => updateRule(r, v)}>
+                {isAdmin && r.rule_key===recoveredPackagingRule && !recoveryAccountId ? (
+                  <span>{ui('Review the Recovered Packaging subaccount under Inventory Assets in the chart of accounts.')}</span>
+                ) : isAdmin ? (
+                  <Select value={r.rule_key===recoveredPackagingRule && !r.is_active ? '' : r.account_id} onValueChange={(v) => updateRule(r, v)}>
                     <SelectTrigger aria-label={ui("Mapped Account") + ": " + (r.label || r.rule_key)}><SelectValue placeholder={ui("Select account")} /></SelectTrigger>
                     <SelectContent>
-                      {accounts.filter(a=>validPostingRuleAccount(a,r.rule_key)).map((a) => (
+                      {accounts.filter(a=>r.rule_key===recoveredPackagingRule ? a.id===recoveryAccountId : validPostingRuleAccount(a,r.rule_key)).map((a) => (
                         <SelectItem key={a.id} value={a.id}>{a.account_number} — {a.name}</SelectItem>
                       ))}
                     </SelectContent>

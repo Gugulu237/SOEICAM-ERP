@@ -274,12 +274,14 @@ test('audited inventory and accounting reconcile across purchasing, physical cou
     ['revenue', '7010', 'revenue', 'credit'], ['tax', '4430', 'liability', 'credit'],
     ['cogs', '6010', 'cogs', 'debit'], ['over-short', '6500', 'expense', 'debit'],
     ['tasting', '6510', 'expense', 'debit'], ['replacement', '6520', 'expense', 'debit'],
-    ['recovered-packaging', '1330', 'asset', 'debit'],
+    ['inventory-assets', '1300', 'asset', 'debit'], ['recovered-packaging', '1330', 'asset', 'debit'],
   ];
   try {
     await s.Account.bulkCreate(accounts.map(([id, account_number, account_type, normal_balance]) => ({
       id, account_number, name: id, account_type, normal_balance, balance: 0, is_active: true, is_posting: true,
     })));
+    await s.Account.update('inventory-assets', { name: 'Inventory Assets', is_posting: false });
+    await s.Account.update('recovered-packaging', { name: 'Recovered Packaging', parent_id: 'inventory-assets' });
     const rules = [
       ['supplier_payable', 'payable'], ['customer_receivable', 'receivable'], ['sales_revenue', 'revenue'],
       ['tax_payable', 'tax'], ['direct_material_cogs', 'cogs'], ['finished_goods_inventory', 'finished-inventory'],
@@ -446,6 +448,8 @@ test('audited inventory and accounting reconcile across purchasing, physical cou
     assert.match(overvalued.data.error, /exceeds the supported packaging cost/);
     await recover(valuePackaging);
     assert.equal((await recover(valuePackaging)).reused, true);
+    assert.equal((await s.Account.get('recovered-packaging')).balance, 20);
+    assert.equal((await s.StockBalance.get(recovered.id)).inventory_recovery_account_id, 'recovered-packaging');
     assert.equal((await s.Account.get('replacement')).balance, 250);
     const release = { action: 'release', balanceId: recovered.id, reference: 'QC approved food-contact reuse', inspectionConfirmed: true, warehouseId: 'packaging' };
     const awaitingApproval = await recoveryRequest(release);
@@ -455,6 +459,7 @@ test('audited inventory and accounting reconcile across purchasing, physical cou
     await recover({ ...release, reuseApproved: true });
     const rerun = await build('Build-101', [{ product_id: 'nature', quantity: 1 }]);
     assert.equal(rerun.total_cost, 520);
+    assert.equal((await s.Account.get('recovered-packaging')).balance, 0);
     assert.ok((await s.StockBalance.filter({ product_id: cups.id })).every(row => row.quantity === 0 && row.total_value === 0));
     assert.equal((await stock()).products.find(row => row.id === 'nature').available, 98);
 
