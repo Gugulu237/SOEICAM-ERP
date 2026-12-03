@@ -1,5 +1,5 @@
 import ReportExport from '@/components/shared/ReportExport';
-import {incomeWorkbook} from '@/lib/financial-statement-workbooks';
+import {incomeWorkbook,salesReconciliationRows} from '@/lib/financial-statement-workbooks';
 import {computeActivity} from '@/lib/statements';
 
 /* localized-interface */
@@ -44,7 +44,8 @@ function presentedIncome(input) {
   let evidence;
   try { evidence=salesVatForIncomeStatement(input); }
   catch(error) { evidence={available:false,amount:null,error:error.message}; }
-  return applyIncomeVatBasis(summarizeIncome(input.accounts,input.activity),evidence,'vat_included');
+  return {...applyIncomeVatBasis(summarizeIncome(input.accounts,input.activity),evidence,'vat_included'),
+    salesPresentationEvidence:{accountIds:evidence.accountIds||[],journalIds:evidence.journalIds||[]}};
 }
 
 export function incomeDocument({summary,fromDate,toDate,depreciation,recurring}) {
@@ -54,6 +55,8 @@ export function incomeDocument({summary,fromDate,toDate,depreciation,recurring})
   return {title:'Profit and loss',metadata:[['From',fromDate],['To',toDate],['Basis','Recorded sales and expenses'],['Ledger basis','Posted journals'],['Gross margin',totalRevenue?Number(grossProfit/totalRevenue*100).toFixed(2)+'%':'Not available'],['Depreciation checked through',depreciation?.through||'Not checked'],['Unposted depreciation (all completed months)',formatXAF(depreciation?.pending_total||0)],['Depreciation issues',(depreciation?.issues||[]).map(i=>i.asset_name+': '+i.message).join('; ')],['Unposted recurring charges',recurring.error?'Review unavailable':formatXAF(recurring.total)]],sections:[
     {title:'Revenue',columns:['Account','Name',{label:'Amount',type:'money'}],rows:[['','Total Sales Revenue',totalRevenue]],totals:[['','Total Sales Revenue',totalRevenue]]},
     ...[['Cost of goods sold',cogs,totalCogs],['Operating expenses',expenses,totalExpenses],['Other income',otherIncome,sum(otherIncome)],['Other expenses',otherExpenses,sum(otherExpenses)]].map(([title,rows,total])=>({title,columns:['Account','Name',{label:'Amount',type:'money'}],rows:rows.map(r=>[r.account_number,r.name,r.amount]),totals:[['','Total',total]]})),
+    {title:ui('Sales revenue reconciliation'),columns:['Account','Name',{label:'Amount',type:'money'}],
+      rows:salesReconciliationRows(summary).map(r=>[r.account_number,r.name,r.amount]),totals:[['',ui('Total Sales Revenue'),totalRevenue]]},
     {title:'Profit and loss',columns:['Measure',{label:'Amount',type:'money'}],rows:[['Gross profit',grossProfit],['Operating profit',operatingProfit],['Net profit / loss',net]]},
   ]};
 }

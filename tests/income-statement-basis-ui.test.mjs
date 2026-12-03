@@ -50,7 +50,11 @@ for(const phone of [false,true])test(`the ${phone?'phone':'desktop'} P&L present
   const html=f.draw(),report=f.r.export.report;
   assert.match(html,/Total Sales Revenue/);assert.match(html,/Gross Profit/);assert.match(html,/Net profit \/ loss/);assert.match(html,/49\.7%/);assert.equal(f.r.controls.some(control=>control.tag==='select'),false);noTaxPresentation(html,report);
   assert.equal(report.title,'Profit and loss');assert.equal(revenue(report),1192.5);assert.equal(profit(report,'Gross profit'),592.5);assert.equal(profit(report,'Operating profit'),492.5);assert.equal(profit(report,'Net profit / loss'),492.5);
-  assert.deepEqual(section(report,'Revenue').rows,[['','Total Sales Revenue',1192.5]]);assert.deepEqual(section(report,'Revenue').totals,[['','Total Sales Revenue',1192.5]]);assert.equal(section(report,'Revenue').rows.reduce((sum,row)=>sum+row[2],0),revenue(report));assert.equal(f.r.export.disabled,false);assert.deepEqual(input,before);
+  assert.deepEqual(section(report,'Revenue').rows,[['','Total Sales Revenue',1192.5]]);
+  const support=section(report,'Sales revenue reconciliation');
+  assert.deepEqual(support.rows,[['4100','Product sales',1000],['','Sales presentation adjustment (non-posting)',192.5]]);
+  assert.equal(support.rows.reduce((total,row)=>total+row[2],0),revenue(report));
+  assert.deepEqual(section(report,'Revenue').totals,[['','Total Sales Revenue',1192.5]]);assert.equal(section(report,'Revenue').rows.reduce((sum,row)=>sum+row[2],0),revenue(report));assert.equal(f.r.export.disabled,false);assert.deepEqual(input,before);
   assert.deepEqual(section(report,'Profit and loss').rows.map(row=>row[0]),['Gross profit','Operating profit','Net profit / loss']);assert.deepEqual(report.metadata.find(row=>row[0]==='Basis'),['Basis','Recorded sales and expenses']);
   assert.deepEqual(report.metadata.find(row=>row[0]==='Gross margin'),['Gross margin','49.69%']);assert.ok(section(report,'Profit and loss').rows.every(row=>typeof row[1]==='number'));
  }finally{f.close();}

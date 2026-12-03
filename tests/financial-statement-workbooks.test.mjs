@@ -26,6 +26,19 @@ test('P&L workbook compares the approved statement amounts while keeping journal
   assert.deepEqual(accountsSheet.rows[0].slice(-3),[80,100,-20]);assert.equal(journals.rows.length,1);assert.equal(journals.rows[0][0],'2026-04-05');
   assert.equal(journals.columns[0].type,'date');assert.deepEqual(report.sections,doc.sections);
 });
+test('sales account detail reconciles to the displayed sales basis in both periods with supporting journal evidence',()=>{
+  const income=(sales,adjustment)=>({revenue:[{...accounts[1],amount:sales}],cogs:[],expenses:[],otherIncome:[],otherExpenses:[],
+    basis:'vat_included',salesVat:adjustment,totalRevenue:sales+adjustment,totalCogs:0,grossProfit:sales+adjustment,totalExpenses:0,operatingProfit:sales+adjustment,net:sales+adjustment});
+  const current={...income(80,16),salesPresentationEvidence:{accountIds:['output'],journalIds:['sale']}};
+  const detail={...snapshot,accounts:[...accounts,{id:'output',account_number:'4430',name:'Output liability',account_type:'liability'}],
+    lines:[...snapshot.lines.map(line=>line.journal_id==='sale'&&line.account_id==='cash'?{...line,debit:96}:line),
+      {journal_id:'sale',account_id:'output',credit:16}]};
+  const book=incomeWorkbook(doc,dates,current,detail,prior,income(100,5)),[headline,accountsSheet,,evidence]=book.workbookSections;
+  const sales=accountsSheet.rows.filter(row=>row[0]==='Revenue');
+  assert.deepEqual(sales.map(row=>row.slice(1)),[['7000','Sales',80,100,-20],['','Sales presentation adjustment (non-posting)',16,5,11]]);
+  assert.deepEqual([3,4,5].map(i=>sales.reduce((n,row)=>n+row[i],0)),headline.rows[0].slice(1));
+  assert.equal(evidence.rows.length,1);assert.equal(evidence.rows[0][1],'JV-12');assert.equal(evidence.rows[0].at(-1),16);
+});
 test('balance sheet compares as-of closing values and explains the opening balance in the account movement schedule',()=>{
   const current=positionForActivity(accounts,{cash:{closing:180},rev:{closing:-180}}),previous=positionForActivity(accounts,{cash:{closing:100},rev:{closing:-100}});
   const report=balanceWorkbook(doc,dates,current,snapshot,prior,previous),[summary,accountsSheet,movements,journals]=report.workbookSections;

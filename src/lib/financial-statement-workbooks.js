@@ -47,7 +47,7 @@ function accountComparison(groups,priorGroups,prior){
     const previous=priorGroups?.find(([label])=>label===heading)?.[1]||[];
     const byId=new Map([...previous,...current].map(account=>[account.id,account]));
     const currentById=new Map(current.map(a=>[a.id,a.amount])),priorById=new Map(previous.map(a=>[a.id,a.amount]));
-    for(const a of [...byId.values()].sort((a,b)=>String(a.account_number).localeCompare(String(b.account_number),undefined,{numeric:true}))){
+    for(const a of [...byId.values()].sort((a,b)=>Number(!!a.presentationOnly)-Number(!!b.presentationOnly)||String(a.account_number).localeCompare(String(b.account_number),undefined,{numeric:true}))){
       const now=currentById.get(a.id)??0,before=priorById.get(a.id)??0;
       if(now||before)rows.push([ui(heading),a.account_number||'',a.name,...compareValues(now,before,!!prior)]);
     }
@@ -55,8 +55,32 @@ function accountComparison(groups,priorGroups,prior){
   return rows;
 }
 
+const presentationRow=Symbol('sales presentation');
+export function salesReconciliationRows(summary){
+  const accounts=summary.revenue||[],adjustment=summary.basis==='vat_included'?summary.salesVat||0:0;
+  const ledgerCents=accounts.reduce((n,a)=>n+Math.round(a.amount*100),0);
+  if(ledgerCents+Math.round(adjustment*100)!==Math.round(summary.totalRevenue*100)){
+    throw Error(ui('Sales account detail does not reconcile to the statement. Refresh the report.'));
+  }
+  return adjustment?[...accounts,{id:presentationRow,name:ui('Sales presentation adjustment (non-posting)'),account_number:'',amount:adjustment,presentationOnly:true}]:accounts;
+}
 function incomeGroups(s){
-  return [['Ledger revenue',s.revenue],['Cost of goods sold',s.cogs],['Operating expenses',s.expenses],['Other income',s.otherIncome],['Other expenses',s.otherExpenses]];
+  return [['Revenue',salesReconciliationRows(s)],['Cost of goods sold',s.cogs],['Operating expenses',s.expenses],['Other income',s.otherIncome],['Other expenses',s.otherExpenses]];
+}
+function salesEvidenceSection(summary,ledger,period){
+  const evidence=summary.salesPresentationEvidence;
+  if(!summary.salesVat||!evidence||!ledger)return null;
+  const accounts=new Set(evidence.accountIds),journals=new Set(evidence.journalIds),byJournal=new Map();
+  for(const line of ledger){
+    if(line.journal.entry_date<period.from||!accounts.has(line.account_id)||!journals.has(line.journal_id))continue;
+    const row=byJournal.get(line.journal_id)||{journal:line.journal,cents:0};
+    row.cents+=line.creditCents-line.debitCents;
+    byJournal.set(line.journal_id,row);
+  }
+  const rows=[...byJournal.values()].sort((a,b)=>a.journal.entry_date.localeCompare(b.journal.entry_date)||String(a.journal.journal_number).localeCompare(String(b.journal.journal_number),undefined,{numeric:true}));
+  if(rows.reduce((n,row)=>n+row.cents,0)!==Math.round(summary.salesVat*100))throw Error(ui('Sales account detail does not reconcile to the statement. Refresh the report.'));
+  return {title:ui('Sales presentation evidence'),filter:true,columns:[dateColumn('Date'),...textColumns('Journal','Reference','Description'),money('Sales presentation adjustment (non-posting)')],
+    rows:rows.map(({journal:j,cents})=>[j.entry_date,j.journal_number||j.id,j.reference||j.source_document_id||'',j.description||'',cents/100])};
 }
 export function incomeWorkbook(document,period,summary,snapshot,prior=null,previous=null,recurring=null){
   const sum=rows=>rounded(rows.reduce((n,r)=>n+r.amount,0));
@@ -69,8 +93,10 @@ export function incomeWorkbook(document,period,summary,snapshot,prior=null,previ
       rowKinds:labels.map((_,i)=>i===7?'total':[2,4].includes(i)?'subtotal':null),filter:false},
     {title:ui('Account detail'),columns:[...textColumns('Section','Account number','Account name'),...nums],rows:accountComparison(incomeGroups(summary),previous&&incomeGroups(previous),prior),filter:true},
   ];
-  const detail=journalActivity(snapshot,period,PL_TYPES);
+  const ledger=verifiedLines(snapshot,period),detail=journalActivity(snapshot,period,PL_TYPES,ledger);
   if(detail)sections.push(detail);
+  const evidence=salesEvidenceSection(summary,ledger,period);
+  if(evidence)sections.push(evidence);
   const report=withWorkbook(document,period,prior,sections),d=snapshot?.depreciation;
   const warnings=[];
   if(recurring?.pending_count>0||recurring?.pending_total>0)warnings.push(ui('Unposted recurring charges')+' · '+(recurring.pending_total||0)+' XAF');

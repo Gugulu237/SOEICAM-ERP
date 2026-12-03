@@ -1100,5 +1100,9 @@
   "Net cash from investing activities": "Flux net de trésorerie des activités d’investissement",
   "Financing receipts": "Encaissements de financement",
   "Financing payments": "Décaissements de financement",
-  "Net cash from financing activities": "Flux net de trésorerie des activités de financement"
+  "Net cash from financing activities": "Flux net de trésorerie des activités de financement",
+  "Sales revenue reconciliation": "Rapprochement du chiffre d’affaires",
+  "Sales presentation adjustment (non-posting)": "Ajustement de présentation du chiffre d’affaires (sans écriture comptable)",
+  "Sales presentation evidence": "Justificatifs du chiffre d’affaires présenté",
+  "Sales account detail does not reconcile to the statement. Refresh the report.": "Le détail des comptes de ventes ne concorde pas avec l’état. Actualisez le rapport."
 }
