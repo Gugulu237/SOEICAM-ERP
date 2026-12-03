@@ -6,7 +6,7 @@ import { finishedProduct } from './commercial-rules.js';
 import { businessDate } from '../../lib/business-date.js';
 import { productionAvailability, MATERIAL_WAREHOUSE_TYPES } from './production-material-availability.js';
 import { stockUnit, unitFactor } from '../../lib/item-units.js';
-import { purchaseItemPostings } from '../../lib/item-posting.js';
+import { productionMaterialPostings } from './production-material-postings.js';
 import { productionColdRoom } from '../../lib/finished-product-storage.js';
 import { isYogurt } from '../../lib/yogurt-production.js';
 import { yogurtAction,yogurtMaterialRequirements } from './yogurt-production.js';
@@ -109,12 +109,20 @@ export async function productionAction(client, user, body) {
       const moved = round3(past.filter(m => m.product_id === id && m.status !== 'cancelled').reduce((sum,m) => sum + Number(m.quantity || 0), 0));
       if (recorded !== moved) throw Error('Reconcile the earlier material issue before issuing this order again');
     }
+    const costLayers = new Map();
+    for (const movement of past) {
+      if (movement.status === 'cancelled' || !movement.inventory_account_id) continue;
+      const layers = costLayers.get(movement.product_id) || [];
+      layers.push({inventoryAccountId:movement.inventory_account_id, totalValue:movement.total_value});
+      costLayers.set(movement.product_id, layers);
+    }
     for (const material of plan.materials) {
       const issued = Number(material.issued_quantity || 0), quantity = round3(Number(material.standard_quantity) - issued);
       if (quantity <= 0) continue;
       const source=plan.availability.find(row=>row.material_id===material.material_id);
       const result = await stockIssue(svc, { productId: material.material_id, productName: material.material_name, warehouseId: source.warehouse_id, quantity, movementType: 'production_issue', documentType: 'ProductionOrder', documentId: order.id, movementDate: businessDate(), reason: `Issued to ${order.order_number}`, saleableOnly: true });
       const cost = round2(issued * Number(material.unit_cost || 0) + result.totalValue), total = round3(issued + quantity);
+      costLayers.set(material.material_id, [...(costLayers.get(material.material_id) || []), ...result.layers]);
       await stores.ProductionMaterial.update(material.id, { issued_quantity: total, consumed_quantity: total, lot_number: [material.lot_number, ...result.layers.map(l=>l.lotNumber)].filter(Boolean).join(', '), expiry_date: material.expiry_date || result.layers.find(l=>l.expiryDate)?.expiryDate || '', unit_cost: total > 0 ? cost / total : 0, total_cost: cost });
     }
     const issuedMaterials=await readRecords(stores.ProductionMaterial,{production_order_id:order.id});
@@ -122,7 +130,10 @@ export async function productionAction(client, user, body) {
     let journal=null;
     if (totalCost>0) {
       const wip=await getAccountByNumber(svc,'1315');
-      const inventory=await purchaseItemPostings(stores,issuedMaterials.map(m=>({product_id:m.material_id,total:Number(m.total_cost || 0)})),{total:totalCost,fallback:()=>getRuleAccount(svc,'raw_material_inventory')});
+      const itemCosts = new Map();
+      for (const material of issuedMaterials) itemCosts.set(material.material_id, round2((itemCosts.get(material.material_id) || 0) + Number(material.total_cost || 0)));
+      const inventory = await productionMaterialPostings(stores, [...itemCosts].map(([product_id,total]) => ({product_id,total,layers:costLayers.get(product_id)})),
+        {total:totalCost,fallback:()=>getRuleAccount(svc,'raw_material_inventory')});
       for (const id of new Set([wip.id,...inventory.map(l=>l.account_id)])) {
         const account=await stores.Account.get(id);
         if (!account?.is_active || account.is_posting===false || account.account_type!=='asset' || account.normal_balance!=='debit' || account.currency&&account.currency!=='XAF') throw Error('Configure active inventory and work-in-progress posting accounts before issuing materials');

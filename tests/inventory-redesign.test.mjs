@@ -68,7 +68,9 @@ test('expired-stock disposal posts the net loss and packaging recovery once, pre
   assert.equal(result.content_and_packaging_loss,80);assert.equal(result.recovered_value,20);
   assert.equal((await s.StockBalance.get(f.lot.id)).quantity,0);assert.equal((await s.StockBalance.get(f.lot.id)).total_value,0);
   const recovered=await s.StockBalance.get(result.recovered[0].balance_id);assert.equal(recovered.quantity,10);assert.equal(recovered.total_value,20);assert.equal(recovered.qc_status,'quarantine');
-  assert.equal((await s.Account.get('expense')).balance,80);assert.equal((await s.Account.get(f.packagingAccount.id)).balance,20);assert.equal((await s.Account.get(f.inventory.id)).balance,0);
+  const [recoveryAsset]=await s.Account.filter({name:'Recovered Packaging'});
+  assert.equal(recovered.inventory_recovery_account_id,recoveryAsset.id);assert.equal(recoveryAsset.balance,20);
+  assert.equal((await s.Account.get('expense')).balance,80);assert.equal((await s.Account.get(f.packagingAccount.id)).balance,0);assert.equal((await s.Account.get(f.inventory.id)).balance,0);
   assert.equal((await s.JournalLine.list()).reduce((n,l)=>n+l.debit-l.credit,0),0);assert.equal((await s.TreasuryTransaction.list()).length,0);
   assert.equal((await f.call(body)).reused,true);assert.equal((await s.JournalEntry.list()).length,1);
   await assert.rejects(f.call({...body,quantity:5}),/different disposal/);

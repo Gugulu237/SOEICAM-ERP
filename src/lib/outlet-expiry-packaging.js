@@ -25,7 +25,7 @@ export function outletPackagingComponents(finishedGood, products) {
     const previous = totals.get(pack.id);
     totals.set(pack.id, {
       product_id: pack.id, product_name: pack.name, unit, per_unit: quantity + (previous?.per_unit || 0),
-      inventory_account_id: pack.inventory_account_id || '', can_recover: (previous?.can_recover ?? true) && Number.isFinite(price) && price > 0 && !!pack.inventory_account_id,
+      can_recover: (previous?.can_recover ?? true) && Number.isFinite(price) && price > 0,
       value: (previous?.value || 0) + quantity * (Number.isFinite(price) ? price : 0),
     });
   }

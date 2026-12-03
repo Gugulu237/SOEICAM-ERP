@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {readRecords} from './commercial-workspace.js';
 import {itemUnitCost,stockUnit,unitFactor} from '../../lib/item-units.js';
 import {exchangePackagingEnabled} from '../../lib/exchange-packaging.js';
-import {validPostingRuleAccount} from '../../lib/posting-rule-types.js';
+import {recoveredPackagingAccount} from './recovered-packaging-account.js';
 
 const key=id=>'EPR-'+createHash('sha256').update(id).digest('hex').slice(0,40);
 const issue=message=>Object.assign(Error(message),{exchangeMappingIssue:true});
@@ -58,10 +58,10 @@ async function recoveryPlan(stores,record,product,declared,automatic=false){
       }
     }
     const costKnown=price!=null&&Number.isFinite(Number(price))&&Number(price)>=0;
-    totals.set(pack.id,{product_id:pack.id,product_name:pack.name,unit:stockUnit(pack),inventory_account_id:pack.inventory_account_id,quantity:(previous?.quantity||0)+amount,known:(previous?.known??true)&&costKnown,component_cost:(previous?.component_cost||0)+(costKnown?Number(price)*amount:0)});
+    totals.set(pack.id,{product_id:pack.id,product_name:pack.name,unit:stockUnit(pack),quantity:(previous?.quantity||0)+amount,known:(previous?.known??true)&&costKnown,component_cost:(previous?.component_cost||0)+(costKnown?Number(price)*amount:0)});
   }
   const recovered=declared===undefined?[...totals.values()].map(component=>({product_id:component.product_id,product_name:component.product_name,unit:component.unit,quantity:quantity(component.quantity),...(automatic?{
-    disposition:'reuse_review',inventory_account_id:component.inventory_account_id,valuation_ceiling:component.known?Math.floor((component.component_cost+1e-9)*100)/100:null,
+    disposition:'reuse_review',valuation_ceiling:component.known?Math.floor((component.component_cost+1e-9)*100)/100:null,
   }:{})})):declared.map(input=>{
     const component=totals.get(input.product_id);
     if(!component||!Number.isFinite(component.quantity)||input.quantity>Math.floor((component.quantity+1e-9)*1000)/1000)throw issue('Recovered packaging exceeds this returned product’s recorded assembly or batch quantity. Check the component and physical count.');
@@ -71,7 +71,7 @@ async function recoveryPlan(stores,record,product,declared,automatic=false){
   return {recovered,basis,production_order_id:productionOrderId};
 }
 
-export async function planAutomaticExchangePackaging(stores,record,product,replacementValue,treasury){
+export async function planAutomaticExchangePackaging(stores,record,product,replacementValue){
   let plan;
   try{plan=await recoveryPlan(stores,record,product,undefined,true);}catch(error){
     if(!error.exchangeMappingIssue)throw error;
@@ -83,12 +83,7 @@ export async function planAutomaticExchangePackaging(stores,record,product,repla
     warnings.push('The mapped container cost exceeds the replacement stock value. Review the assembly and stock costs before valuing the recovered packaging.');
     return {...plan,recovered:plan.recovered.map(row=>({...row,valuation_ceiling:null,value:0})),warnings,recovered_value:0};
   }
-  const rules=await readRecords(stores.PostingRule,{rule_key:{$in:['recovered_packaging_inventory','packaging_inventory']},is_active:true});
-  const recoveryRules=rules.filter(rule=>rule.rule_key==='recovered_packaging_inventory');
-  const packagingRules=rules.filter(rule=>rule.rule_key==='packaging_inventory');
-  const recoveryAccountId=recoveryRules.length===1?recoveryRules[0].account_id:null;
-  const packagingAccountId=packagingRules.length===1?packagingRules[0].account_id:null;
-  const treasuryIds=new Set(treasury.map(row=>row.gl_account_id));
+  const recoveryAccount=expectedCents>0?await recoveredPackagingAccount(stores):null;
   let recoveredCents=0;
   for(const row of plan.recovered){
     row.value=0;
@@ -97,14 +92,9 @@ export async function planAutomaticExchangePackaging(stores,record,product,repla
       continue;
     }
     if(row.valuation_ceiling===0){row.valued=true;continue;}
-    const accountId=recoveryRules.length?recoveryAccountId:row.inventory_account_id||packagingAccountId;
-    const account=accountId?await stores.Account.get(accountId):null;
-    if(!validPostingRuleAccount(account,'packaging_inventory')||account.is_control_account||account.is_treasury||account.account_number==='1050'||treasuryIds.has(account.id)){
-      warnings.push(`Configure a valid packaging inventory account for ${row.product_name} before valuing the recovery.`);
-      continue;
-    }
     row.value=row.valuation_ceiling;
-    row.account_id=account.id;
+    row.account_id=recoveryAccount.id;
+    row.inventory_account_id=recoveryAccount.id;
     row.valued=true;
     recoveredCents+=Math.round(row.value*100);
   }

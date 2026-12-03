@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
 import { fixture, functionRoute, request, user, date } from './helpers/cashier.mjs';
 import { productionAction } from '../src/server/domain/production-batches.js';
+import { stockIssue } from '../src/server/domain/field-ops.js';
 import { productionPurchaseAction } from '../src/server/domain/production-purchasing.js';
 import { supplierAction } from '../src/server/domain/supplier-workspace.js';
 import { supplierCatalogue } from '../src/lib/supplier-catalogue.js';
@@ -122,6 +123,33 @@ test('saved component requirements use their physical ingredient and packaging s
   assert.equal(output.order.status,'awaiting_qc');assert.equal((await s.Account.get(f.wip.id)).balance,0);assert.equal((await s.Account.get(f.finished.id)).balance,50);
   const batch=(await s.StockBalance.list()).find(b=>b.production_order_id===f.order.id);
   assert.equal(batch.qc_status,'quarantine');assert.equal(batch.quantity,20);assert.equal((await s.JournalEntry.list()).length,2);
+});
+
+test('production credits each cup lot at the cost carried in its own inventory account',async()=>{
+  const f=await setup(),s=f.entities;
+  const recovered=await s.Account.create({name:'Recovered Packaging',account_type:'asset',normal_balance:'debit',is_active:true,is_posting:true,balance:30});
+  await s.StockBalance.update(f.cupLot.id,{quantity:14,total_value:28});
+  const recoveredLot=await s.StockBalance.create({product_id:f.cups.id,warehouse_id:f.packaging.id,quantity:6,unit_cost:5,total_value:30,
+    qc_status:'approved',lot_number:'RETURNED-CUPS',inventory_recovery_account_id:recovered.id});
+  await action(f,{action:'issueProductionMaterials'});
+  assert.equal((await s.StockBalance.get(recoveredLot.id)).quantity,0);
+  assert.equal((await s.Account.get(recovered.id)).balance,0);
+  assert.equal((await s.Account.get(f.inventory.id)).balance,962);
+  assert.equal((await s.Account.get(f.wip.id)).balance,68);
+  const moves=await s.StockMovement.filter({document_id:f.order.id,lot_number:'RETURNED-CUPS'});
+  assert.equal(moves[0].inventory_account_id,recovered.id);
+  assert.equal(moves[0].total_value,30);
+});
+
+test('ordinary stock can issue while other cups are held in the recovered packaging account',async()=>{
+  const f=await setup(),s=f.entities;
+  const recovered=await s.StockBalance.create({product_id:f.cups.id,warehouse_id:f.packaging.id,quantity:10,unit_cost:3,total_value:30,
+    qc_status:'approved',lot_number:'RECOVERED',inventory_recovery_account_id:'another-account'});
+  const issue=await stockIssue({entities:s},{productId:f.cups.id,warehouseId:f.packaging.id,quantity:8,
+    movementType:'promotional_issue',documentType:'Degustation',documentId:'issue-standard-stock',saleableOnly:true});
+  assert.equal(issue.totalValue,16);
+  assert.equal((await s.StockBalance.get(f.cupLot.id)).quantity,12);
+  assert.equal((await s.StockBalance.get(recovered.id)).quantity,10);
 });
 
 test('a short second component blocks the entire issue without deducting the first or counting expired and quarantined lots',async()=>{

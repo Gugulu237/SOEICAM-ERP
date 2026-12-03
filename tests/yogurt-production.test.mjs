@@ -42,14 +42,14 @@ async function phase(f,target='packaging') {
   await staff(f,'production_manager');
 }
 // Fixture for historical batches that had already issued their forecast packaging.
-async function legacyPackaging(f){
+async function legacyPackaging(f,inventory=f.inventory){
  const s=f.entities,svc=f.client.asServiceRole;let total=0;
  for(const m of (await s.ProductionMaterial.filter({production_order_id:f.order.id})).filter(m=>m.yogurt_stage==='packaging')){
   const result=await stockIssue(svc,{productId:m.material_id,productName:m.material_name,warehouseId:f.packs.id,quantity:m.standard_quantity,movementType:'production_issue',documentType:'ProductionOrder',documentId:f.order.id,movementDate:date,saleableOnly:true});
   await s.ProductionMaterial.update(m.id,{issued_quantity:m.standard_quantity,consumed_quantity:m.standard_quantity,total_cost:result.totalValue,unit_cost:result.totalValue/m.standard_quantity,yogurt_layers:result.layers,yogurt_source_warehouse_id:f.packs.id});total+=result.totalValue;
  }
  const o=await s.ProductionOrder.get(f.order.id);await s.ProductionOrder.update(o.id,{yogurt_issued_stages:{...o.yogurt_issued_stages,packaging:{at:'historical',by:user.id}}});
- await postJournal(svc,{entryDate:date,description:'Historical forecast packaging',sourceModule:'manufacturing',sourceDocumentType:'ProductionMaterialIssue',sourceDocumentId:'historical:'+o.id,userId:user.id,lines:[{account_id:f.wip.id,debit:total,credit:0},{account_id:f.inventory.id,debit:0,credit:total}]});
+ await postJournal(svc,{entryDate:date,description:'Historical forecast packaging',sourceModule:'manufacturing',sourceDocumentType:'ProductionMaterialIssue',sourceDocumentId:'historical:'+o.id,userId:user.id,lines:[{account_id:f.wip.id,debit:total,credit:0},{account_id:inventory.id,debit:0,credit:total}]});
 }
 const outputBody=f=>({outputs:[{product_id:f.n250.id,quantity:72},{product_id:f.n500.id,quantity:20},{product_id:f.v500.id,quantity:56}],warehouseId:f.cold.id,lossReason:'Measured residue and filling loss',lossAccountId:'expense'});
 
@@ -119,6 +119,25 @@ test('packaging posts actual SKU inventory, lot expiry, unused packaging returns
   assert.equal((await s.Account.get(f.wip.id)).balance,0);assert.equal((await s.Account.get(f.finished.id)).balance,399.56);assert.equal((await s.Account.get('expense')).balance,5.44);
   assert.ok((await s.JournalEntry.list()).every(j=>j.total_debit===j.total_credit));
   const snapshot=structuredClone(f.rows);assert.equal((await call(f,'completeYogurtPackaging',outputBody(f))).reused,true);assert.deepEqual(f.rows,snapshot);
+});
+
+test('unused recovered cups return to their original lot account after the cup item account changes',async()=>{
+  const f=await setup(),s=f.entities;
+  await phase(f);
+  const recovered=await s.Account.create({name:'Recovered Packaging',account_number:'RECOVERED-PACKAGING',account_type:'asset',normal_balance:'debit',is_active:true,is_posting:true,balance:2000});
+  const lot=(await s.StockBalance.filter({product_id:f.cups.id}))[0];
+  await s.StockBalance.update(lot.id,{inventory_recovery_account_id:recovered.id});
+  await s.Product.update(f.cups.id,{inventory_account_id:recovered.id});
+  await legacyPackaging(f,recovered);
+  await s.Product.update(f.cups.id,{inventory_account_id:f.inventory.id});
+  await call(f,'completeYogurtPackaging',outputBody(f));
+  const [journal]=await s.JournalEntry.filter({source_document_type:'ProductionMaterialReturn'});
+  const lines=await s.JournalLine.filter({journal_id:journal.id});
+  assert.equal(lines.find(line=>line.account_id===recovered.id).debit,24);
+  assert.equal(lines.find(line=>line.account_id===f.wip.id).credit,24);
+  assert.equal((await s.StockBalance.get(lot.id)).total_value,1704);
+  assert.equal((await s.Account.get(recovered.id)).balance,1704);
+  assert.equal((await s.Account.get(f.wip.id)).balance,0);
 });
 
 test('actual counts can exceed standard units but cannot exceed measured weight, omit products, or hide process loss',async()=>{
@@ -328,6 +347,23 @@ test('packaging stays in Inventory until actual output, then consumes only actua
  const m=(await s.ProductionMaterial.filter({production_order_id:f.order.id})).find(m=>m.yogurt_output_product_id===f.n250.id);assert.equal(m.standard_quantity,80);assert.equal(m.issued_quantity,72);assert.equal(m.consumed_quantity,72);assert.equal(m.returned_quantity,0);
  assert.equal((await s.StockMovement.filter({document_id:f.order.id,movement_type:'production_return'})).length,0);assert.equal((await s.Account.get(f.wip.id)).balance,0);
  const snapshot=structuredClone(f.rows);assert.equal((await call(f,'completeYogurtPackaging',outputBody(f))).reused,true);assert.deepEqual(f.rows,snapshot);
+});
+
+test('actual packaging credits ordinary and recovered cups at the carrying value of each lot',async()=>{
+  const f=await setup(),s=f.entities;
+  await phase(f);
+  const ordinary=(await s.StockBalance.filter({product_id:f.cups.id}))[0];
+  await s.StockBalance.update(ordinary.id,{quantity:100,total_value:200});
+  const recovered=await s.Account.create({name:'Recovered Packaging',account_number:'RECOVERED-PACKAGING',account_type:'asset',normal_balance:'debit',is_active:true,is_posting:true,balance:60});
+  const lot=await s.StockBalance.create({product_id:f.cups.id,warehouse_id:f.packs.id,lot_number:'REC-1',qc_status:'approved',quantity:48,unit_cost:1.25,total_value:60,inventory_recovery_account_id:recovered.id});
+  const result=await call(f,'completeYogurtPackaging',outputBody(f));
+  assert.equal(result.order.yogurt_packaging_cost,260);
+  assert.equal((await s.StockBalance.get(lot.id)).total_value,0);
+  assert.equal((await s.Account.get(recovered.id)).balance,0);
+  const lines=await s.JournalLine.filter({journal_id:result.order.yogurt_packaging_journal_id});
+  assert.equal(lines.find(line=>line.account_id===f.inventory.id).credit,200);
+  assert.equal(lines.find(line=>line.account_id===recovered.id).credit,60);
+  assert.equal(lines.find(line=>line.account_id===f.wip.id).debit,260);
 });
 
 test('actual packaging shortage stops before any output or issue, while stock sufficient for actual below forecast succeeds',async()=>{

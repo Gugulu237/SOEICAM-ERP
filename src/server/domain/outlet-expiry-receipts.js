@@ -7,6 +7,7 @@ import {postJournal} from './field-ops.js';
 import {journalDate,journalCents,checkedJournalLines,journalPayload} from './journal-validation.js';
 import {loadOutletExpirySelection} from './outlet-expiry-workspace.js';
 import {allocateOutletExpiryCosts} from './outlet-expiry-costs.js';
+import {recoveredPackagingAccount} from './recovered-packaging-account.js';
 
 const documentType='OutletExpiryReceipt', sourceModule='outlet_expiry', receiptType='outlet_expiry_receipt';
 const policy='outlet-expiry-receipt-v2', legacyPolicy='outlet-expiry-receipt-v1', ruleKey='expired_loss_expense', expenseName='Expired Loss', expenseNumber='EXPIRED-LOSS';
@@ -101,7 +102,7 @@ async function checkReference(s,point,reference) {
 
 // Use only the accountant's observed counts; the BOM limits the number
 // recoverable per sold item. It does not create receipts for missing packages.
-function recoveredPackages(row,product,accountById,treasury) {
+function recoveredPackages(row,product) {
  if(!row.recovered.length)return [];
  if(product.packagingIssue)throw fail('Review the packaging configuration for '+product.name+' before receiving reusable items.');
  return row.recovered.map(input=>{
@@ -110,8 +111,7 @@ function recoveredPackages(row,product,accountById,treasury) {
   if(matches.length!==1||!Number.isFinite(Number(pkg.per_unit))||Number(pkg.per_unit)<=0||input.quantity>row.quantity*Number(pkg.per_unit))throw fail('Recovered packaging must match the product and cannot exceed the number of packages returned.');
   const unitCost=Number(pkg.unit_cost),valueCents=Math.round(unitCost*input.quantity*100);
   if(!Number.isFinite(unitCost)||unitCost<=0||!Number.isSafeInteger(valueCents)||valueCents<=0||valueCents>1e14)throw fail('Configure a supported unit cost for the recovered packaging before posting.');
-  if(!postingAccount(accountById.get(pkg.inventory_account_id),treasury,'packaging_inventory'))throw fail('Configure the packaging inventory account before posting this recovery.');
-  return {product_id:pkg.product_id,product_name:pkg.product_name,unit:pkg.unit,quantity:input.quantity,unit_cost:unitCost,value:valueCents/100,inventory_account_id:pkg.inventory_account_id};
+  return {product_id:pkg.product_id,product_name:pkg.product_name,unit:pkg.unit,quantity:input.quantity,unit_cost:unitCost,value:valueCents/100};
  });
 }
 
@@ -144,12 +144,12 @@ export async function recordOutletExpiryReceipt(client,user,body) {
  const lines=request.lines.map(row=>{
   const p=products.get(row.product_id);
   if(!p||!Number.isFinite(Number(p.available_quantity))||row.quantity>Number(p.available_quantity))throw fail(p?.cost_issue||'The return exceeds the available finished goods recorded for this sales point.');
-  return {product_id:p.id,product_name:p.name,unit:p.unit,quantity:row.quantity,replacement_due_quantity:row.replacement_due_quantity,recovered:recoveredPackages(row,p,accountById,treasury)};
+  return {product_id:p.id,product_name:p.name,unit:p.unit,quantity:row.quantity,replacement_due_quantity:row.replacement_due_quantity,recovered:recoveredPackages(row,p)};
  });
  // Finished goods were released on the original sale or exchange. Move that
  // carrying value from the account charged at issue; only new packaging enters stock.
  const costs=await allocateOutletExpiryCosts(s,point,date,lines,selection.costs);
- const saleCredits=new Map(),replacementCredits=new Map(),debits=new Map();let original=0,recovery=0;
+ const saleCredits=new Map(),replacementCredits=new Map();let original=0,recovery=0;
  for(const line of lines){
   const allocated=costs.get(line.product_id);
   if(!Array.isArray(allocated)||!allocated.length)throw fail('Reconcile the original posted sale cost before recording this return.');
@@ -162,7 +162,7 @@ export async function recordOutletExpiryReceipt(client,user,body) {
    const cents=journalCents(layer.value);qty+=Number(layer.quantity);cost=sum(cost,cents);increment(replacement?replacementCredits:saleCredits,account.id,cents);
   }
   if(Math.abs(qty-line.quantity)>0.000001||cost<=0)throw fail('Reconcile the original posted sale cost before recording this return.');
-  for(const pkg of line.recovered){const cents=journalCents(pkg.value);packaging=sum(packaging,cents);increment(debits,pkg.inventory_account_id,cents);}
+  for(const pkg of line.recovered)packaging=sum(packaging,journalCents(pkg.value));
   if(packaging>cost)throw fail('The recovered packaging value exceeds the original cost of its returned product. Review packaging costs before posting.');
   Object.assign(line,{cost_allocations:allocated,original_cost:cost/100,recovered_value:packaging/100,expired_loss:(cost-packaging)/100});
   original=sum(original,cost);recovery=sum(recovery,packaging);
@@ -170,9 +170,10 @@ export async function recordOutletExpiryReceipt(client,user,body) {
  const periods=await readRecords(s.AccountingPeriod,{start_date:{$lte:date},end_date:{$gte:date}});
  if(periods.some(period=>['closed','locked'].includes(period.status)))throw fail('The accounting period for this collection is closed or locked.');
  const lossAccount=await expiredLossAccount(s,accounts,treasury,user.id),loss=original-recovery;
+ const recoveryAccount=recovery?await recoveredPackagingAccount(s):null;
  const journalLines=[
   ...(loss?[{account_id:lossAccount.id,debit:loss/100,credit:0,description:'Expired Loss: original cost less usable packaging'}]:[]),
-  ...[...debits].map(([account_id,value])=>({account_id,debit:value/100,credit:0,description:'Usable packaging recovered at the sales point'})),
+  ...(recovery?[{account_id:recoveryAccount.id,debit:recovery/100,credit:0,description:'Usable packaging recovered at the sales point'}]:[]),
   ...[...saleCredits].map(([account_id,value])=>({account_id,credit:value/100,debit:0,description:'Reclassification of original cost of goods sold'})),
   ...[...replacementCredits].map(([account_id,value])=>({account_id,credit:value/100,debit:0,description:'Reclassification of original replacement cost'})),
  ];
@@ -183,6 +184,7 @@ export async function recordOutletExpiryReceipt(client,user,body) {
  const locationId=point.location_id||'',locationName=point.name,customerName=point.customer_name||point.name;
  const record={id,policy,date,reference,point_key:key,customer_id:point.customer_id,customer_name:customerName,location_id:locationId,location_name:locationName,warehouse_id:warehouse?.id||'',warehouse_name:warehouse?.name||'',usable_confirmed:request.usableConfirmed,recorded_by:user.id,recorded_by_name:employee?.full_name||user.full_name||'',employee_id:employee?.id||'',recorded_at:recordedAt,loss_account_id:lossAccount.id,original_cost:original/100,recovered_value:recovery/100,expired_loss:loss/100,journal_id:journal.id,journal_number:journal.journal_number,lines};
  for(const [index,line] of lines.entries()){
+  for(const pkg of line.recovered)pkg.inventory_account_id=recoveryAccount.id;
   const receipt=await s.SpoilageRecord.create({
    ...structuredClone(line),record_type:receiptType,record_number:reference,reported_date:date,status:'written_off',reason:'expired',point_key:key,
    customer_id:point.customer_id,customer_name:customerName,location_id:locationId,location_name:locationName,
@@ -192,7 +194,7 @@ export async function recordOutletExpiryReceipt(client,user,body) {
   for(const [i,pkg] of line.recovered.entries()){
    const lot='OER-'+id.slice(4,24).toUpperCase()+'-'+(index+1)+'-'+(i+1);
    const common={product_id:pkg.product_id,product_name:pkg.product_name,unit:pkg.unit,quantity:pkg.quantity,total_value:pkg.value,unit_cost:Math.round(pkg.value/pkg.quantity*100)/100,lot_number:lot,qc_status:'approved',outlet_expiry_receipt_id:id,outlet_expiry_spoilage_id:receipt.id};
-   const balance=await s.StockBalance.create({...common,inventory_recovery_account_id:pkg.inventory_account_id,warehouse_id:warehouse.id,warehouse_name:warehouse.name,expiry_date:''});
+   const balance=await s.StockBalance.create({...common,inventory_recovery_id:id,inventory_recovery_account_id:pkg.inventory_account_id,warehouse_id:warehouse.id,warehouse_name:warehouse.name,expiry_date:''});
    const move=await s.StockMovement.create({...common,status:'approved',source_module:sourceModule,document_type:documentType,document_id:id,movement_type:'packaging_recovery_receipt',movement_date:date,destination_warehouse_id:warehouse.id,inventory_account_id:pkg.inventory_account_id,reason:'Usable packaging recovered from '+point.name,recorded_by:user.id,journal_id:journal.id,journal_number:journal.journal_number});
    moves.push(move);pkg.stock_balance_id=balance.id;pkg.movement_id=move.id;pkg.lot_number=lot;
   }

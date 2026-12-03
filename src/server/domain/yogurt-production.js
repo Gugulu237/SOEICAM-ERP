@@ -16,6 +16,7 @@ import { requireStaff, nextSequence, stockIssue, stockReceive, postJournal, getA
 import { productionAvailability } from './production-material-availability.js';
 import { readRecords } from './commercial-workspace.js';
 import { purchaseItemPostings } from '../../lib/item-posting.js';
+import { productionMaterialPostings } from './production-material-postings.js';
 
 export const YOGURT_ACTIONS=['yogurtRecipeCatalogue','yogurtWorkspace','saveYogurtRecipe','approveYogurtRecipe','rejectYogurtRecipe','removeManufacturingRecipe','saveYogurtPlan','issueYogurtStage','finishYogurtFermentation','finishYogurtAdditives','finishYogurtFlavouring','completeYogurtPackaging','releaseYogurtLot'];
 const now=()=>new Date().toISOString();
@@ -186,13 +187,13 @@ async function issueStage(svc,user,order,stage,selections) {
     const result=await stockIssue(svc,{productId:material.material_id,productName:material.material_name,warehouseId:source.warehouse_id,quantity:material.standard_quantity,movementType:'production_issue',documentType:'ProductionOrder',documentId:order.id,movementDate:businessDate(),reason:`${stage}: ${order.order_number}`,saleableOnly:true});
     const total=result.totalValue;
     await s.ProductionMaterial.update(material.id,{issued_quantity:material.standard_quantity,consumed_quantity:material.standard_quantity,total_cost:total,unit_cost:total/material.standard_quantity,yogurt_layers:result.layers,yogurt_source_warehouse_id:source.warehouse_id});
-    actual.push({product_id:material.material_id,total});
+    actual.push({product_id:material.material_id,total,layers:result.layers});
   }
   const cost=round2(actual.reduce((sum,r)=>sum+r.total,0));
   let journalId='';
   if(cost>0) {
     const wip=await checkedAccount(s,'1315');
-    const inventory=await purchaseItemPostings(s,actual,{total:cost,fallback:()=>materialAccount(svc)});
+    const inventory=await productionMaterialPostings(s,actual,{total:cost,fallback:()=>materialAccount(svc)});
     if(inventory.some(l=>l.account_id===wip.id))throw Error('Material inventory accounts must differ from WIP.');
     const journal=await postJournal(svc,{entryDate:businessDate(),description:`${order.order_number}: ${stage} materials`,sourceModule:'manufacturing',sourceDocumentType:'ProductionMaterialIssue',sourceDocumentId:`yogurt:${order.id}:issue:${stage}`,userId:user.id,lines:[{account_id:wip.id,debit:cost,credit:0},...inventory.map(l=>({...l,debit:0,credit:l.debit}))]});journalId=journal.journal.id;
   }
@@ -346,6 +347,36 @@ export async function yogurtAction(client,user,body) {
   throw Error('Use the phased yogurt workflow for this production order.');
 }
 
+async function returnUnusedPackaging(svc, order, material, source, quantity, movementDate) {
+  const kept = (material.yogurt_layers || []).map(layer => ({...layer}));
+  const returned = [];
+  let remaining = quantity, cost = 0;
+  // Leave the earliest issued layers assigned to the units actually packed.
+  for (const layer of [...kept].reverse()) {
+    if (remaining <= 0) break;
+    if (!source) throw Error('Restore an active source store before returning unused packaging.');
+    const units = Number(layer.quantity);
+    const value = layer.totalValue ?? round2(units * layer.unitCost);
+    if (!(units > 0) || !Number.isFinite(value) || value < 0) throw Error('Reconcile the packaging cost layers.');
+    const take = Math.min(remaining, units);
+    const returnedValue = take === units ? value : round2(value * take / units);
+    await stockReceive(svc, {
+      productId: material.material_id, productName: material.material_name, warehouseId: source.id, warehouseName: source.name,
+      quantity: take, unitCost: returnedValue / take, totalValue: returnedValue, lotNumber: layer.lotNumber, expiryDate: layer.expiryDate,
+      productionOrderId: layer.productionOrderId, batchNumber: layer.batchNumber, recoveryLayer: layer, qcStatus: layer.qcStatus,
+      movementType: 'production_return', documentType: 'ProductionOrder', documentId: order.id, movementDate,
+      reason: 'Unused packaging from ' + order.order_number,
+    });
+    returned.push({...layer, quantity: take, totalValue: returnedValue});
+    layer.quantity = round3(units - take);
+    layer.totalValue = round2(value - returnedValue);
+    remaining = round3(remaining - take);
+    cost = round2(cost + returnedValue);
+  }
+  if (remaining > 0) throw Error('Packaging issue layers are incomplete.');
+  return {cost, returned, kept: kept.filter(layer => layer.quantity > 0)};
+}
+
 async function completePackaging(svc,user,body,order,materials,role,employee) {
   const s=svc.entities;
   if(order.yogurt_packaged_at)return {order,reused:true};
@@ -377,23 +408,18 @@ async function completePackaging(svc,user,body,order,materials,role,employee) {
       const planned=order.yogurt_plan.outputs.find(o=>o.product_id===material.yogurt_output_product_id),actual=report.outputs.find(o=>o.product_id===material.yogurt_output_product_id);
       used=round3(Number(material.standard_quantity)*actual.quantity/planned.quantity);
     }
-    let remaining=round3(Number(material.issued_quantity)-used-Number(material.yogurt_pre_returned_quantity || 0)),returnedCost=0;
-    const consumedLayers=(material.yogurt_layers || []).map(layer=>({...layer}));
-    // Return the unused original cost layers. Reverse-order consumption leaves
-    // the earliest issued layers assigned to the actual packed units.
-    for(const layer of [...consumedLayers].reverse()) {
-      if(remaining<=0)break;const quantity=Math.min(remaining,layer.quantity),source=warehouses.find(w=>w.id===material.yogurt_source_warehouse_id);if(!source)throw Error('Restore an active source store before returning unused packaging.');
-      await stockReceive(svc,{productId:material.material_id,productName:material.material_name,warehouseId:source.id,warehouseName:source.name,quantity,unitCost:layer.unitCost,lotNumber:layer.lotNumber,expiryDate:layer.expiryDate,movementType:'production_return',documentType:'ProductionOrder',documentId:order.id,movementDate:productionDate,reason:'Unused packaging from '+order.order_number,qcStatus:layer.qcStatus});
-      returnedCost=round2(returnedCost+round2(quantity*layer.unitCost));remaining=round3(remaining-quantity);layer.quantity=round3(layer.quantity-quantity);
-    }
-    if(remaining>0)throw Error('Packaging issue layers are incomplete.');
-    const cost=round2(Number(material.total_cost)-returnedCost);if(cost<0)throw Error('Reconcile the packaging cost layers.');
-    await s.ProductionMaterial.update(material.id,{consumed_quantity:used,returned_quantity:round3(material.issued_quantity-used),total_cost:cost,yogurt_returned_cost:round2(returnedCost+Number(material.yogurt_pre_returned_cost || 0)),yogurt_consumed_layers:consumedLayers.filter(layer=>layer.quantity>0)});
-    material.total_cost=cost;consumed=round2(consumed+cost);const allReturned=round2(returnedCost+Number(material.yogurt_pre_returned_cost || 0));if(allReturned>0)returns.push({product_id:material.material_id,total:allReturned});
+    const remaining=round3(Number(material.issued_quantity)-used-Number(material.yogurt_pre_returned_quantity || 0));
+    const source=warehouses.find(w=>w.id===material.yogurt_source_warehouse_id);
+    const unused=await returnUnusedPackaging(svc,order,material,source,remaining,productionDate);
+    const cost=round2(Number(material.total_cost)-unused.cost);if(cost<0)throw Error('Reconcile the packaging cost layers.');
+    const allReturned=round2(unused.cost+Number(material.yogurt_pre_returned_cost || 0));
+    await s.ProductionMaterial.update(material.id,{consumed_quantity:used,returned_quantity:round3(material.issued_quantity-used),total_cost:cost,yogurt_returned_cost:allReturned,yogurt_consumed_layers:unused.kept});
+    material.total_cost=cost;consumed=round2(consumed+cost);
+    if(allReturned>0)returns.push({product_id:material.material_id,total:allReturned,layers:[...(material.yogurt_pre_returned_layers || []),...unused.returned]});
   }
   const returned=round2(returns.reduce((sum,r)=>sum+r.total,0)),wip=consumed+returned>0?await checkedAccount(s,'1315'):null;
   if(returned>0) {
-    const lines=await purchaseItemPostings(s,returns,{total:returned,fallback:()=>materialAccount(svc)});
+    const lines=await productionMaterialPostings(s,returns,{total:returned,fallback:()=>materialAccount(svc)});
     if(lines.some(l=>l.account_id===wip.id))throw Error('Packaging inventory must differ from WIP.');
     await postJournal(svc,{entryDate:productionDate,description:'Unused packaging: '+order.order_number,sourceModule:'manufacturing',sourceDocumentType:'ProductionMaterialReturn',sourceDocumentId:`yogurt:${order.id}:returns`,userId:user.id,lines:[...lines,{account_id:wip.id,debit:0,credit:returned}]});
   }
@@ -448,12 +474,12 @@ async function issueCompletionPackaging(svc,user,order,materials,report,selectio
     const source=availability.find(r=>r.material_id===m.material_id),extra=round3(Math.max(0,quantity-Number(m.standard_quantity)));
     const result=quantity>0?await stockIssue(svc,{productId:m.material_id,productName:m.material_name,warehouseId:source.warehouse_id,quantity,movementType:'production_issue',documentType:'ProductionOrder',documentId:order.id,movementDate:businessDate(),reason:'Packaging actual output: '+order.order_number,saleableOnly:true}):{totalValue:0,layers:[]};
     const update={issued_quantity:quantity,consumed_quantity:quantity,returned_quantity:0,yogurt_completion_issued_quantity:quantity,yogurt_extra_issued_quantity:extra,total_cost:result.totalValue,unit_cost:quantity?result.totalValue/quantity:0,yogurt_layers:result.layers,yogurt_source_warehouse_id:source?.warehouse_id || order.material_warehouses?.[m.material_id] || ''};
-    await s.ProductionMaterial.update(m.id,update);Object.assign(m,update);if(result.totalValue>0)costs.push({product_id:m.material_id,total:result.totalValue});
+    await s.ProductionMaterial.update(m.id,update);Object.assign(m,update);if(result.totalValue>0)costs.push({product_id:m.material_id,total:result.totalValue,layers:result.layers});
     if(extra>0)extraCost=round2(extraCost+round2(result.totalValue*extra/quantity));
   }
   const cost=round2(costs.reduce((n,row)=>n+row.total,0));let journalId='';
   if(cost>0){
-    const wip=await checkedAccount(s,'1315'),inventory=await purchaseItemPostings(s,costs,{total:cost,fallback:()=>materialAccount(svc)});
+    const wip=await checkedAccount(s,'1315'),inventory=await productionMaterialPostings(s,costs,{total:cost,fallback:()=>materialAccount(svc)});
     if(inventory.some(line=>line.account_id===wip.id))throw Error('Packaging inventory accounts must differ from WIP.');
     const journal=await postJournal(svc,{entryDate:businessDate(),description:'Packaging actual output: '+order.order_number,sourceModule:'manufacturing',sourceDocumentType:'ProductionMaterialIssue',sourceDocumentId:'yogurt:'+order.id+':completion-packaging',userId:user.id,lines:[{account_id:wip.id,debit:cost,credit:0},...inventory.map(line=>({...line,debit:0,credit:line.debit}))]});journalId=journal.journal.id;
   }
@@ -486,14 +512,8 @@ async function issueActualPackaging(svc,user,order,materials,report,warehouses){
   // Return original unused layers before topping up another SKU that uses the
   // same packaging. This avoids a false shortage when issued cups can be reused.
   for(const {m,quantity,source} of surpluses){
-    let remaining=quantity,cost=0;const layers=(m.yogurt_layers || []).map(l=>({...l}));
-    for(const layer of [...layers].reverse()){
-      if(remaining<=0)break;const take=Math.min(remaining,layer.quantity);
-      await stockReceive(svc,{productId:m.material_id,productName:m.material_name,warehouseId:source.id,warehouseName:source.name,quantity:take,unitCost:layer.unitCost,lotNumber:layer.lotNumber,expiryDate:layer.expiryDate,movementType:'production_return',documentType:'ProductionOrder',documentId:order.id,movementDate:businessDate(),reason:'Unused packaging from '+order.order_number,qcStatus:layer.qcStatus});
-      cost=round2(cost+round2(take*layer.unitCost));remaining=round3(remaining-take);layer.quantity=round3(layer.quantity-take);
-    }
-    if(remaining>0)throw Error('Packaging issue layers are incomplete.');
-    const update={yogurt_pre_returned_quantity:quantity,yogurt_pre_returned_cost:cost,total_cost:round2(Number(m.total_cost)-cost),yogurt_layers:layers.filter(l=>l.quantity>0)};
+    const unused=await returnUnusedPackaging(svc,order,m,source,quantity,businessDate());
+    const update={yogurt_pre_returned_quantity:quantity,yogurt_pre_returned_cost:unused.cost,yogurt_pre_returned_layers:unused.returned,total_cost:round2(Number(m.total_cost)-unused.cost),yogurt_layers:unused.kept};
     if(update.total_cost<0)throw Error('Reconcile the packaging cost layers.');
     await s.ProductionMaterial.update(m.id,update);Object.assign(m,update);
   }
@@ -502,11 +522,11 @@ async function issueActualPackaging(svc,user,order,materials,report,warehouses){
     const result=await stockIssue(svc,{productId:m.material_id,productName:m.material_name,warehouseId:source.id,quantity,movementType:'production_issue',documentType:'ProductionOrder',documentId:order.id,movementDate:businessDate(),reason:'Actual output above plan: '+order.order_number,saleableOnly:true});
     const update={issued_quantity:round3(Number(m.issued_quantity)+quantity),yogurt_extra_issued_quantity:quantity,total_cost:round2(Number(m.total_cost)+result.totalValue),yogurt_layers:[...(m.yogurt_layers || []),...result.layers]};
     update.unit_cost=update.total_cost/update.issued_quantity;
-    await s.ProductionMaterial.update(m.id,update);Object.assign(m,update);costs.push({product_id:m.material_id,total:result.totalValue});
+    await s.ProductionMaterial.update(m.id,update);Object.assign(m,update);costs.push({product_id:m.material_id,total:result.totalValue,layers:result.layers});
   }
   const cost=round2(costs.reduce((sum,r)=>sum+r.total,0));let journalId='';
   if(cost>0){
-    const wip=await checkedAccount(s,'1315'),inventory=await purchaseItemPostings(s,costs,{total:cost,fallback:()=>materialAccount(svc)});
+    const wip=await checkedAccount(s,'1315'),inventory=await productionMaterialPostings(s,costs,{total:cost,fallback:()=>materialAccount(svc)});
     if(inventory.some(l=>l.account_id===wip.id))throw Error('Material inventory accounts must differ from WIP.');
     const journal=await postJournal(svc,{entryDate:businessDate(),description:'Extra packaging for actual output: '+order.order_number,sourceModule:'manufacturing',sourceDocumentType:'ProductionMaterialIssue',sourceDocumentId:'yogurt:'+order.id+':actual-packaging',userId:user.id,lines:[{account_id:wip.id,debit:cost,credit:0},...inventory.map(l=>({...l,debit:0,credit:l.debit}))]});journalId=journal.journal.id;
   }

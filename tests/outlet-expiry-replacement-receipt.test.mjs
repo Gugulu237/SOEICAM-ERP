@@ -197,12 +197,14 @@ for (const scenario of [
     }
     const journal = await s.JournalLine.filter({ journal_id: record.journal_id });
     const expected = [[record.loss_account_id, original - recovered, 0], [f.expense.id, 0, replacementCost]];
-    if (recovered) expected.push([f.packaging.id, recovered, 0]);
+    const [recoveryAccount] = await s.Account.filter({ name: 'Recovered Packaging' });
+    if (recovered) expected.push([recoveryAccount.id, recovered, 0]);
     if (paidCost) expected.push(['cogs', 0, paidCost]);
     assert.deepEqual(journal.map(row => [row.account_id, row.debit, row.credit]).sort(), expected.sort());
     assert.equal((await s.Account.get(f.expense.id)).balance, f.expense.balance - replacementCost);
     assert.equal((await s.Account.get('cogs')).balance, before.Account.find(row => row.id === 'cogs').balance - paidCost);
-    assert.equal((await s.Account.get(f.packaging.id)).balance, (scenario.priorRecovery ? 2 * cupUnitCost : 0) + recovered);
+    assert.equal((await s.Account.get(f.packaging.id)).balance, 0);
+    assert.equal(recoveryAccount?.balance || 0, (scenario.priorRecovery ? 2 * cupUnitCost : 0) + recovered);
 
     for (const name of ['SalesOrder','SalesOrderLine','Invoice','InvoiceLine','Customer','CashCollection','Payment','TreasuryAccount','TreasuryTransaction']) {
       assert.deepEqual(f.rows[name], before[name], name);

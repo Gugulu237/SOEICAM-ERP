@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { requireStaff, postJournal } from './field-ops.js';
 import { readRecords } from './commercial-workspace.js';
+import { recoveredPackagingAccount } from './recovered-packaging-account.js';
 import { adjustmentAccess } from './inventory-adjustment-access.js';
 import { businessDate } from '../../lib/business-date.js';
 import { isAssemblyInventoryType } from '../../lib/item-types.js';
@@ -71,7 +72,8 @@ export async function expiryRecoveryAction(client,user,body) {
     if(value>0){
       const periods=await readRecords(s.AccountingPeriod,{start_date:{$lte:date},end_date:{$gte:date}});
       if(!periods.length||periods.some(p=>p.status!=='open'))throw Error('An open accounting period is required to recognize exchange packaging.');
-      const asset=account(pack.inventory_account_id,true),expense=account(exchange.exchange_packaging_replacement_expense_account_id);
+      const expense=account(exchange.exchange_packaging_replacement_expense_account_id);
+      const asset=await recoveredPackagingAccount(s);
       const posted=await postJournal({entities:s},{entryDate:date,description:'Exchange packaging recovery / '+exchange.record_number,sourceModule:'expiry_recovery',sourceDocumentType:'ExpiryRecovery',sourceDocumentId:b.id,userId:user.id,lines:[{account_id:asset.id,debit:value,credit:0,description:'Recognize recovered packaging inventory'},{account_id:expense.id,debit:0,credit:value,description:'Recover part of the exchange expense'}]});
       if(posted.reused)throw Error('Reconcile the existing packaging valuation journal.');
       journal=posted.journal;
@@ -148,22 +150,28 @@ export async function expiryRecoveryAction(client,user,body) {
     seen.add(pack.id);
     const recoveredQuantity=positive(input.quantity);
     if(componentLimits && (!componentLimits.has(pack.id) || recoveredQuantity>Math.floor((componentLimits.get(pack.id)+1e-9)*1000)/1000))throw Error('Recovered packaging exceeds the quantity recorded in this product assembly or original production batch. Check the packaging item, units and physical count.');
-    recovered.push({product_id:pack.id,product_name:pack.name,quantity:recoveredQuantity,value:amount(input.value),unit:stockUnit(pack),account_id:pack.inventory_account_id});
+    recovered.push({product_id:pack.id,product_name:pack.name,quantity:recoveredQuantity,value:amount(input.value),unit:stockUnit(pack),account_id:null});
   }
   const recoveredValue=roundMoney(recovered.reduce((n,r)=>n+r.value,0));
   if(recoveredValue>removed)throw Error('Recovered packaging value cannot exceed the disposed stock carrying value. Customer returns received at zero value must also be recovered at zero value.');
   const loss=roundMoney(removed-recoveredValue),lines=[];
   const line=(a,debit,credit,description)=>({account_id:a.id,account_number:a.account_number,account_name:a.name,debit,credit,description});
-  if(removed>0){lines.push(line(account(p.inventory_account_id,true),0,removed,'Expired finished stock removed'));if(loss>0)lines.push(line(account(body.lossAccountId),loss,0,'Contents and unrecovered packaging lost'));for(const r of recovered)if(r.value>0)lines.push(line(account(r.account_id,true),r.value,0,'Carrying value allocated to recovered packaging'));}
+  if(removed>0)lines.push(line(account(p.inventory_account_id,true),0,removed,'Expired finished stock removed'));
+  if(loss>0)lines.push(line(account(body.lossAccountId),loss,0,'Contents and unrecovered packaging lost'));
+  if(recoveredValue>0){
+    const asset=await recoveredPackagingAccount(s);
+    lines.push(line(asset,recoveredValue,0,'Carrying value allocated to recovered packaging'));
+    for(const r of recovered)if(r.value>0)r.account_id=asset.id;
+  }
   let journal;
   if(lines.length){const posted=await postJournal({entities:s},{entryDate:date,description:`Expired stock disposal / ${reference}`,sourceModule:'expiry_recovery',sourceDocumentType:'ExpiryRecovery',sourceDocumentId:id,userId:user.id,lines});if(posted.reused)throw Error('Reconcile the existing disposal journal.');journal=posted.journal;}
   await s.StockBalance.update(b.id,{quantity:remaining,total_value:roundMoney(bookValue-removed),unit_cost:remaining?roundMoney(bookValue-removed)/remaining:Number(b.unit_cost || 0)});
   await s.StockMovement.create({product_id:p.id,product_name:p.name,quantity,source_warehouse_id:w.id,movement_type:'expired_disposal',movement_date:date,status:'approved',lot_number:b.lot_number || '',expiry_date:b.expiry_date,production_order_id:b.production_order_id || '',document_type:'ExpiryRecovery',document_id:id,total_value:removed,unit_cost:removed/quantity,journal_id:journal?.id || '',reason:reference+' - '+reason,created_by:user.id});
   for(const r of recovered) {
     const lot=id+':'+r.product_id;
-    const balance=await s.StockBalance.create({product_id:r.product_id,product_name:r.product_name,warehouse_id:destination.id,warehouse_name:destination.name,quantity:r.quantity,total_value:r.value,unit_cost:r.value/r.quantity,lot_number:lot,qc_status:'quarantine',inventory_recovery_id:id,inventory_recovery_receipt_required:true});
+    const balance=await s.StockBalance.create({product_id:r.product_id,product_name:r.product_name,warehouse_id:destination.id,warehouse_name:destination.name,quantity:r.quantity,total_value:r.value,unit_cost:r.value/r.quantity,lot_number:lot,qc_status:'quarantine',inventory_recovery_id:id,inventory_recovery_account_id:r.account_id,inventory_recovery_receipt_required:true});
     r.balance_id=balance.id;
-    await s.StockMovement.create({product_id:r.product_id,product_name:r.product_name,quantity:r.quantity,destination_warehouse_id:destination.id,movement_type:'packaging_recovery',movement_date:date,status:'approved',lot_number:lot,total_value:r.value,unit_cost:r.value/r.quantity,document_type:'ExpiryRecovery',document_id:id,journal_id:journal?.id || '',reason:'Recovered packaging held for quality inspection / '+reference,created_by:user.id});
+    await s.StockMovement.create({product_id:r.product_id,product_name:r.product_name,quantity:r.quantity,destination_warehouse_id:destination.id,movement_type:'packaging_recovery',inventory_account_id:r.account_id,movement_date:date,status:'approved',lot_number:lot,total_value:r.value,unit_cost:r.value/r.quantity,document_type:'ExpiryRecovery',document_id:id,journal_id:journal?.id || '',reason:'Recovered packaging held for quality inspection / '+reference,created_by:user.id});
   }
   for(const productId of new Set([p.id,...recovered.map(r=>r.product_id)])) {
     const all=await readRecords(s.StockBalance,{product_id:productId});

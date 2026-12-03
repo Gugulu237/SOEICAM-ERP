@@ -84,6 +84,12 @@ test('only physically recovered containers enter designated stock; returns never
   const f=await setup();
   const changed=await f.s.Account.create({account_type:'cogs',normal_balance:'debit',is_posting:true,is_active:true,balance:0,name:'New cost of sales'});
   await f.s.Product.update('product-a',{cogs_account_id:changed.id});
+  // Recovered cups have their own asset even if the SKU has no purchase-stock mapping.
+  await f.s.Product.update(f.cup.id,{inventory_account_id:''});
+  const [purchaseRule]=await f.s.PostingRule.filter({rule_key:'packaging_inventory'});
+  await f.s.PostingRule.update(purchaseRule.id,{is_active:false});
+  const cupChoice=(await f.workspace('location:'+f.shop.id)).products.find(p=>p.id==='product-a').packaging.find(p=>p.product_id===f.cup.id);
+  assert.equal(cupChoice.can_recover,true);
   const before=await snapshot(f.s),response=await f.post();
   assert.equal(response.record.customer_id,'customer-a');assert.equal(response.record.location_id,f.shop.id);
   assert.equal(response.record.lines.length,2);assert.equal(response.record.recovered_value,37.5);
@@ -104,11 +110,16 @@ test('only physically recovered containers enter designated stock; returns never
   const lines=after.JournalLine.filter(l=>l.journal_id===j.id);
   const loss=after.Account.find(a=>a.name==='Expired Loss');
   assert.ok(loss);assert.equal(loss.id,response.record.loss_account_id);assert.equal(loss.account_type,'expense');
-  assert.equal(lines.length,3);assert.equal(lines.find(l=>l.account_id===f.packGl.id)?.debit,37.5);
+  const recoveredAccount=after.Account.find(a=>a.name==='Recovered Packaging');
+  assert.ok(recoveredAccount);
+  assert.equal(quantities[0].inventory_recovery_account_id,recoveredAccount.id);
+  assert.equal(after.StockMovement.find(m=>m.movement_type==='packaging_recovery_receipt').inventory_account_id,recoveredAccount.id);
+  assert.equal(lines.length,3);assert.equal(lines.find(l=>l.account_id===recoveredAccount.id)?.debit,37.5);
   assert.equal(lines.find(l=>l.account_id===loss.id)?.debit,412.5);
   assert.equal(lines.find(l=>l.account_id==='cogs')?.credit,450);
   assert.equal((await f.s.Account.get('cogs')).balance,before.Account.find(a=>a.id==='cogs').balance-450);
-  assert.equal(loss.balance,412.5);assert.equal((await f.s.Account.get(f.packGl.id)).balance,37.5);
+  assert.equal(loss.balance,412.5);assert.equal(recoveredAccount.balance,37.5);
+  assert.equal((await f.s.Account.get(f.packGl.id)).balance,0);
   for(const line of response.record.lines) {
     assert.equal(line.replacement_due_quantity,line.quantity);
     assert.equal((await f.s.SpoilageRecord.get(line.spoilage_id)).replacement_due_quantity,line.quantity);
@@ -123,6 +134,7 @@ test('zero recovered packaging reclassifies the entire original cost; repeated r
   const f=await setup(),before=await snapshot(f.s);
   const result=await f.post({...f.body,warehouseId:'',lines:[{product_id:'product-a',quantity:7,recovered:[]}]});
   assert.ok(result.record.id);assert.equal(result.record.recovered_value,0);
+  assert.equal((await f.s.Account.filter({name:'Recovered Packaging'})).length,0);
   const after=await snapshot(f.s);
   for(const name of ['StockBalance','StockMovement','Invoice','InvoiceLine','Customer']) assert.deepEqual(after[name],before[name],name);
   assert.equal(result.record.expired_loss,631.75);assert.equal(result.record.original_cost,631.75);
