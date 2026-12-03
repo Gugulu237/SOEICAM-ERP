@@ -85,11 +85,11 @@ export default function AccountingPeriodPicker({from='', to='', onChange, allowO
           {ui(label)}
         </button>)}
       </div>
-      {(mode === 'month' || mode === 'year') && <div className="flex min-w-0 max-w-full items-center gap-1">
+      {(mode === 'month' || mode === 'year') && <div className={'flex min-w-0 max-w-full items-center gap-1 ' + (mode === 'month' ? 'w-full sm:w-80' : '')}>
         {arrow(-1)}
         <Input id={id + '-' + mode} aria-label={ui(mode === 'year' ? 'Year' : 'Month')} type={mode === 'year' ? 'number' : 'month'} list={mode === 'year' ? id + '-years' : undefined}
           min={mode === 'year' ? 1 : undefined} max={mode === 'year' ? 9999 : undefined} value={value} disabled={disabled} aria-invalid={invalid || undefined}
-          onChange={event => change(mode,{[mode]:event.target.value})} className={mode === 'year' ? 'w-28' : 'w-44 max-w-full'}/>
+          onChange={event => change(mode,{[mode]:event.target.value})} className={mode === 'year' ? 'w-28' : 'min-w-0 flex-1 px-1 sm:px-3'}/>
         {mode === 'year' && <datalist id={id + '-years'}>{yearOptions.map(option => <option key={option} value={option}/>)}</datalist>}
         {arrow(1)}
       </div>}

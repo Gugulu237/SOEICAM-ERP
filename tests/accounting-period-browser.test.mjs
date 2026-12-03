@@ -25,11 +25,12 @@ function Report() {
 }
 function measure() {
   const controls=[...document.querySelectorAll('button,input')];
-  const fit=controls.every(el=>{
+  const clipped=controls.flatMap(el=>{
     const box=el.getBoundingClientRect();
-    return box.left>=0 && box.right<=innerWidth+1 && box.height>=44 && el.scrollWidth<=el.clientWidth+1;
+    if (box.left>=0 && box.right<=innerWidth+1 && box.height>=44 && el.scrollWidth<=el.clientWidth+1) return [];
+    return [{control:el.id||el.getAttribute('aria-label')||el.textContent,left:box.left,right:box.right,height:box.height,content:el.scrollWidth,available:el.clientWidth}];
   });
-  return {fit:fit && document.documentElement.scrollWidth<=innerWidth,dates:[...document.querySelectorAll('time')].map(el=>el.dateTime),
+  return {fit:!clipped.length && document.documentElement.scrollWidth<=innerWidth,clipped,dates:[...document.querySelectorAll('time')].map(el=>el.dateTime),
     inputWidths:[...document.querySelectorAll('input')].map(el=>el.getBoundingClientRect().width)};
 }
 try {
