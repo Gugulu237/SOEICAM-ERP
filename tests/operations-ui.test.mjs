@@ -7,8 +7,10 @@ const require = createRequire(import.meta.url);
 
 test('Operations dashboard and sidebar expose the requested features, and sales stays a read-only register', async () => {
   const output = await build({ stdin: { contents: `import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Home from './src/components/home/ProductionHome.jsx';import Sidebar from './src/components/layout/AppSidebar.jsx';import Sales from './src/views/Sales.jsx';import {modulesForRole} from './src/lib/appModules.js';export const modules=modulesForRole('production_manager');export const render=(name,props)=>renderToStaticMarkup(React.createElement({home:Home,sidebar:Sidebar,sales:Sales}[name],props));`, resolveDir: process.cwd(), loader: 'jsx' }, bundle: true, format: 'cjs', platform: 'node', write: false, plugins: [{ name: 'operations-ui', setup(b) {
+    b.onResolve({filter:/^@\/lib\/navigation-context$/},args=>args.importer.endsWith('CompanySalesRegister.jsx')?{path:'period',namespace:'fixture'}:undefined);
+    b.onLoad({filter:/^period$/,namespace:'fixture'},()=>({contents:`export const usePageState=(_key,initial)=>[globalThis.__operationsUI.period??=initial,()=>{}];`}));
     b.onResolve({ filter: /^react$/ }, args => args.importer.endsWith('CompanySalesRegister.jsx') ? { path: 'hooks', namespace: 'fixture' } : undefined);
-    b.onLoad({ filter: /^hooks$/, namespace: 'fixture' }, () => ({ contents: `import React from ${JSON.stringify(require.resolve('react'))};export default React;export const useState=initial=>[initial===null?globalThis.__operationsUI.sales:typeof initial==='function'?initial():initial,()=>{}];export const useEffect=()=>{};`, resolveDir: process.cwd() }));
+    b.onLoad({ filter: /^hooks$/, namespace: 'fixture' }, () => ({ contents: `import React from ${JSON.stringify(require.resolve('react'))};export default React;export const useState=initial=>[initial===null?{period:globalThis.__operationsUI.period,data:globalThis.__operationsUI.sales}:typeof initial==='function'?initial():initial,()=>{}];export const useEffect=()=>{};`, resolveDir: process.cwd() }));
     const mocks = {
       '@/hooks/useCurrentUser': "export const useCurrentUser=()=>({role:'production_manager',isAdmin:false,loading:false});",
       '@/lib/AuthContext': "export const useAuth=()=>({logout:()=>{}});",

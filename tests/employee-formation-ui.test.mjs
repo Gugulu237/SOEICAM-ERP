@@ -83,8 +83,8 @@ test('employee profile retains the removed contract, salary, account, number and
 test('rapid profile switches cannot render a previous employee response under the new employee account',async()=>{
   const r=runtime(),render=await renderer(),previousFetch=globalThis.fetch;globalThis.__employeeUI=r;let release;
   const records={requests:[],sales:[],deliveries:[],driverReports:[],outletReports:[]};
-  const response=name=>({ok:true,json:async()=>({employee:{id:name,full_name:name,role:'commercial'},records})});
-  globalThis.fetch=async url=>url.endsWith('/roles')?{ok:true,json:async()=>({roles:{}})}:url.includes('/old/')?new Promise(resolve=>{release=()=>resolve(response('Previous employee'));}):response('Current employee');
+  const response=(id,name)=>({ok:true,json:async()=>({employee:{id,full_name:name,role:'commercial'},records})});
+  globalThis.fetch=async url=>url.endsWith('/roles')?{ok:true,json:async()=>({roles:{}})}:url.includes('/old/')?new Promise(resolve=>{release=()=>resolve(response('old','Previous employee'));}):response('new','Current employee');
   const draw=()=>{r.beforeRender();return render('profile',{});};
   try{r.profileId='old';draw();await r.flush();r.profileId='new';draw();await r.flush();assert.match(draw(),/Current employee/);release();await r.flush();const html=draw();assert.match(html,/Current employee/);assert.doesNotMatch(html,/Previous employee/);}
   finally{r.cleanup();globalThis.fetch=previousFetch;delete globalThis.__employeeUI;}
