@@ -30,21 +30,25 @@ import StatementExcelComparison from '@/components/accounting/StatementExcelComp
 import {statementComparisonPeriod} from '@/lib/statement-comparison';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-async function loadStatementLedger() {
+async function loadStatementLedger(includeAssets = false) {
   // Saved schedules determine eligible completed months; report dates only
   // filter the ledger and never authorize a future depreciation posting.
   const depreciation = await syncAssetDepreciation();
   invalidateERPReads();
-  const [accounts, journals, lines, postingRules] = await Promise.all([
+  const [accounts, journals, lines, postingRules, assetRegister] = await Promise.all([
     readAll(erp.entities.Account, {}, "account_number"),
     readAll(erp.entities.JournalEntry, { status: {$in: ledgerStatuses} }, "-entry_date"),
     readAll(erp.entities.JournalLine, {}, "-created_date"),
     // Mapping access must not prevent an existing reader opening book reports.
     // A failed lookup disables only the VAT-inclusive presentation.
     readAll(erp.entities.PostingRule, {rule_key:'tax_payable'}, "id").catch(()=>null),
+    includeAssets ? Promise.all([
+      readAll(erp.entities.FixedAsset, {}, "id"),
+      readAll(erp.entities.DepreciationEntry, {}, "id"),
+    ]).then(([assets, entries]) => ({assets: assets || [], entries: entries || []})).catch(() => null) : null,
   ]);
   accounts.sort((a, b) => String(a.account_number || '').localeCompare(String(b.account_number || ''), undefined, {numeric:true}));
-  return {accounts, journalsById:Object.fromEntries(journals.map(j => [j.id,j])), lines, postingRules, depreciation};
+  return {accounts, journalsById:Object.fromEntries(journals.map(j => [j.id,j])), lines, postingRules, depreciation, assetRegister};
 }
 
 export default function FinancialStatements() {
@@ -57,6 +61,7 @@ export default function FinancialStatements() {
   const [accounts, setAccounts] = useState([]);
   const [journalsById, setJournalsById] = useState({});
   const [lines, setLines] = useState([]);
+  const [assetRegister, setAssetRegister] = useState(null);
   const [postingRules, setPostingRules] = useState([]);
   const [error, setError] = useState('');
   const {isAdmin,principalRole}=useCurrentUser();
@@ -77,9 +82,10 @@ export default function FinancialStatements() {
     if (tab === 'cashflow') return;
     let active = true;
     setLoading(true); setError('');
-    loadStatementLedger().then(snapshot => {
+    loadStatementLedger(tab === 'balance').then(snapshot => {
       if (!active) return;
       setAccounts(snapshot.accounts);
+      setAssetRegister(snapshot.assetRegister);
       setJournalsById(snapshot.journalsById);
       setLines(snapshot.lines);
       setPostingRules(snapshot.postingRules);
@@ -137,7 +143,7 @@ export default function FinancialStatements() {
           {loading ? <p role="status">{ui("Loading statements...")}</p> : reportError ? <p role="alert">{uiMessage(reportError)}</p> : !validStatementRange(fromDate,toDate) ? <p role="alert">{ui("Choose a valid date range.")}</p> : <IncomeStatement depreciation={depreciation} accounts={accounts} activity={activity} postingRules={postingRules} journalsById={journalsById} lines={lines} fromDate={fromDate} toDate={toDate} refreshStatement={refreshStatement} comparisonPeriod={comparisonPeriod} periodValid={periodValid} canCorrectSetup={principalRole==='admin'} onAccountOpen={openAccount} />}
         </TabsContent>
         <TabsContent value="balance" className="mt-4">
-          {loading ? <p role="status">{ui("Loading statements...")}</p> : reportError ? <p role="alert">{uiMessage(reportError)}</p> : !validStatementRange(fromDate,toDate) ? <p role="alert">{ui("Choose a valid date range.")}</p> : <BalanceSheet accounts={accounts} activity={activity} date={toDate} fromDate={fromDate} journalsById={journalsById} lines={lines} comparisonPeriod={comparisonPeriod} periodValid={periodValid} onAccountOpen={openAccount} />}
+          {loading ? <p role="status">{ui("Loading statements...")}</p> : reportError ? <p role="alert">{uiMessage(reportError)}</p> : !validStatementRange(fromDate,toDate) ? <p role="alert">{ui("Choose a valid date range.")}</p> : <BalanceSheet assetRegister={assetRegister} accounts={accounts} activity={activity} date={toDate} fromDate={fromDate} journalsById={journalsById} lines={lines} comparisonPeriod={comparisonPeriod} periodValid={periodValid} onAccountOpen={openAccount} />}
         </TabsContent>
         <TabsContent value="cashflow" className="mt-4">
           <CashFlowStatement period={period} comparisonPeriod={comparisonPeriod} periodValid={periodValid}/>

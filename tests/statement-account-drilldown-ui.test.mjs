@@ -9,7 +9,7 @@ let compiled;
 async function renderer(){
  if(compiled)return compiled;
  const out=await build({stdin:{contents:"import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Statements from './src/views/FinancialStatements.jsx';import Cash from './src/components/accounting/CashFlowStatement.jsx';export const render=kind=>renderToStaticMarkup(React.createElement(kind==='cash'?Cash:Statements));",resolveDir:process.cwd(),loader:'jsx'},bundle:true,jsx:'automatic',platform:'node',format:'cjs',write:false,plugins:[{name:'statement-account-ui',setup(b){
- const owned=/(FinancialStatements|IncomeStatement|CashFlowStatement|StatementAccountDrilldown|StatementSection|MobileIncomeStatementBody|AccountPosition)\.jsx$/;
+ const owned=/(FinancialStatements|IncomeStatement|CashFlowStatement|StatementAccountDrilldown|StatementSection|MobileIncomeStatementBody|AccountPosition|FixedAssetPosition)\.jsx$/;
  b.onResolve({filter:/^react$/},a=>owned.test(a.importer)?{path:a.importer,namespace:'hooks'}:undefined);
  b.onLoad({filter:/.*/,namespace:'hooks'},({path:key})=>({contents:`import React from ${JSON.stringify(require.resolve('react'))};export default React;const key=${JSON.stringify(key)};export const useState=v=>globalThis.__statementAccountUI.state(key,v),useRef=v=>globalThis.__statementAccountUI.ref(key,v),useEffect=(f,d)=>globalThis.__statementAccountUI.effect(key,f,d);export const useMemo=(f,d)=>{const slot=useRef();if(!slot.current||d.some((v,i)=>!Object.is(v,slot.current.deps[i])))slot.current={value:f(),deps:d};return slot.current.value;};export const useCallback=(f,d)=>useMemo(()=>f,d);`,resolveDir:process.cwd()}));
  b.onResolve({filter:/^react\/jsx-runtime$/},a=>owned.test(a.importer)?{path:'jsx',namespace:'capture'}:undefined);
@@ -20,7 +20,7 @@ async function renderer(){
   '@/hooks/useCurrentUser':"export const useCurrentUser=()=>({isAdmin:true,principalRole:'admin'});",
   '@/lib/business-date':"export const businessDate=()=> '2026-10-31';",
   '@/lib/localization':'export const useLocaleRender=()=>null;',
-  '@/api/erpClient':"export const invalidateERPReads=()=>{};export const erp={entities:{Account:'accounts',JournalEntry:'journals',JournalLine:'lines',PostingRule:'postingRules'},functions:{invoke:async(_name,body)=>{const r=globalThis.__statementAccountUI;r.requests.push(body);return {data:r.cashReport(body)};}}};",
+  '@/api/erpClient':"export const invalidateERPReads=()=>{};export const erp={entities:{Account:'accounts',JournalEntry:'journals',JournalLine:'lines',PostingRule:'postingRules',FixedAsset:'assets',DepreciationEntry:'entries'},functions:{invoke:async(_name,body)=>{const r=globalThis.__statementAccountUI;r.requests.push(body);return {data:r.cashReport(body)};}}};",
   '@/lib/field-pos':"export const readAll=async entity=>{const r=globalThis.__statementAccountUI;r.reads.push(entity);if(r.denied)throw Error('Accounting access denied');return r[entity];};",
   '@/lib/asset-depreciation-client':"export const syncAssetDepreciation=async()=>{globalThis.__statementAccountUI.syncs++;return {pending_count:0,pending_total:0,issues:[]};};",
   '@/lib/recurring-expense-client':"export const recurringExpenseRequest=async()=>({pending_total:0,pending_count:0});",
@@ -124,4 +124,28 @@ test('statement account rows and journal detail display exact fractional FCFA ra
  const fuel=r.journals.find(j=>j.id==='fuel');fuel.total_debit=100.25;fuel.total_credit=100.25;r.lines.filter(l=>l.journal_id==='fuel').forEach(l=>{if(l.debit)l.debit=100.25;if(l.credit)l.credit=100.25;});
  try{paint(r,render);await r.flush();paint(r,render);selectDates(r,'2026-10-01');let html=paint(r,render);assert.match(html,/100\.25 FCFA/);accountButton(r,'Vehicle fuel').onClick();html=paint(r,render);assert.equal(r.drilldown.detail.periodTotal,100.25);assert.match(html,/100\.25 FCFA/);assert.equal(r.drilldown.detail.rows[0].effect,100.25);
  }finally{r.cleanup();globalThis.window=previousWindow;delete globalThis.__statementAccountUI;}
+});
+
+test('balance sheet shows fixed asset carrying value and opens the separate accumulated depreciation ledger',async()=>{
+  const render=await renderer(),r=runtime(),previousWindow=globalThis.window;
+  globalThis.__statementAccountUI=r;globalThis.window={addEventListener(){},removeEventListener(){}};
+  r.params='tab=balance';
+  r.accounts.push({id:'van',name:'Delivery van',account_type:'asset',account_number:'1510'},
+    {id:'dep',name:'Accumulated depreciation',account_type:'asset',account_number:'1590',normal_balance:'credit'});
+  r.assets=[{id:'vehicle',asset_account_id:'van',accum_dep_account_id:'dep'}];
+  r.entries=[{id:'month',asset_id:'vehicle',journal_id:'charge'}];
+  r.journals.push({id:'purchase',entry_date:'2026-09-01',status:'posted'},
+    {id:'charge',entry_date:'2026-10-31',status:'posted',source_document_type:'DepreciationEntry',source_document_id:'month'});
+  r.lines.push({journal_id:'purchase',account_id:'van',debit:700},{journal_id:'purchase',account_id:'cash',credit:700},
+    {journal_id:'charge',account_id:'dep',credit:37.5},{journal_id:'charge',account_id:'fuel',debit:37.5});
+  try {
+    paint(r,render);await r.flush();paint(r,render);
+    const section=()=>r.exports.get('Balance sheet').sections.find(s=>s.title==='Fixed assets');
+    assert.deepEqual(section().rows[0].slice(1),[700,37.5,662.5]);
+    assert.match(paint(r,render),/662\.5 FCFA/);
+    accountButton(r,'Accumulated depreciation').onClick();paint(r,render);
+    assert.equal(r.drilldown.detail.closingBalance,-37.5);
+    r.drilldown.onClose();paint(r,render);selectDates(r,'2026-09-01','2026-09-30');paint(r,render);
+    assert.deepEqual(section().rows[0].slice(1),[700,0,700]);
+  }finally{r.cleanup();globalThis.window=previousWindow;delete globalThis.__statementAccountUI;}
 });

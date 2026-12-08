@@ -8819,5 +8819,11 @@
   "Shortages debit the adjustment expense account. Surpluses credit the same account and reduce expense.": "Les manquants débitent le compte de charge d’ajustement. Les excédents créditent ce même compte et réduisent la charge.",
   "Choose a non-treasury expense account for the inventory adjustment offset.": "Sélectionnez un compte de charge d’ajustement de stock distinct de la trésorerie.",
   "Saved adjustment accounts": "Comptes d’ajustement enregistrés",
-  "Recount and obtain fresh approval with the mapped adjustment expense account.": "Refaites le comptage et faites-le approuver avec le compte de charge d’ajustement configuré."
+  "Recount and obtain fresh approval with the mapped adjustment expense account.": "Refaites le comptage et faites-le approuver avec le compte de charge d’ajustement configuré.",
+  "Gross cost": "Valeur brute",
+  "Accumulated depreciation accounts": "Comptes d’amortissements cumulés",
+  "Unallocated depreciation": "Amortissements non affectés",
+  "Other assets": "Autres actifs",
+  "Total fixed assets": "Total des immobilisations",
+  "Fixed asset detail is unavailable. Asset account balances are shown.": "Le détail des immobilisations est indisponible. Les soldes des comptes d’actif sont affichés."
 }

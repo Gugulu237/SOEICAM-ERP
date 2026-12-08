@@ -1,3 +1,4 @@
+import FixedAssetPosition, {fixedAssetSection} from './FixedAssetPosition';
 import ReportExport from '@/components/shared/ReportExport';
 
 /* localized-interface */
@@ -17,22 +18,31 @@ function AccountRows({ title, rows, total,onAccountOpen }) {
     <div className="mt-3 flex justify-between gap-3 border-t border-slate-300 pt-3 text-sm font-semibold"><span>{ui("Total ")}{title.toLowerCase()}</span><span className="whitespace-nowrap tabular-nums">{money(total)}</span></div>
   </section>;
 }
-export default function AccountPosition({accounts,balances,date,title=ui("Assets & liabilities"),onAccountOpen,workbook,exportDisabled=false}) {
+export default function AccountPosition({accounts,balances,date,position,assetValues,missingAssetDetail=false,title=ui("Assets & liabilities"),onAccountOpen,workbook,exportDisabled=false}) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
   const money=onAccountOpen?formatAccountingXAF:formatXAF;
 
-  const p=financialPosition(accounts,balances),balanced=p.difference===0&&p.unclassified===0;
-  const document={title,metadata:[['As at',date||'Current posted balances']],notes:[balanced?'Assets equal liabilities plus equity.':`Reconciliation difference: ${p.difference} XAF. No balancing amount has been added.`,...(p.unclassified?[`${p.unclassified} balances require account classification.`]:[])],sections:[
-    ...[['Assets',p.assets,p.totalAssets],['Liabilities',p.liabilities,p.totalLiabilities],['Equity',[...p.equity,{account_number:'',name:'Current earnings / unclosed profit',amount:p.earnings}],p.totalEquity]].map(([heading,rows,total])=>({title:heading,columns:['Account','Name',{label:'Amount',type:'money'}],rows:rows.filter(r=>r.amount!==0).map(r=>[r.account_number,r.name,r.amount]),totals:[['',`Total ${heading}`,total]]})),
+  const p=position || financialPosition(accounts,balances),balanced=p.difference===0&&p.unclassified===0;
+  const hasFixed=assetValues && (assetValues.rows.length>0 || assetValues.controls.some(account=>account.amount));
+  const assetRows=hasFixed?assetValues.otherAssets:p.assets;
+  const otherTotal=hasFixed?Math.round((p.totalAssets-assetValues.net)*100)/100:p.totalAssets;
+  const assetHeading=hasFixed?'Other assets':'Assets';
+  const document={title,metadata:[['As at',date||'Current posted balances']],notes:[...(missingAssetDetail?[ui('Fixed asset detail is unavailable. Asset account balances are shown.')]:[]),balanced?'Assets equal liabilities plus equity.':`Reconciliation difference: ${p.difference} XAF. No balancing amount has been added.`,...(p.unclassified?[`${p.unclassified} balances require account classification.`]:[])],sections:[
+    ...(hasFixed?[fixedAssetSection(assetValues)]:[]),
+    ...[[assetHeading,assetRows,otherTotal],['Liabilities',p.liabilities,p.totalLiabilities],['Equity',[...p.equity,{account_number:'',name:'Current earnings / unclosed profit',amount:p.earnings}],p.totalEquity]].map(([heading,rows,total])=>({title:heading,columns:['Account','Name',{label:'Amount',type:'money'}],rows:rows.filter(r=>r.amount!==0).map(r=>[r.account_number,r.name,r.amount]),totals:[['',`Total ${heading}`,total]]})),
+    ...(hasFixed?[{title:ui('Accumulated depreciation accounts'),columns:[ui('Account'),ui('Name'),{label:ui('Credit balance'),type:'money'}],
+      rows:assetValues.controls.map(a=>[a.account_number,a.name,-a.amount])}]:[]),
     {title:'Reconciliation',columns:['Measure',{label:'Amount',type:'money'}],rows:[['Assets',p.totalAssets],['Liabilities and equity',p.funding],['Difference',p.difference]]},
   ]};
   return <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white" aria-label={ui("T-shaped financial position")}>
     <header className="flex flex-wrap items-end justify-between gap-3 px-5 py-5 sm:px-7"><div><h2 className="text-xl font-semibold text-slate-900">{title}</h2><p className="mt-1 text-xs text-slate-500">{date?'As at '+formatDate(date)+'. ':''}{ui("Posted ledger balances · XAF")}</p></div><p className="text-xs text-slate-500">{ui("Negative balances reduce their section total.")}</p></header>
+    {missingAssetDetail&&<p role="status" className="px-5 pb-3 text-sm text-amber-800">{ui('Fixed asset detail is unavailable. Asset account balances are shown.')}</p>}
     <div data-statement-export className="px-5 pb-4 sm:px-7"><ReportExport report={document} disabled={exportDisabled} getReport={workbook?kind=>kind==='xlsx'?workbook(document,p):document:undefined}/></div>
     {onAccountOpen&&<p className="px-5 pb-3 text-xs text-muted-foreground sm:px-7">{ui('Tap or double-click an account to view its journal entries.')}</p>}
     <div className="grid border-t-4 border-slate-800 md:grid-cols-2">
       <div className="flex min-w-0 flex-col p-5 sm:p-7"><div className="mb-6 border-b border-slate-200 pb-5"><p className="text-xs font-semibold uppercase tracking-wider text-emerald-700">{ui("Assets")}</p><p className="mt-2 break-words text-3xl font-bold tabular-nums text-slate-950">{money(p.totalAssets)}</p><p className="mt-1 text-xs text-slate-500">{ui("What the company owns")}</p></div>
-        <AccountRows title={ui("Assets")} rows={p.assets} total={p.totalAssets} onAccountOpen={onAccountOpen&&(row=>onAccountOpen(row,'asset'))}/><div className="mt-auto flex justify-between gap-3 border-y-2 border-slate-800 bg-slate-50 px-3 py-4 font-bold"><span>{ui("Total assets")}</span><span className="whitespace-nowrap tabular-nums">{money(p.totalAssets)}</span></div>
+        {hasFixed&&<FixedAssetPosition values={assetValues} onAccountOpen={onAccountOpen}/>}
+        <AccountRows title={ui(assetHeading)} rows={assetRows} total={otherTotal} onAccountOpen={onAccountOpen&&(row=>onAccountOpen(row,'asset'))}/><div className="mt-auto flex justify-between gap-3 border-y-2 border-slate-800 bg-slate-50 px-3 py-4 font-bold"><span>{ui("Total assets")}</span><span className="whitespace-nowrap tabular-nums">{money(p.totalAssets)}</span></div>
       </div>
       <div className="flex min-w-0 flex-col border-t-2 border-slate-800 p-5 sm:p-7 md:border-l-2 md:border-t-0"><div className="mb-6 border-b border-slate-200 pb-5"><p className="text-xs font-semibold uppercase tracking-wider text-blue-700">{ui("Liabilities & equity")}</p><p className="mt-2 break-words text-3xl font-bold tabular-nums text-slate-950">{money(p.funding)}</p><p className="mt-1 text-xs text-slate-500">{ui("Liabilities ")}{money(p.totalLiabilities)}{ui(" · Equity ")}{money(p.totalEquity)}</p></div>
         <AccountRows title={ui("Liabilities")} rows={p.liabilities} total={p.totalLiabilities} onAccountOpen={onAccountOpen&&(row=>onAccountOpen(row,'liability'))}/><AccountRows title={ui("Equity")} rows={[...p.equity,{id:'current-earnings',name:'Current earnings / unclosed profit',account_number:'',amount:p.earnings}]} total={p.totalEquity} onAccountOpen={onAccountOpen&&(row=>onAccountOpen(row,'equity'))}/>

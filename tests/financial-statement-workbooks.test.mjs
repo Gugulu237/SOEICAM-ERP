@@ -61,3 +61,14 @@ test('cash flow workbook carries the direct-method activities, reconciliation an
   assert.deepEqual(operations.rows[0].slice(-3),[20,0,20]);assert.equal(accountsSheet.rows[0].at(-1),130);
   assert.equal(history.rows[0][1],'JV-12');assert.deepEqual(allocations.rows[0].slice(-4),['4110','Receivable',20,0]);
 });
+
+test('the fixed asset worksheet compares dated net book values without double counting the contra ledger',()=>{
+  const current=positionForActivity(accounts,{cash:{closing:80},rev:{closing:-80}});
+  const previous=positionForActivity(accounts,{cash:{closing:100},rev:{closing:-100}});
+  const asset={id:'machinery',account_number:'1500',name:'Machinery'};
+  const at=(depreciation)=>({rows:[{account:asset,gross:500,depreciation,net:500-depreciation}]});
+  const report=balanceWorkbook(doc,dates,current,null,prior,previous,at(31.25),at(12.5));
+  assert.deepEqual(report.workbookSections.find(section=>section.title==='Fixed assets').rows,
+    [['1500','Machinery',500,31.25,468.75,487.5,-18.75]]);
+  assert.deepEqual(report.workbookSections[0].rows[0].slice(1),[80,100,-20]);
+});

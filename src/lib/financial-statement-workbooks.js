@@ -113,7 +113,21 @@ export function closingBalances(activity){
 function positionGroups(p){
   return [['Assets',p.assets],['Liabilities',p.liabilities],['Equity',p.equity]];
 }
-export function balanceWorkbook(document,period,position,snapshot,prior=null,previous=null){
+function fixedAssetWorkbook(current, previous, prior) {
+  const key = row => row.account.id;
+  const rowsById = values => new Map((values?.rows || []).map(row => [key(row), row]));
+  const now = rowsById(current), before = rowsById(previous);
+  const rows = [...new Map([...before, ...now]).values()];
+  const columns = [...textColumns('Account number', 'Account name'), money('Gross cost'), money('Accumulated Depreciation'),
+    money('Net Book Value')];
+  if (prior) columns.push({label: ui('Net Book Value') + ' · ' + prior.to, type: 'money'}, money('Change'));
+  return {title: ui('Fixed assets'), columns, filter: true, rows: rows.map(row => {
+    const item = now.get(key(row)), old = before.get(key(row)), net = item?.net || 0;
+    return [row.account.account_number || '', row.unallocated ? ui('Unallocated depreciation') : row.account.name,
+      item?.gross || 0, item?.depreciation || 0, net, ...(prior ? [old?.net || 0, rounded(net - (old?.net || 0))] : [])];
+  })};
+}
+export function balanceWorkbook(document,period,position,snapshot,prior=null,previous=null,currentAssets=null,priorAssets=null){
   const nums=compareColumns(period,prior,true);
   const measures=p=>[p.totalAssets,p.totalLiabilities,p.recordedEquity,p.earnings,p.totalEquity,p.funding,p.difference];
   const labels=['Total assets','Total liabilities','Recorded equity','Current earnings / unclosed profit','Total equity','Total liabilities & equity','Reconciliation difference'];
@@ -123,6 +137,7 @@ export function balanceWorkbook(document,period,position,snapshot,prior=null,pre
       rowKinds:['total','subtotal',null,null,'subtotal','total','total'],filter:false},
     {title:ui('Account detail'),columns:[...textColumns('Section','Account number','Account name'),...nums],rows:accountComparison(positionGroups(position),previous&&positionGroups(previous),prior),filter:true},
   ];
+  if(currentAssets?.rows.length || priorAssets?.rows.length) sections.splice(1,0,fixedAssetWorkbook(currentAssets,priorAssets,prior));
   const ledger=verifiedLines(snapshot,period);
   if(ledger){
     const totals=new Map();
