@@ -8,8 +8,9 @@ import { normalizedRecord } from '../scripts/migration-lib.mjs';
 const table = rows => ({ filter:async () => rows });
 
 test('printed batch numbers preserve leading zeroes and label punctuation, and remain unique across runs', async () => {
-  const stores={ProductionOrder:table([{id:'old-order',batch_number:'LOT 001/A-2'}])};
+  const stores={AuditLog:table([]),ProductionOrder:table([{id:'old-order',batch_number:'LOT 001/A-2'}])};
   assert.equal(printedBatchNumber(' 00001/A.2 '),'00001/A.2');
+  assert.equal(printedBatchNumber('#00+a:7 [B] / 09'),'#00+a:7 [B] / 09');
   assert.throws(()=>printedBatchNumber('Lot\n012'),/printed batch number/);
   assert.throws(()=>printedBatchNumber(1),/printed batch number/);
   assert.throws(()=>printedBatchNumber('a'.repeat(81)),/printed batch number/);

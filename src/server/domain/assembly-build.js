@@ -3,7 +3,7 @@ import {requireStaff,postJournal} from './field-ops.js';
 import {readRecords} from './commercial-workspace.js';
 import {validateProductComponents} from './assembly-components.js';
 import {batchExpiryDate} from '../../lib/production-batch.js';
-import {assertUnusedProductionLots,printedBatchNumber,resolveProductionBatchNumber} from './production-batch-identity.js';
+import {assertUnusedProductionLots,requiredPrintedBatchNumber,resolveProductionBatchNumber} from './production-batch-identity.js';
 import {productionColdRoom} from '../../lib/finished-product-storage.js';
 import {companySalesWarehouse} from '../../lib/sales-stock.js';
 import {isAssemblyInventoryType} from '../../lib/item-types.js';
@@ -72,7 +72,7 @@ async function load(stores){
 async function plan(stores,data,body){
   if(!validDate(body.date)||body.date>businessDate())throw Error('Choose a valid build date that is not in the future.');
   if(!Array.isArray(body.rows)||!body.rows.length||body.rows.length>20)throw Error('Choose between 1 and 20 products to build.');
-  const printed=printedBatchNumber(body.batchNumber), expiry=batchExpiryDate(body.date);
+  const printed=requiredPrintedBatchNumber(body.batchNumber), expiry=batchExpiryDate(body.date);
   if(!expiry||expiry<=businessDate())throw Error('The planned finished output has already expired. Review the production date.');
   const destination=productionColdRoom(data.warehouses,body.warehouseId);
   if(!companySalesWarehouse(destination))throw Error('Choose an active company Cold Room for finished goods.');
@@ -209,16 +209,14 @@ export async function assemblyBuildAction(client,user,body){
   if(!['previewAssemblyBuild','postAssemblyBuild'].includes(body.action))throw Error('Unknown assembly build action.');
   const p=await plan(stores,data,body);
   if(body.action==='previewAssemblyBuild'){
-    if(p.printed){
-      await resolveProductionBatchNumber(stores,{printed:p.printed});
-      await assertUnusedProductionLots(stores,p.printed,p.outputs.map(o=>o.product.id));
-    }
+    await resolveProductionBatchNumber(stores,{printed:p.printed});
+    await assertUnusedProductionLots(stores,p.printed,p.outputs.map(o=>o.product.id));
     return {...preview(p),inventory_revision,can_build:canBuild&&p.reasons.length===0};
   }
   if(p.reasons.length)throw Error(p.reasons.join(' '));
   if(body.fingerprint!==p.fingerprint)throw Error('Components, prices or stock changed. Refresh the component check before building.');
   if(typeof body.notes!=='undefined'&&(typeof body.notes!=='string'||body.notes.length>2000))throw Error('Keep build notes within 2000 characters.');
-  const batch=await resolveProductionBatchNumber(stores,{printed:p.printed,fallback:()=>'B-'+body.date.replaceAll('-','')+'-'+eventId.slice(-12).toUpperCase()});
+  const batch=await resolveProductionBatchNumber(stores,{printed:p.printed});
   await assertUnusedProductionLots(stores,batch,p.outputs.map(output=>output.product.id));
   for(const output of p.outputs){
     // Immutable snapshots record what was really consumed. Preserve the saved

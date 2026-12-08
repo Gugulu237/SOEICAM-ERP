@@ -36,27 +36,30 @@ test('the full posted batch is visible to manufacturing staff, and only the sign
   for(const phone of [true,false])for(const userRole of ['user','admin']){
     const r=hookRuntime(),calls=[];
     globalThis.batchView=Object.assign(r,{phone,userRole});
-    let quantity=12;
+    let quantity=12,number='B12';
     const output={id:'order-1',product_id:'yogurt',product_name:'Yogurt',unit:'ea',total_cost:100};
     r.request=async body=>{
       calls.push(body);
-      if(body.action==='assemblyBatchHistory')return {data:{batch:{batch_number:'B12',outputs:[{...output,quantity},{...output,id:'order-2',product_name:'Chocolate',quantity:3}],materials:[]}}};
-      if(body.action==='assemblyCorrectionWorkspace')return {data:{revision:'current',rows:[{...output,quantity}],actualMaterials:[],materialOptions:[],notes:''}};
-      if(body.action==='correctAssemblyBuild'){quantity=body.rows[0].quantity;return {data:{}};}
+      if(body.action==='assemblyBatchHistory')return {data:{batch:{batch_number:number,outputs:[{...output,quantity},{...output,id:'order-2',product_name:'Chocolate',quantity:3}],materials:[]}}};
+      if(body.action==='assemblyCorrectionWorkspace')return {data:{revision:'current',batch_number:number,rows:[{...output,quantity}],actualMaterials:[],materialOptions:[],notes:''}};
+      if(body.action==='correctAssemblyBuild'){quantity=body.rows[0].quantity;number=body.batchNumber;return {data:{}};}
       throw Error('Unexpected operation');
     };
     const draw=()=>{r.beforeRender();return render();};
     try{
       draw();await r.flush();const html=draw();assert.match(html,/B12/);assert.match(html,/Chocolate/);
-      const edit=r.buttons.find(b=>b.label==='Correct posted assembly');
+      const edit=r.buttons.find(b=>b.label==='Edit Batch');
       if(userRole==='user'){assert.equal(edit,undefined);continue;}
       edit.onClick();draw();await r.flush();draw();
+      const printed=r.controls.find(c=>c.type==='text');
+      assert.equal(printed.value,'B12');
+      printed.onChange({target:{value:'00a+12/9'}});draw();
       r.controls.find(c=>c.type==='number').onChange({target:{value:'15'}});
       r.controls.find(c=>c.required&&!c.type).onChange({target:{value:'Tray count'}});
       draw();await r.form.onSubmit({preventDefault(){}});
       draw();await r.flush();assert.match(draw(),/Assembly correction saved/);
       const saved=calls.find(b=>b.action==='correctAssemblyBuild');
-      assert.equal(saved.reason,'Tray count');assert.equal(saved.rows[0].quantity,15);
+      assert.equal(saved.batchNumber,'00a+12/9');assert.match(draw(),/00a\+12\/9/);assert.equal(saved.reason,'Tray count');assert.equal(saved.rows[0].quantity,15);
       assert.equal(saved.revision,'current');assert.match(saved.requestKey,/^[a-f\d-]{36}$/);
       assert.equal(calls.at(-1).action,'assemblyBatchHistory');
     }finally{r.cleanup();delete globalThis.batchView;}

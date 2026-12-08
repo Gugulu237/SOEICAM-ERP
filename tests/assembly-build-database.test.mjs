@@ -264,6 +264,74 @@ function signInAsGM(f) {
   f.state.context = {...f.state.context, user:{id:'gm',role:'admin',full_name:'General Manager'}, employee:null, role:'admin'};
 }
 
+test('the printed number is required and can be corrected across outputs after stock has moved', async () => {
+  const f=await fixture();
+  try {
+    for(const batchNumber of [undefined,'','   ']){
+      for(const action of ['previewAssemblyBuild','postAssemblyBuild']){
+        const attempt=await f.invoke({...f.body,action,batchNumber,requestKey:crypto.randomUUID()});
+        assert.equal(attempt.status,400);assert.match(attempt.data.error,/printed on the products/);
+      }
+    }
+    const template=await f.s.Product.get('nature');
+    await f.s.Product.create({...template,id:'fraise',sku:'FRAISE-500',name:'Fraise 500g'});
+    const build=await postedBuildForCorrection(f,{batchNumber:'0001/a+B',rows:[{product_id:'nature',quantity:50},{product_id:'fraise',quantity:50}]});
+    const [owner,sibling]=build.orders;
+    await f.s.StockMovement.create({product_id:owner.product_id,lot_number:build.batch_number,movement_type:'field_delivery',
+      quantity:3,status:'approved',source_warehouse_id:'finished',document_type:'SalesOrder',document_id:'sale',movement_date:f.body.date});
+    await f.s.SalesOrder.create({id:'sale',order_number:'SO-001',order_date:f.body.date,customer_id:'customer',customer_name:'Shop',status:'delivered'});
+    const [balance]=await f.s.StockBalance.filter({product_id:owner.product_id});
+    await f.s.StockBalance.update(balance.id,{quantity:47,total_value:47*balance.unit_cost});
+    signInAsGM(f);
+    const snapshot=()=>Promise.all(['StockBalance','StockMovement','JournalEntry','JournalLine'].map(table=>f.s[table].list('id')));
+    const before=await snapshot();
+    const edit=async(batchNumber,revision)=>{
+      const {data}=await f.invoke({action:'assemblyCorrectionWorkspace',orderId:sibling.id});
+      return {action:'correctAssemblyBuild',orderId:sibling.id,requestKey:crypto.randomUUID(),revision,
+        batchNumber,rows:data.rows,actualMaterials:data.actualMaterials,notes:data.notes,reason:'Checked the cups'};
+    };
+    const middle='00+1:rev A';
+    const first=await edit(middle,0);
+    const saved=await f.invoke(first);assert.equal(saved.status,200,JSON.stringify(saved.data));assert.equal(saved.data.journal_id,'');
+    assert.equal((await f.invoke(first)).data.reused,true);
+    assert.equal((await f.invoke({...first,batchNumber:'different'})).status,409);
+    const printed='#001/B [f]';
+    const second=await edit(printed,1);
+    const renamed=await f.invoke(second);assert.equal(renamed.status,200,JSON.stringify(renamed.data));
+    assert.deepEqual(await snapshot(),before);
+    const orders=await f.s.ProductionOrder.filter({batch_number:printed});
+    assert.deepEqual(orders.map(o=>o.id).sort(),[owner.id,sibling.id].sort());
+    assert.equal((await f.invoke({action:'assemblyBatchHistory',orderId:sibling.id})).data.batch.batch_number,printed);
+    for(const number of [build.batch_number,middle,printed]){
+      const catalogue=await f.invoke({action:'batchCatalogue',term:number});
+      assert.equal(catalogue.status,200,JSON.stringify(catalogue.data));
+      assert.deepEqual(catalogue.data.batches.map(b=>b.lot_number),[printed,printed]);
+      for(const order of orders){
+        const trace=await f.invoke({action:'batchTrace',lotNumber:number,productId:order.product_id});
+        assert.equal(trace.status,200,JSON.stringify(trace.data));
+        assert.equal(trace.data.lot.lot_number,printed);assert.equal(trace.data.backward.order.id,order.id);
+        assert.equal(trace.data.forward.produced,50);
+        assert.equal(trace.data.forward.delivered,order.id===owner.id?3:0);
+        assert.equal(trace.data.forward.onHand[0].quantity,order.id===owner.id?47:50);
+      }
+      const duplicate=await f.invoke({...f.body,action:'previewAssemblyBuild',batchNumber:number});
+      assert.equal(duplicate.status,400);assert.match(duplicate.data.error,/already in use/);
+    }
+    const audits=await f.s.AuditLog.filter({action:'correct_assembly_build'});
+    assert.ok(audits.some(a=>a.assembly_build_correction_before.batch_number===middle && a.assembly_build_correction_after.batch_number===printed));
+    const other=await f.s.ProductionOrder.create({product_id:'nature',recipe_id:orders[0].recipe_id,planned_output:1,production_date:f.body.date,batch_number:'001/Other',status:'draft'});
+    const duplicate=await f.invoke(await edit(other.batch_number,2));
+    assert.equal(duplicate.status,400);assert.match(duplicate.data.error,/already in use/);
+    const adjustment=await edit(printed,2);
+    adjustment.rows=adjustment.rows.map(row=>({...row,quantity:49}));
+    adjustment.actualMaterials=[{product_id:'milk',quantity:49,unit:'kg'}];
+    const adjusted=await f.invoke(adjustment);assert.equal(adjusted.status,200,JSON.stringify(adjusted.data));
+    const updatedTrace=await f.invoke({action:'batchTrace',lotNumber:printed,productId:owner.product_id});
+    assert.equal(updatedTrace.data.forward.produced,49);
+    assert.equal(updatedTrace.data.forward.onHand[0].quantity,46);
+  }finally{delete globalThis.__assemblyDatabase;await f.db.close();}
+});
+
 test('posted assembly correction uses a genuine GM, preserves original evidence and posts stock and accounting exactly once', async () => {
   const f = await fixture('checked_operator');
   const {s, state, invoke} = f;

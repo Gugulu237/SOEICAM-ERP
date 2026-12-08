@@ -1,3 +1,4 @@
+import {assertAvailablePrintedNumber,assertUnusedProductionLots,requiredPrintedBatchNumber} from './production-batch-identity.js';
 import {createHash} from 'node:crypto';
 import {readRecords} from './commercial-workspace.js';
 import {postJournal} from './field-ops.js';
@@ -8,6 +9,8 @@ import {productComponentType} from '../../lib/assembly-components.js';
 import {planMaterialCorrections,money,sum,units} from './assembly-correction-materials.js';
 
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+// Stock movements, sales and returns keep their originally posted lot reference.
+const stockNumber = order => order.assembly_build_stock_batch_number || order.batch_number;
 const byOrder=(a,b)=>String(a.order_number||a.id).localeCompare(String(b.order_number||b.id),undefined,{numeric:true})||a.id.localeCompare(b.id);
 const index=rows=>new Map(rows.map(r=>[r.id,r]));
 const sortLines=rows=>[...rows].sort((a,b)=>a.product_id.localeCompare(b.product_id));
@@ -33,7 +36,7 @@ async function loadBatch(stores,orderId){
   if(!selected||selected.production_method!=='assembly_build'||selected.status!=='released')throw Error('Choose a posted assembly.');
   const buildId=selected.assembly_build_id||selected.id;
   const orders=selected.assembly_build_id?(await readRecords(stores.ProductionOrder,{assembly_build_id:buildId})).sort(byOrder):[selected];
-  if(!orders.length||orders.some(o=>o.production_method!=='assembly_build'||o.status!=='released'||o.batch_number!==selected.batch_number||o.production_date!==selected.production_date))throw evidence();
+  if(!orders.length||orders.some(o=>o.production_method!=='assembly_build'||o.status!=='released'||o.batch_number!==selected.batch_number||stockNumber(o)!==stockNumber(selected)||o.production_date!==selected.production_date))throw evidence();
   const materials=await readRecords(stores.ProductionMaterial,{production_order_id:{$in:orders.map(o=>o.id)}});
   const ids=[...new Set([...orders.map(o=>o.product_id),...materials.map(m=>m.material_id),...orders.flatMap(o=>(o.assembly_build_template_components||o.assembly_build_components||[]).map(c=>c.product_id).filter(Boolean))])];
   const products=index(await readRecords(stores.Product,{id:{$in:ids}}));
@@ -58,7 +61,7 @@ async function loadBatch(stores,orderId){
 function correctOutput(output,balance,outputHistory){
   const o=output.order,oldQty=Number(o.actual_output),oldCost=Number(o.total_material_cost);
   if(!balance||!validNumber(balance.quantity,units)||!validNumber(balance.total_value,money)||balance.warehouse_id!==(o.output_warehouse_id||o.warehouse_id)||
-    (balance.lot_number||balance.batch_number)!==o.batch_number||balance.quantity>oldQty||money(balance.total_value-oldCost)>0)throw evidence();
+    (balance.lot_number||balance.batch_number)!==stockNumber(o)||balance.quantity>oldQty||money(balance.total_value-oldCost)>0)throw evidence();
   const quantityDelta=units(output.quantity-oldQty),costDelta=money(output.cost-oldCost);
   const remaining=units(Number(balance.quantity)+quantityDelta),value=money(Number(balance.total_value)+costDelta);
   const downstream=Number(balance.quantity)!==oldQty||Number(balance.total_value)!==oldCost||outputHistory;
@@ -75,7 +78,7 @@ async function postChanges(stores,user,state,desired,actual,eventId,reason){
     stores.JournalEntry.get(outputJournalId),readRecords(stores.JournalLine,{journal_id:outputJournalId}),readRecords(stores.StockBalance,{product_id:{$in:ids}}),
     readRecords(stores.Warehouse),readRecords(stores.AccountingPeriod,{start_date:{$lte:date},end_date:{$gte:date}}),readRecords(stores.Account),
     readRecords(stores.PostingRule,{is_active:true}),readRecords(stores.TreasuryAccount),
-    readRecords(stores.StockMovement,{$or:[{document_id:buildId},{production_order_id:{$in:orders.map(o=>o.id)}},{product_id:{$in:orders.map(o=>o.product_id)},lot_number:workspace.batch_number},{product_id:{$in:orders.map(o=>o.product_id)},batch_number:workspace.batch_number}]})
+    readRecords(stores.StockMovement,{$or:[{document_id:buildId},{production_order_id:{$in:orders.map(o=>o.id)}},{product_id:{$in:orders.map(o=>o.product_id)},lot_number:stockNumber(orders[0])},{product_id:{$in:orders.map(o=>o.product_id)},batch_number:stockNumber(orders[0])}]})
   ]);
   if(!journal||journal.status!=='posted'||journal.source_document_type!=='AssemblyBuild'||journal.source_document_id!==buildId||!journalLines.length)throw evidence();
   if(!periods.length||periods.some(p=>p.status!=='open'))throw Error('An open accounting period is required for the correction date.');
@@ -125,7 +128,7 @@ async function postChanges(stores,user,state,desired,actual,eventId,reason){
     if(received.length!==1)throw evidence();
     const balance=received[0];
     const downstream=movements.some(m=>m.document_id!==buildId&&!(m.document_type==='AssemblyBuildCorrection'&&m.assembly_build_id===buildId)&&m.status!=='cancelled'&&m.product_id===o.product_id&&
-      (m.production_order_id===o.id||m.lot_number===o.batch_number||m.batch_number===o.batch_number));
+      (m.production_order_id===o.id||m.lot_number===stockNumber(o)||m.batch_number===stockNumber(o)));
     const {quantityDelta,costDelta,remaining,value}=correctOutput(output,balance,downstream);
     if(quantityDelta||costDelta){
       balance.quantity=remaining;balance.total_value=value;balance.unit_cost=remaining?value/remaining:output.cost/output.quantity;
@@ -137,7 +140,7 @@ async function postChanges(stores,user,state,desired,actual,eventId,reason){
         const incoming=q>0||!q&&v>0;
         stockMovements.push({product_id:o.product_id,product_name:o.product_name,quantity:Math.abs(q),total_value:Math.abs(v),unit_cost:output.cost/output.quantity,
           movement_type:'stock_adjustment',[incoming?'destination_warehouse_id':'source_warehouse_id']:balance.warehouse_id,production_order_id:o.id,
-          lot_number:o.batch_number,batch_number:o.batch_number,expiry_date:o.expiry_date,assembly_build_output_delta:q,assembly_build_output_value_delta:v});
+          lot_number:stockNumber(o),batch_number:stockNumber(o),expiry_date:o.expiry_date,assembly_build_output_delta:q,assembly_build_output_value_delta:v});
       }
     }
     const components=o.assembly_build_components||[],stockIds=new Set(materials.filter(m=>m.production_order_id===o.id).map(m=>m.material_id));
@@ -179,7 +182,8 @@ export async function assemblyCorrectionAction(stores,user,employee,body){
   if(!reason||reason.length>1000)throw Error('Enter a correction reason of up to 1000 characters.');
   if(typeof body.notes!=='string'||body.notes.length>2000)throw Error('Keep assembly notes within 2000 characters.');
   const eventId='AC-'+hash([user.id,body.requestKey]).slice(0,40);
-  const payload=hash([body.orderId,body.revision,reason,body.notes,body.rows,body.actualMaterials]);
+  const printed=body.batchNumber===undefined?undefined:requiredPrintedBatchNumber(body.batchNumber);
+  const payload=hash([body.orderId,body.revision,reason,body.notes,body.rows,body.actualMaterials,...(printed===undefined?[]:[printed])]);
   const prior=await stores.AuditLog.get(eventId);
   if(prior){
     if(prior.action!=='correct_assembly_build'||prior.assembly_build_correction_payload!==payload)throw conflict('This correction reference was already used for different details.');
@@ -192,20 +196,31 @@ export async function assemblyCorrectionAction(stores,user,employee,body){
   const actual=quantities(body.actualMaterials,state.options,'actual material');
   const numeric=before.rows.some(r=>desired.get(r.product_id)!==r.quantity)||actual.size!==before.actualMaterials.length||before.actualMaterials.some(r=>actual.get(r.product_id)!==r.quantity);
   if(numeric&&state.actualMode&&!actual.size)throw Error('Enter the actual raw materials used in this batch.');
-  if(!numeric&&state.orders.every(o=>(o.notes||'')===body.notes))throw Error('Change a quantity or the batch notes before saving.');
+  const renamed=printed!==undefined && printed!==before.batch_number;
+  if(renamed){
+    await assertAvailablePrintedNumber(stores,printed,before.buildId);
+    if(printed.toLowerCase()!==stockNumber(state.orders[0])?.toLowerCase())
+      await assertUnusedProductionLots(stores,printed,state.orders.map(o=>o.product_id));
+  }
+  if(!renamed&&!numeric&&state.orders.every(o=>(o.notes||'')===body.notes))throw Error('Change the printed batch number, a quantity or the notes before saving.');
   const {orderChanges,journalId}=numeric?await postChanges(stores,user,state,desired,actual,eventId,reason):{orderChanges:new Map(),journalId:''};
   const now=new Date().toISOString(),revision=before.revision+1,name=employee?.full_name||user.full_name||user.email||user.id;
   const orders=[];
   for(const o of state.orders){
-    const saved=await stores.ProductionOrder.update(o.id,{...orderChanges.get(o.id),notes:body.notes,assembly_build_correction_revision:revision,
+    const labelChange=renamed ? {
+      assembly_build_stock_batch_number:stockNumber(o),
+      ...(o.assembly_build_batch_owner_id ? {assembly_build_batch_number:printed} : {batch_number:printed}),
+    } : {};
+    const saved=await stores.ProductionOrder.update(o.id,{...orderChanges.get(o.id),...labelChange,notes:body.notes,assembly_build_correction_revision:revision,
       assembly_build_corrected_at:now,assembly_build_corrected_by:user.id,assembly_build_corrected_by_name:name,assembly_build_correction_reason:reason,assembly_build_correction_journal_id:journalId});
     orders.push({id:o.id,order_number:o.order_number,product_id:o.product_id,product_name:o.product_name,quantity:saved.actual_output,total_cost:saved.total_material_cost});
   }
-  const result={buildId:before.buildId,revision,orders,journal_id:journalId};
+  const result={buildId:before.buildId,batch_number:printed??before.batch_number,revision,orders,journal_id:journalId};
   await stores.AuditLog.create({id:eventId,action:'correct_assembly_build',module:'manufacturing',entity_type:'AssemblyBuild',entity_id:before.buildId,user_id:user.id,user_name:name,
     description:'Corrected assembly '+before.batch_number+': '+reason,assembly_build_correction_payload:payload,assembly_build_correction_reason:reason,
-    assembly_build_correction_before:{notes:before.notes,rows:before.rows,actualMaterials:before.actualMaterials,orders:state.orders.map(o=>({id:o.id,notes:o.notes||'',quantity:o.actual_output,total_cost:o.total_material_cost}))},
-    assembly_build_correction_after:{notes:body.notes,rows:orders,actualMaterials:[...actual].map(([id,quantity])=>({...state.options.get(id),quantity}))},
+    ...(renamed?{assembly_build_previous_batch_number:before.batch_number}:{}),
+    assembly_build_correction_before:{batch_number:before.batch_number,notes:before.notes,rows:before.rows,actualMaterials:before.actualMaterials,orders:state.orders.map(o=>({id:o.id,notes:o.notes||'',quantity:o.actual_output,total_cost:o.total_material_cost}))},
+    assembly_build_correction_after:{batch_number:result.batch_number,notes:body.notes,rows:orders,actualMaterials:[...actual].map(([id,quantity])=>({...state.options.get(id),quantity}))},
     assembly_build_correction_result:result});
   return result;
 }

@@ -2,9 +2,15 @@ import { readRecords } from './commercial-workspace.js';
 
 export function printedBatchNumber(value) {
   if (value == null || value === '') return '';
-  if (typeof value !== 'string' || value.length > 80 || !/^[\p{L}\p{N}][\p{L}\p{N} ._/#°()-]*$/u.test(value.trim()))
-    throw Error('Enter a printed batch number of up to 80 letters, numbers or label separators.');
+  if (typeof value !== 'string' || value.length > 80 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value))
+    throw Error('Enter a single-line printed batch number of up to 80 characters.');
   return value.trim();
+}
+
+export function requiredPrintedBatchNumber(value) {
+  const number = printedBatchNumber(value);
+  if (!number) throw Error('Enter the batch number printed on the products.');
+  return number;
 }
 
 const exactLabel = label => ({$regex:'^' + label.replace(/[.*+?^${}()|[\]\\]/g,'\\$&') + '$',$options:'i'});
@@ -17,9 +23,21 @@ export async function resolveProductionBatchNumber(stores,{printed,existing,fall
     return existing.batch_number;
   }
   const batch = requested || fallback();
-  const orders = await readRecords(stores.ProductionOrder,{batch_number:exactLabel(batch)});
-  if (orders.some(row=>row.id!==existing?.id && sameLabel(row.batch_number,batch))) throw Error('This production batch number is already in use');
+  await assertAvailablePrintedNumber(stores, batch);
   return batch;
+}
+
+// Keep every previously printed number reserved so old product labels still trace to the same build.
+export async function assertAvailablePrintedNumber(stores, batch, buildId) {
+  const match = exactLabel(batch);
+  const [orders, previous] = await Promise.all([
+    readRecords(stores.ProductionOrder, {batch_number:match}),
+    readRecords(stores.AuditLog, {action:'correct_assembly_build', assembly_build_previous_batch_number:match}),
+  ]);
+  const owns = id => buildId != null && id === buildId;
+  if (orders.some(o => sameLabel(o.batch_number,batch) && !owns(o.assembly_build_id || o.id)) ||
+      previous.some(a => sameLabel(a.assembly_build_previous_batch_number,batch) && !owns(a.entity_id)))
+    throw Error('This production batch number is already in use');
 }
 
 // Old opening stock or externally received stock may have a printed lot even

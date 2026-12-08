@@ -10,7 +10,7 @@ const handlers = { fieldOps, customerReceipts };
 const snapshotReads = new Set([
   'outletExpiryWorkspace','outletReplacementWorkspace','accountantStockRegister','promotionExchangeReport','approvalHistory',
   'degustationWorkspace','employeeStockWorkspace','employeeStockSnapshot','employeeSalesWorkspace','employeeSalesStock',
-  'assemblyBuildWorkspace','previewAssemblyBuild','assemblyBatchHistory','assemblyCorrectionWorkspace','yogurtWorkspace',
+  'assemblyBuildWorkspace','previewAssemblyBuild','assemblyBatchHistory','assemblyCorrectionWorkspace','yogurtWorkspace','batchTrace','batchCatalogue',
   'warehouseAdjustmentWorkspace','existingStockWorkspace','cashFlowReport','inventoryAuditWorkspace','inventoryAuditDetail',
   'fieldStockInventory','commercialDailySupplies','driverReturnsWorkspace','checkProductionMaterials','productionPurchaseOptions',
   'companySales','customerCommissions',

@@ -20,7 +20,7 @@ export default function ActualMaterialsEntry({materials=[],rows,date,setDate,bat
     <section className="rounded-2xl border bg-white p-4 sm:p-5">
       <h3 className="text-lg font-semibold">{ui('Materials used in this batch')}</h3>
       <p className="mt-2 text-sm leading-6 text-slate-500">{ui('Select the raw materials consumed and enter their actual quantities.')}</p>
-      <div className="mt-4"><ProductionBatchFields number={batchNumber} date={date} onNumber={onBatchNumber} onDate={setDate} maxDate={businessDate()} dateLabel="Build date" disabled={locked}/></div>
+      <div className="mt-4"><ProductionBatchFields requireNumber number={batchNumber} date={date} onNumber={onBatchNumber} onDate={setDate} maxDate={businessDate()} dateLabel="Build date" disabled={locked}/></div>
       {expiry && expiry<=businessDate() && <p role="alert" className="mt-2 text-sm text-amber-900">{ui('This batch has already expired. Check the production date.')}</p>}
       {responsible && <p className="mt-3 text-xs text-slate-500">{ui('Responsible')} · {responsible}</p>}
       <label className="mt-4 block text-sm font-medium">{ui('Add a raw material used')}<select aria-label={ui('Choose material')} value="" disabled={locked||rows.length>=100} onChange={event=>{if(event.target.value)onAdd(event.target.value);}} className="mt-2 h-12 w-full rounded-xl border bg-white px-3 text-sm"><option value="">{ui('Choose a raw material...')}</option>{ingredients.filter(material=>!rows.some(row=>row.product_id===material.id)).sort((a,b)=>a.name.localeCompare(b.name)).map(material=><option key={material.id} value={material.id}>{material.name} ({material.unit})</option>)}</select></label>

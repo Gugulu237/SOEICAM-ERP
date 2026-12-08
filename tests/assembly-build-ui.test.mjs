@@ -88,6 +88,7 @@ async function loaded(r,render,props){
   const draw=()=>{r.beforeRender();return render(props);};draw();await r.flush();draw();await r.flush();draw();return draw;
 }
 function enterMaterials(r,draw,quantity='50'){
+  if(!field(r,'Printed batch number').value){field(r,'Printed batch number').onChange({target:{value:'001/a+B'}});draw();}
   field(r,'Choose material').onChange({target:{value:'milk'}});draw();
   field(r,'Actual quantity for Milk').onChange({target:{value:quantity}});draw();
   button(r,'Continue to finished products').onClick();draw();
@@ -212,6 +213,10 @@ for(const mobile of [false,true])test(`the ${mobile?'phone':'desktop'} build sta
   const draw=await loaded(r,render,{mobile,initialProductId:'nature'});let html=draw();
   assert.ok(field(r,'Choose material'));assert.equal(field(r,'Quantity for Nature 500g'),undefined);assert.equal(button(r,'Continue to finished products').disabled,true);assert.equal(calls.length,1);
   field(r,'Choose material').onChange({target:{value:'milk'}});draw();
+  field(r,'Actual quantity for Milk').onChange({target:{value:'47.25'}});draw();
+  assert.equal(button(r,'Continue to finished products').disabled,true);
+  assert.equal(field(r,'Printed batch number').required,true);
+  field(r,'Printed batch number').onChange({target:{value:'001/a+B'}});draw();
   for(const value of ['',0,-1,'0.0001','1e-12','not-a-quantity','1000000001']){field(r,'Actual quantity for Milk').onChange({target:{value}});draw();assert.equal(button(r,'Continue to finished products').disabled,true,String(value));}
   field(r,'Actual quantity for Milk').onChange({target:{value:'47.25'}});draw();assert.equal(button(r,'Continue to finished products').disabled,false);
   button(r,'Continue to finished products').onClick();html=draw();assert.ok(mobile?field(r,'Quantity for Nature 500g'):field(r,'Select Nature 500g'));assert.ok(button(r,'Edit materials'));assert.equal(calls.some(c=>c.action==='previewAssemblyBuild'||c.action==='postAssemblyBuild'),false);
@@ -245,7 +250,7 @@ test('material entry validates converted stock precision and whole units before 
  const next={...workspace,materials:[...workspace.materials,{id:'culture',name:'Culture',unit:'ea',on_hand:10,available:10,inventory_type:'additive'}]};
  r.invoke=async()=>({data:next});
  try{
-  const draw=await loaded(r,render);field(r,'Choose material').onChange({target:{value:'milk'}});draw();
+  const draw=await loaded(r,render);field(r,'Printed batch number').onChange({target:{value:'001/a+B'}});draw();field(r,'Choose material').onChange({target:{value:'milk'}});draw();
   field(r,'Unit for Milk').onChange({target:{value:'g'}});draw();
   for(const [value,reason] of [['0.1','0.1g is below the kg stock precision'],['1e12','entered grams above the input limit remain invalid even when the converted kg quantity is within range']]){field(r,'Actual quantity for Milk').onChange({target:{value}});draw();assert.equal(button(r,'Continue to finished products').disabled,true,reason);}
   field(r,'Actual quantity for Milk').onChange({target:{value:'1'}});draw();assert.equal(button(r,'Continue to finished products').disabled,false,'1g converts exactly to 0.001kg');
@@ -277,6 +282,7 @@ for(const mobile of [false,true])test(`the ${mobile?'phone':'desktop'} material 
   const draw=await loaded(r,render,{mobile});let html=draw();const select=html.match(/<select\b[^>]*aria-label="Choose material"[^>]*>([\s\S]*?)<\/select>/)?.[1];assert.ok(select,'the measured-material picker is rendered');
   const ids=[...select.matchAll(/<option\b[^>]*value="([^"]*)"[^>]*>/g)].map(match=>match[1]).filter(Boolean);
   assert.deepEqual(ids,allowed.slice().sort((a,b)=>a.name.localeCompare(b.name)).map(item=>item.id));assert.doesNotMatch(select,/optgroup|On-hand subassemblies/);
+  field(r,'Printed batch number').onChange({target:{value:'001/a+B'}});draw();
   for(const item of excluded){field(r,'Choose material').onChange({target:{value:item.id}});draw();assert.equal(field(r,'Actual quantity for '+item.name),undefined,item.name+' cannot be added through a forged picker value');assert.equal(button(r,'Continue to finished products').disabled,true);}
   field(r,'Choose material').onChange({target:{value:'milk'}});draw();field(r,'Actual quantity for Milk').onChange({target:{value:'47.25'}});draw();assert.equal(button(r,'Continue to finished products').disabled,false);button(r,'Continue to finished products').onClick();html=draw();assert.ok(button(r,'Edit materials'));assert.equal(calls.some(call=>call.action==='previewAssemblyBuild'||call.action==='postAssemblyBuild'),false);
  }finally{r.cleanup();delete globalThis.__assemblyUI;}

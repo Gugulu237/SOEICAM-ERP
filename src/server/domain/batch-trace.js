@@ -6,7 +6,7 @@ async function byIds(store, ids) {
   for(let i=0;i<unique.length;i+=100)result.push(...await readRecords(store,{id:{$in:unique.slice(i,i+100)}}));
   return new Map(result.map(row=>[row.id,row]));
 }
-const keyOf = row => `${row.product_id}:${row.lot_number || row.batch_number}`;
+const lotKey = (productId,number) => `${productId}:${number}`;
 const approved = row => row.status !== 'reversed' && row.status !== 'pending';
 const add = rows => round3(rows.reduce((sum,row)=>sum+Number(row.quantity || 0),0));
 export async function batchTraceAction(client,user,body) {
@@ -14,34 +14,50 @@ export async function batchTraceAction(client,user,body) {
   if(role!=='admin' && employee?.status!=='active')throw Error('An active operations staff account is required');
   const stores=client.asServiceRole.entities;
   if(body.action==='batchCatalogue') {
-    const [orders,balances,movements]=await Promise.all([
+    const [orders,balances,movements,renames]=await Promise.all([
       readRecords(stores.ProductionOrder,{batch_number:{$exists:true,$ne:''}}),
       readRecords(stores.StockBalance,{lot_number:{$exists:true,$ne:''}}),
       readRecords(stores.StockMovement,{lot_number:{$exists:true,$ne:''}}),
+      readRecords(stores.AuditLog,{action:'correct_assembly_build',assembly_build_previous_batch_number:{$exists:true}}),
     ]);
+    const previousNumbers=new Map();
+    for(const audit of renames){
+      const list=previousNumbers.get(audit.entity_id) || [];
+      list.push(audit.assembly_build_previous_batch_number);
+      previousNumbers.set(audit.entity_id,list);
+    }
+    const labels=new Map();
+    for(const order of orders.filter(o=>o.assembly_build_stock_batch_number))
+      labels.set(lotKey(order.product_id,order.assembly_build_stock_batch_number),order.batch_number);
+    const printedNumber=row=>labels.get(lotKey(row.product_id,row.lot_number)) || row.lot_number;
     const map=new Map();
     const plannedBatches=orders.flatMap(o=>o.recipe_kind==='yogurt_phased_v1'?(o.yogurt_outputs || []).filter(output=>output.quantity>0).map(output=>({...o,product_id:output.product_id,product_name:output.product_name,expiry_date:output.expiry_date || o.expiry_date,lot_number:o.batch_number})):[{...o,lot_number:o.batch_number}]);
     for(const row of [...plannedBatches,...balances,...movements]) {
       if(!row.product_id || !String(row.lot_number || '').trim())continue;
-      const key=keyOf(row),existing=map.get(key);
-      if(!existing)map.set(key,{key,product_id:row.product_id,product_name:row.product_name,lot_number:row.lot_number,expiry_date:row.expiry_date || '',status:row.status || row.qc_status || '',production_date:row.production_date || '',unit:''});
+      const number=printedNumber(row),key=lotKey(row.product_id,number),existing=map.get(key);
+      if(!existing)map.set(key,{key,product_id:row.product_id,product_name:row.product_name,lot_number:number,previous_numbers:previousNumbers.get(row.assembly_build_id || row.id) || [],expiry_date:row.expiry_date || '',status:row.status || row.qc_status || '',production_date:row.production_date || '',unit:''});
       else if(!existing.expiry_date && row.expiry_date)existing.expiry_date=row.expiry_date;
     }
     const products=await byIds(stores.Product,[...map.values()].map(row=>row.product_id));
     for(const movement of movements.filter(m=>approved(m)&&!m.destination_warehouse_id&&['field_delivery','customer_delivery'].includes(m.movement_type))) {
-      const row=map.get(keyOf(movement));if(row)row.supplied_quantity=round3(Number(row.supplied_quantity || 0)+Number(movement.quantity || 0));
+      const row=map.get(lotKey(movement.product_id,printedNumber(movement)));if(row)row.supplied_quantity=round3(Number(row.supplied_quantity || 0)+Number(movement.quantity || 0));
     }
     const q=String(body.term || '').trim().toLowerCase().slice(0,200);
-    return {batches:[...map.values()].map(row=>({...row,product_name:products.get(row.product_id)?.name || row.product_name,unit:products.get(row.product_id)?.unit_of_measure || products.get(row.product_id)?.storage_unit || 'units',image_url:products.get(row.product_id)?.image_url || ''})).filter(row=>!q || `${row.lot_number} ${row.product_name}`.toLowerCase().includes(q)).sort((a,b)=>b.production_date.localeCompare(a.production_date)||a.lot_number.localeCompare(b.lot_number))};
+    return {batches:[...map.values()].map(row=>({...row,product_name:products.get(row.product_id)?.name || row.product_name,unit:products.get(row.product_id)?.unit_of_measure || products.get(row.product_id)?.storage_unit || 'units',image_url:products.get(row.product_id)?.image_url || ''})).filter(row=>!q || `${row.lot_number} ${row.product_name}`.toLowerCase().includes(q) || row.previous_numbers.some(number=>number.toLowerCase().includes(q))).sort((a,b)=>b.production_date.localeCompare(a.production_date)||a.lot_number.localeCompare(b.lot_number))};
   }
   if(body.action!=='batchTrace' || typeof body.lotNumber!=='string' || !body.lotNumber.trim() || body.lotNumber.length>200 || typeof body.productId!=='string' || !body.productId)throw Error('Select a product and batch number to trace');
-  const query={product_id:body.productId,lot_number:body.lotNumber};
-  const [allMoves,balances,batchOrders,product]=await Promise.all([
-    readRecords(stores.StockMovement,query),readRecords(stores.StockBalance,query),
-    readRecords(stores.ProductionOrder,{batch_number:body.lotNumber}),stores.Product.get(body.productId),
-  ]);
+  let batchOrders=await readRecords(stores.ProductionOrder,{batch_number:body.lotNumber});
+  if(!batchOrders.length){
+    const previous=await readRecords(stores.AuditLog,{action:'correct_assembly_build',assembly_build_previous_batch_number:body.lotNumber});
+    const buildIds=[...new Set(previous.map(a=>a.entity_id))];
+    if(buildIds.length)batchOrders=await readRecords(stores.ProductionOrder,{$or:[{assembly_build_id:{$in:buildIds}},{id:{$in:buildIds}}]});
+  }
   const orders=batchOrders.filter(o=>o.product_id===body.productId ||
     o.recipe_kind==='yogurt_phased_v1' && o.yogurt_outputs?.some(output=>output.product_id===body.productId && output.quantity>0));
+  const query={product_id:body.productId,lot_number:orders[0]?.assembly_build_stock_batch_number || body.lotNumber};
+  const [allMoves,balances,product]=await Promise.all([
+    readRecords(stores.StockMovement,query),readRecords(stores.StockBalance,query),stores.Product.get(body.productId),
+  ]);
   if(!allMoves.length&&!balances.length&&!orders.length)throw Error('This product batch was not found');
   const moves=allMoves.filter(approved).sort((a,b)=>(a.movement_date || '').localeCompare(b.movement_date || '') || (a.created_date || '').localeCompare(b.created_date || ''));
   const [warehouses,field,legacy,replacements]=await Promise.all([
@@ -101,5 +117,5 @@ export async function batchTraceAction(client,user,body) {
     if(move.movement_type==='production_output'&&move.destination_warehouse_id&&!move.source_warehouse_id)return quantity+Number(move.quantity||0);
     return quantity;
   },0));
-  return {lot:{product_id:body.productId,product_name:product?.name || order?.product_name,lot_number:body.lotNumber,unit:product?.unit_of_measure || product?.storage_unit || 'units',expiry_date:expiry},backward,forward:{movements:traceMoves,produced,delivered:add(supplies),returned:add(returnedMoves),onHand,customers:supplies},warnings:[...(orders.length>1?['More than one legacy production order uses this batch; review the source records.']:[]),...(supplies.some(s=>!s.customer_id)?['Some stock issues have no resolvable customer document.']:[]),...(!expiry?['No recorded expiry date is available for this batch.']:[])]};
+  return {lot:{product_id:body.productId,product_name:product?.name || order?.product_name,lot_number:order?.batch_number || body.lotNumber,unit:product?.unit_of_measure || product?.storage_unit || 'units',expiry_date:expiry},backward,forward:{movements:traceMoves,produced,delivered:add(supplies),returned:add(returnedMoves),onHand,customers:supplies},warnings:[...(orders.length>1?['More than one legacy production order uses this batch; review the source records.']:[]),...(supplies.some(s=>!s.customer_id)?['Some stock issues have no resolvable customer document.']:[]),...(!expiry?['No recorded expiry date is available for this batch.']:[])]};
 }

@@ -28,8 +28,8 @@ export default function AssemblyCorrectionForm({orderId,onCancel,onSaved}) {
     setDraft(current=>({...current,[group]:current[group].map(row=>row.product_id===id?{...row,quantity:value}:row)}));
   }
   const changedQuantities=draft&&(quantitiesChanged(draft.rows,original.current.rows)||quantitiesChanged(draft.actualMaterials,original.current.actualMaterials));
-  const changed=draft&&(draft.notes!==original.current.notes||changedQuantities);
-  const canSubmit=changed&&reason.trim()&&(!changedQuantities||!draft.actual_material_mode||draft.actualMaterials.length>0);
+  const changed=draft&&(draft.batch_number!==original.current.batch_number||draft.notes!==original.current.notes||changedQuantities);
+  const canSubmit=changed&&draft.batch_number?.trim()&&reason.trim()&&(!changedQuantities||!draft.actual_material_mode||draft.actualMaterials.length>0);
   async function submit(event) {
     event.preventDefault();
     if(pending.current||!canSubmit)return;
@@ -37,7 +37,7 @@ export default function AssemblyCorrectionForm({orderId,onCancel,onSaved}) {
     key.current??=crypto.randomUUID();
     try {
       await invokeFieldOps({action:'correctAssemblyBuild',orderId,revision:draft.revision,requestKey:key.current,
-        reason:reason.trim(),notes:draft.notes||'',
+        batchNumber:draft.batch_number,reason:reason.trim(),notes:draft.notes||'',
         rows:draft.rows.map(({product_id,quantity})=>({product_id,quantity:Number(quantity)})),
         actualMaterials:draft.actualMaterials.map(({product_id,quantity,unit})=>({product_id,quantity:Number(quantity),unit})),
       });
@@ -47,10 +47,14 @@ export default function AssemblyCorrectionForm({orderId,onCancel,onSaved}) {
     finally {pending.current=false;setSaving(false);}
   }
   return <form onSubmit={submit} className="space-y-4 rounded-xl border border-primary/30 bg-card p-4">
-    <h2 className="font-semibold">{ui('Correct posted assembly')}</h2>
+    <h2 className="font-semibold">{ui('Edit Batch')}</h2>
     {error&&<p role="alert" className="text-sm text-red-700">{uiMessage(error)} {!draft&&<button type="button" className="underline" onClick={()=>setReload(n=>n+1)}>{ui('Retry')}</button>}</p>}
     {!draft&&!error&&<p role="status">{ui('Loading assembly details...')}</p>}
     {draft&&<fieldset disabled={saving} className="space-y-4">
+      <label className="block text-sm font-medium">{ui('Printed batch number')}
+        <Input type="text" required maxLength={80} autoComplete="off" autoCapitalize="none" spellCheck={false}
+          className="mt-1" value={draft.batch_number || ''} onChange={event=>{key.current=null;setDraft({...draft,batch_number:event.target.value});}}/>
+      </label>
       {[['rows','Finished products'],['actualMaterials','Actual materials used']].map(([group,label])=><fieldset key={group} className="space-y-2"><legend className="mb-1 text-sm font-semibold">{ui(label)}</legend>
         {draft[group].map(row=><div key={row.product_id} className="flex flex-wrap items-center gap-2">
           <label className="grid flex-1 grid-cols-[1fr_6rem] items-center gap-3 text-sm"><span>{row.product_name} {row.unit&&'('+row.unit+')'}</span>
