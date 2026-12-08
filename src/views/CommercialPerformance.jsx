@@ -1,3 +1,4 @@
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
 import ReportExport from '@/components/shared/ReportExport';
 import { commercialPerformanceDocument } from '@/lib/report-models';
 
@@ -49,6 +50,7 @@ export default function CommercialPerformance({ embedded = false, selectedAgentI
   const [from, setFrom] = usePageState('commercial-performance:from', () => today().slice(0, 8) + '01');
   const [to, setTo] = usePageState('commercial-performance:to', today);
   const [commercialId, setCommercialId] = useState(() => selectedAgentId || params.get('commercial') || '');
+  const [validPeriod, setValidPeriod] = useState(true);
   const [options, setOptions] = useState([]);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -90,11 +92,11 @@ export default function CommercialPerformance({ embedded = false, selectedAgentI
   return <div className={embedded ? 'space-y-1' : 'mx-auto max-w-7xl p-4 sm:p-6'}>
     {!embedded && isAdmin && commercialId && <Link to={'/commercial?employee=' + encodeURIComponent(commercialId)} className="mb-4 inline-block text-sm font-medium text-emerald-700 underline">{ui("Back to agent dashboard")}</Link>}
     <PageHeader title={canReview ? ui('Customer acquisition review') : allAgents ? ui("Commercial performance") : ui("My performance")} subtitle={canReview ? ui('Verify reported customer acquisitions as General Manager. The review records your own account and does not create employee sales or operations.') : ui("Customer acquisition and approved supplies for bonus review.")}
-      actions={<div className="flex flex-wrap gap-2"><ReportExport disabled={!data || loading || !!error || from>to || data.from!==from || data.to!==to} getReport={()=>commercialPerformanceDocument(data)}/><Button variant="outline" disabled={!data || loading} onClick={() => download(data)}><Download size={16} className="mr-2" />{ui("Export report")}</Button></div>} />
-    {!canReview&&<section className="mb-5 space-y-4"><Button variant="outline" aria-expanded={showCommissions} onClick={()=>setShowCommissions(value=>!value)}>{ui('Monthly customer commissions')}</Button>{showCommissions&&<CustomerCommissionReport embedded selectedAgentId={allAgents?selectedAgentId||commercialId:''}/>}</section>}
+      actions={<div className="flex flex-wrap gap-2"><ReportExport disabled={!data || loading || !!error || !validPeriod || data.from!==from || data.to!==to} getReport={()=>commercialPerformanceDocument(data)}/><Button variant="outline" disabled={!data || loading || !validPeriod || data.from!==from || data.to!==to} onClick={() => download(data)}><Download size={16} className="mr-2" />{ui("Export report")}</Button></div>} />
+    {!canReview&&<section className="mb-5 space-y-4"><Button variant="outline" aria-expanded={showCommissions} onClick={()=>setShowCommissions(value=>!value)}>{ui('Customer commissions')}</Button>{showCommissions&&<CustomerCommissionReport embedded selectedAgentId={allAgents?selectedAgentId||commercialId:''}/>}</section>}
     <div className="mb-5 grid gap-4 rounded-xl border bg-white p-4 sm:grid-cols-3">
-      <label className="space-y-1.5 text-sm font-medium">{ui("From")}<Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-      <label className="space-y-1.5 text-sm font-medium">{ui("To")}<Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+      <AccountingPeriodPicker from={from} to={to} maxDate={today()} className="sm:col-span-2"
+        onChange={next=>{setFrom(next.from);setTo(next.to);}} onValidityChange={setValidPeriod}/>
       {allAgents && (!embedded || !isAdmin) && <label className="space-y-1.5 text-sm font-medium">{ui("Commercial agent")}<select className="h-10 w-full rounded-md border bg-white px-3" value={commercialId} onChange={(e) => setCommercialId(e.target.value)}><option value="">{ui("All agents")}</option>{options.map((a) => <option key={a.id} value={a.id}>{a.full_name}</option>)}</select></label>}
     </div>
     <p className="mb-5 text-sm text-slate-500">{ui("Supply totals include approved and posted field sales dated in this period. Registrations use their acquisition date. Quantities remain separate by product and unit. Bonus amounts require the agreed bonus plan and management approval.")}</p>

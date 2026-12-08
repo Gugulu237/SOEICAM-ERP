@@ -139,11 +139,7 @@ export default function PromotionExchangeHistory({readOnly = false, accountingEn
               aria-label={t('Refresh', 'Actualiser')} onClick={refresh}><RefreshCw size={16} aria-hidden="true"/></Button>
           </div>
         </div>
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <PromotionPeriodSelector value={period} onChange={changePeriod}/>
-          {range && <p className="py-1 text-xs text-muted-foreground"><time dateTime={from}>{formatDay(from)}</time>
-            {to !== from && <>{' – '}<time dateTime={to}>{formatDay(to)}</time></>}</p>}
-        </div>
+        <PromotionPeriodSelector value={period} onChange={changePeriod}/>
         <div className={'grid grid-cols-2 gap-3 ' + (allEmployees ? 'sm:grid-cols-3' : '')}>
           <HistoryFilter label={t('Activity', 'Activité')} aria={t('History type', 'Type d’historique')} value={kind} onChange={value => {setKind(value); setOpened(null);}}>
             <option value="all">{t('All activities', 'Toutes les activités')}</option>

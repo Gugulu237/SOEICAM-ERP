@@ -5,7 +5,8 @@ import { readRecords } from './commercial-workspace.js';
 import { stockUnit, unitFactor } from '../../lib/item-units.js';
 import { businessDate } from '../../lib/business-date.js';
 import { purchaseItemPostings } from '../../lib/item-posting.js';
-import { purchaseProduct, requirePurchasingAdmin } from './purchase-workspace.js';
+import { canReadPurchase, purchaseOrderDetail, purchaseProduct, requirePurchaseActor } from './purchase-workspace.js';
+import { forbidden } from '../access.js';
 import {openingPartyLines} from '../../lib/opening-records.js';
 import { isPurchasableItem, supplierCatalogue, supplierItems, supportsPurchasing } from '../../lib/supplier-catalogue.js';
 import { isAssemblyInventoryType } from '../../lib/item-types.js';
@@ -134,8 +135,7 @@ async function recordSupplierBillVat(svc,user,body){
 
 export async function supplierAction(client,user,body) {
   const action=body.action;
-  const employee=await requirePurchasingAdmin(client,user);
-  const role='admin';
+  const { employee, role } = await requirePurchaseActor(client, user, action === 'saveSupplierOrder');
   const svc=client.asServiceRole,s=svc.entities;
   if(action==='recordSupplierBillVat')return recordSupplierBillVat(svc,user,body);
   if(action==='supplierWorkspace') {
@@ -222,9 +222,15 @@ export async function supplierAction(client,user,body) {
     await audit(svc,{action:'confirm_supplier_order',module:'procurement',entityType:'PurchaseOrder',entityId:po.id,userId:user.id,description:`Confirmed existing order ${po.po_number}`});return {order};
   }
   if(action==='saveSupplierOrder') {
+    if (body.orderId && role !== 'admin' && !canReadPurchase(role, employee, po)) throw forbidden('This purchase order is outside your permitted scope.');
     const key=requestKey(user,body)+':'+(body.orderId || 'new'),form=body.order || {};
     const snapshot=JSON.stringify([form,body.status]);
-    const previous=(await readRecords(s.PurchaseOrder,{supplier_request_key:key}))[0];if(previous){if(previous.supplier_request_payload!==snapshot || body.orderId && previous.id!==body.orderId)throw Error('This purchase order was already saved. Open it to make changes.');return {order:previous,reused:true};}
+    const previous=(await readRecords(s.PurchaseOrder,{supplier_request_key:key}))[0];
+    if(previous){
+      if (!canReadPurchase(role, employee, previous)) throw forbidden('This purchase order is outside your permitted scope.');
+      if(previous.supplier_request_payload!==snapshot || body.orderId && previous.id!==body.orderId)throw Error('This purchase order was already saved. Open it to make changes.');
+      return {order:purchaseOrderDetail(role, previous),reused:true};
+    }
     if(body.orderId && (!po || po.status!=='draft'))throw Error('Only a draft purchase order can be edited');
     if(po?.updated_date && form.updated_date && String(po.updated_date)!==String(form.updated_date))throw Error('This draft changed while you were editing. Reopen it before saving.');
     const supplier=await s.Supplier.get(form.supplier_id);if(!active(supplier))throw Error('Select an active supplier');
@@ -261,7 +267,7 @@ export async function supplierAction(client,user,body) {
     const order=po?await s.PurchaseOrder.update(po.id,savedData):await s.PurchaseOrder.create({...savedData,po_number:await nextSequence(svc,'next_po_number','PO',5)});
     if(po)await s.PurchaseOrderLine.deleteMany({po_id:po.id});
     await s.PurchaseOrderLine.bulkCreate(lines.map(l=>({...l,po_id:order.id})));
-    await audit(svc,{action:status==='draft'?'save_supplier_order':'confirm_supplier_order',module:'procurement',entityType:'PurchaseOrder',entityId:order.id,userId:user.id,description:`${order.po_number}: ${status==='draft'?'draft':'ready to receive'}`});return {order};
+    await audit(svc,{action:status==='draft'?'save_supplier_order':'confirm_supplier_order',module:'procurement',entityType:'PurchaseOrder',entityId:order.id,userId:user.id,description:`${order.po_number}: ${status==='draft'?'draft':'ready to receive'}`});return {order:purchaseOrderDetail(role, order)};
   }
   if(!po)throw Error('Purchase order not found');
   const supplier=await s.Supplier.get(po.supplier_id);if(!supplier)throw Error('Supplier not found');

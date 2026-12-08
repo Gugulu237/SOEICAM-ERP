@@ -5,7 +5,7 @@ import {eligibleStockRecipient,STOCK_RECIPIENT_ROLES} from './employee-custody.j
 import {salesOrderAction} from './sales-orders.js';
 import {commercialRunInventory,runManifest,supplyRun} from './commercial-runs.js';
 import {dispatchReconciliationData} from './dispatch-operations.js';
-import {finishedProduct} from './commercial-rules.js';
+import {finishedProduct,periodDates} from './commercial-rules.js';
 import {principalRole} from './roles.js';
 import {stockUnit} from '../../lib/item-units.js';
 import {readRecords} from './commercial-workspace.js';
@@ -26,8 +26,8 @@ async function centralStockSnapshot(svc,employee,config){
  return {centralized_inventory:config,products,balances,runs:[],legacy:[],employee:pick(employee,'id full_name'),employeeName:employee.full_name,date,updated_at:new Date().toISOString()};
 }
 
-async function ownMonthlySales(stores,employee,user){
- const sales=await readRecords(stores.SalesOrder,{salesperson_id:employee.id,order_date:{$gte:today().slice(0,8)+'01'}});
+async function ownSales(stores,employee,user,range){
+ const sales=await readRecords(stores.SalesOrder,{salesperson_id:employee.id,order_date:range});
  const ids=[...new Set(sales.map(s=>s.sales_supply_request_id).filter(Boolean))],events=[];
  for(let i=0;i<ids.length;i+=100)events.push(...await readRecords(stores.AuditLog,{id:{$in:ids.slice(i,i+100)}}));
  const evidence=new Map(events.map(event=>[event.id,event]));
@@ -121,11 +121,16 @@ export async function employeeStockAction(client,user,body){
  const {employee}=await requireStaff(client,user,STOCK_RECIPIENT_ROLES,'your issued stock');
  if(!eligibleStockRecipient(employee))throw Error('An active employee other than Hotesse is required.');
  if(['employeeStockSnapshot','employeeStockWorkspace'].includes(body.action)&&['employeeId','commercialId','driverId'].some(key=>body[key]&&body[key]!==employee.id))throw Error('You can access only your own inventory');
+ let range;
+ if(body.action==='employeeStockWorkspace'){
+  const day=today(),{from,to}=periodDates(body.from ?? day.slice(0,8)+'01',body.to ?? day);
+  range={$gte:from,$lte:to};
+ }
  const central=await centralInventoryMode(client.asServiceRole.entities);
  if(central&&['employeeStockSnapshot','employeeStockWorkspace'].includes(body.action)){
   const snapshot=await centralStockSnapshot(client.asServiceRole,employee,central);
   try{await assertCentralSalesAccess(client,user,employee);snapshot.can_record_sales=true;}catch(error){if(error.status!==403)throw error;snapshot.can_record_sales=false;}
-  return body.action==='employeeStockWorkspace'?{...snapshot,sales:await ownMonthlySales(client.asServiceRole.entities,employee,user),degustations:[]}:snapshot;
+  return body.action==='employeeStockWorkspace'?{...snapshot,sales:await ownSales(client.asServiceRole.entities,employee,user,range),degustations:[]}:snapshot;
  }
  if(body.action==='employeeStockSnapshot')return ownStockSnapshot(client.asServiceRole,employee);
  if(body.action==='recordDegustation')return recordDegustation(client.asServiceRole,user,employee,body);
@@ -134,8 +139,8 @@ export async function employeeStockAction(client,user,body){
    return {...stock,customers:customers.filter(c=>!c.customer_removed_at).map(c=>({id:c.id,business_name:c.business_name}))};
  }
  if(body.action==='employeeStockWorkspace'){
-   const [stock,sales]=await Promise.all([ownStockSnapshot(client.asServiceRole,employee),ownMonthlySales(client.asServiceRole.entities,employee,user)]);
-   const movements=await readRecords(client.asServiceRole.entities.StockMovement,{document_type:'Degustation',employee_id:employee.id,movement_date:{$gte:today().slice(0,8)+'01'},status:'approved'});
+   const [stock,sales]=await Promise.all([ownStockSnapshot(client.asServiceRole,employee),ownSales(client.asServiceRole.entities,employee,user,range)]);
+   const movements=await readRecords(client.asServiceRole.entities.StockMovement,{document_type:'Degustation',employee_id:employee.id,movement_date:range,status:'approved'});
    return {...stock,degustations:degustationHistory(movements,{costs:false}),sales,employeeName:employee.full_name};
  }
  const action={employeeSalesWorkspace:'salesOrderWorkspace',employeeSalesStock:'salesOrderStock',employeeSalesDeliveryPoints:'salesOrderDeliveryPoints',employeeRecordSupply:'recordSuppliedOrder'}[body.action];

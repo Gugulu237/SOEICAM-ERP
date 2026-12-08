@@ -16,6 +16,28 @@ test('finished goods gross margin uses the entered selling price and weighted ac
  assert.equal(value.gross_profit_per_unit,632.5);assert.equal(value.gross_margin_percent,632.5/1192.5*100);assert.equal(value.cost_basis,'company_stock');
 });
 
+test('similar drink variants use only their own remaining lots, including batches produced above the selling price', () => {
+  const variants = [
+    { ...item, id: 'strawberry-330', selling_price: 400 },
+    { ...item, id: 'plain-250', selling_price: 300 },
+    { ...item, id: 'plain-330', selling_price: 400 },
+  ];
+  const balances = [
+    lot(2, 500, { product_id: 'strawberry-330', batch_number: 'older' }),
+    lot(8, 4000, { product_id: 'strawberry-330', batch_number: 'latest' }),
+    lot(7, 2625, { product_id: 'plain-250', batch_number: 'latest' }),
+    lot(3, 750, { product_id: 'plain-330', batch_number: 'older' }),
+    lot(5, 3050, { product_id: 'plain-330', batch_number: 'latest' }),
+  ];
+  const margins = finishedGoodsMargins(variants, balances, warehouses);
+  const expected = [[450, -12.5], [375, -25], [475, -18.75]];
+  for (const [index, variant] of variants.entries()) {
+    const margin = margins.get(variant.id);
+    assert.deepEqual([margin.production_unit_cost, margin.gross_margin_percent], expected[index]);
+    assert.deepEqual(finishedGoodsMargin(variant, balances, warehouses), margin);
+  }
+});
+
 test('tax and VAT settings cannot change finished-goods margins calculated from the entered sales price',()=>{
  const balances=[lot(2,1000),lot(3,1800)],expected=finishedGoodsMargin(item,balances,warehouses);
  for(const tax of [-1,0,5,19.25,100,'invalid',null,undefined,Infinity]){

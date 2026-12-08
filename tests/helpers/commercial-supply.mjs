@@ -25,6 +25,7 @@ export function matches(row, query) {
       if (op === '$ne') return row[key] !== arg;
       if (op === '$gte') return row[key] >= arg;
       if (op === '$lte') return row[key] <= arg;
+      if (op === '$lt') return row[key] < arg;
       if (op === '$exists') return (row[key] != null) === arg;
       throw Error('Unsupported fixture filter ' + op);
     });

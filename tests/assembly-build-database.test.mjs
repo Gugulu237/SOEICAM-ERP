@@ -251,6 +251,226 @@ test('a late SQL failure rolls back batched stock, recipes, numbering and accoun
  }finally{delete globalThis.__assemblyDatabase;await f.db.close();}
 });
 
+async function postedBuildForCorrection(f, overrides = {}) {
+  const input = {...f.body, ...overrides};
+  const checked = await f.invoke({...input, action:'previewAssemblyBuild'});
+  assert.equal(checked.status, 200, JSON.stringify(checked.data));
+  const posted = await f.invoke({...input, action:'postAssemblyBuild', requestKey:crypto.randomUUID(), fingerprint:checked.data.fingerprint});
+  assert.equal(posted.status, 200, JSON.stringify(posted.data));
+  return posted.data;
+}
+
+function signInAsGM(f) {
+  f.state.context = {...f.state.context, user:{id:'gm',role:'admin',full_name:'General Manager'}, employee:null, role:'admin'};
+}
+
+test('posted assembly correction uses a genuine GM, preserves original evidence and posts stock and accounting exactly once', async () => {
+  const f = await fixture('checked_operator');
+  const {s, state, invoke} = f;
+  const tables = ['Product','ProductionOrder','ProductionMaterial','Recipe','RecipeLine','StockBalance','StockMovement','JournalEntry','JournalLine','Account','CompanySettings','AuditLog'];
+  const snapshot = () => Promise.all(tables.map(table => s[table].list('id')));
+  try {
+    const build = await postedBuildForCorrection(f, {notes:'Original paper batch sheet'});
+    const orderId = build.orders[0].id;
+    const open = {action:'assemblyCorrectionWorkspace', orderId};
+    const operator = state.context;
+    const originalJournal = await s.JournalEntry.get(build.journal_id);
+    const originalLines = await s.JournalLine.filter({journal_id:build.journal_id},'id');
+    const originalMovements = await s.StockMovement.filter({document_id:build.id},'id');
+    const originalRecord = await s.AuditLog.get(build.id);
+    signInAsGM(f);
+    const workspace = await invoke(open);
+    assert.equal(workspace.status, 200, JSON.stringify(workspace.data));
+    assert.equal(workspace.data.buildId, build.id);
+    assert.equal(workspace.data.rows[0].quantity, 100);
+    assert.equal(workspace.data.actualMaterials[0].quantity, 50);
+    const correction = {action:'correctAssemblyBuild', orderId, revision:workspace.data.revision, requestKey:crypto.randomUUID(),
+      rows:[{product_id:'nature',quantity:90}], actualMaterials:[{product_id:'milk',quantity:46,unit:'kg'}],
+      notes:'Signed sheet checked', reason:'The signed batch sheet shows 90 cups and 46 kg of milk.'};
+    const before = await snapshot();
+    // Both users can record a new build through manufacturing. Editing posted books is a separate authority.
+    const employee = await s.Employee.create({id:'manager',user_id:'manager-login',role:'production_manager',status:'active',full_name:'Production Manager',job_title:'Production Manager'});
+    for (const person of [operator, {...operator,user:{id:employee.user_id,role:'user'},employee:decorateEmployee({role:'user'},employee,operator.roleCatalogue),role:'production_manager'}]) {
+      state.context = person;
+      assert.notEqual((await invoke(open)).status, 200);
+      assert.notEqual((await invoke(correction)).status, 200);
+    }
+    assert.deepEqual(await snapshot(), before);
+    signInAsGM(f);
+    state.checkQuery = (sql, params) => {
+      if (sql.startsWith('INSERT INTO public."audit_log"') && params.includes('correct_assembly_build')) throw Error('Correction audit unavailable');
+    };
+    const failed = await invoke(correction);
+    state.checkQuery = undefined;
+    assert.notEqual(failed.status, 200);
+    assert.match(failed.data.error, /Correction audit unavailable/);
+    assert.deepEqual(await snapshot(), before);
+
+    const posted = await invoke(correction);
+    assert.equal(posted.status, 200, JSON.stringify(posted.data));
+    assert.notEqual(posted.data.revision, workspace.data.revision);
+    const after = await snapshot();
+    const retried = await invoke(correction);
+    assert.equal(retried.status, 200, JSON.stringify(retried.data));
+    assert.equal(retried.data.reused, true);
+    assert.notEqual((await invoke({...correction, notes:'Different payload'})).status, 200);
+    assert.notEqual((await invoke({...correction, requestKey:crypto.randomUUID()})).status, 200);
+    assert.deepEqual(await snapshot(), after);
+
+    const order = await s.ProductionOrder.get(orderId);
+    assert.deepEqual([order.actual_output,order.total_material_cost,order.notes,order.batch_number,order.created_by],
+      [90,47800,correction.notes,build.batch_number,originalRecord.user_id]);
+    const materials = await s.ProductionMaterial.filter({production_order_id:orderId});
+    assert.deepEqual(materials.map(row => [row.material_id,row.consumed_quantity,row.total_cost]).sort(),
+      [['cups',90,1800],['milk',46,46000]]);
+    const [finished] = await s.StockBalance.filter({production_order_id:orderId});
+    assert.deepEqual([finished.quantity,finished.total_value,finished.expiry_date], [90,47800,build.expiry_date]);
+    for (const [id,quantity,value] of [['milk-lot',14,14000],['cup-lot',30,600]]) {
+      const balance = await s.StockBalance.get(id);
+      assert.deepEqual([balance.quantity,balance.total_value], [quantity,value]);
+    }
+    assert.equal((await s.Account.get('raw-inventory')).balance, 14600);
+    assert.equal((await s.Account.get('finished-inventory')).balance, 47800);
+    assert.deepEqual(await s.JournalEntry.get(build.journal_id), originalJournal);
+    assert.deepEqual(await s.JournalLine.filter({journal_id:build.journal_id},'id'), originalLines);
+    assert.deepEqual(await s.StockMovement.filter({document_id:build.id},'id'), originalMovements);
+    assert.deepEqual((await s.AuditLog.get(build.id)).assembly_build_result, originalRecord.assembly_build_result);
+    const [journal] = await s.JournalEntry.filter({source_document_type:'AssemblyBuildCorrection'});
+    assert.ok(journal?.id);
+    assert.deepEqual((await s.JournalLine.filter({journal_id:journal.id})).map(line=>[line.account_id,line.debit,line.credit]).sort(),
+      [['finished-inventory',0,4200],['raw-inventory',4200,0]]);
+    const [audit] = await s.AuditLog.filter({action:'correct_assembly_build',entity_id:build.id});
+    assert.equal(audit?.user_id, 'gm');
+    assert.ok(JSON.stringify(audit).includes(correction.reason));
+    const saleable = await invoke({action:'salesOrderStock',sourceType:'company',date:f.body.date});
+    assert.equal(saleable.status, 200, JSON.stringify(saleable.data));
+    assert.equal(saleable.data.products.find(product=>product.id==='nature').available, 90);
+    const trace = await invoke({action:'batchTrace',productId:'nature',lotNumber:build.batch_number});
+    assert.equal(trace.status,200,JSON.stringify(trace.data));
+    assert.equal(trace.data.forward.produced,90);
+  } finally {
+    delete globalThis.__assemblyDatabase;
+    await f.db.close();
+  }
+});
+
+test('a multi-output correction uses the posted batch recipe and preserves downstream inventory history', async () => {
+  const f = await fixture();
+  const {s, invoke} = f;
+  try {
+    const nature = await s.Product.get('nature');
+    await s.Product.create({...nature,id:'chocolate',sku:'CHOCOLATE',name:'Chocolate 500g'});
+    const build = await postedBuildForCorrection(f, {
+      rows:[{product_id:'nature',quantity:30},{product_id:'chocolate',quantity:20}],
+      actualMaterials:[{product_id:'milk',quantity:25,unit:'kg'}]
+    });
+    // Previously posted builds saved the source warehouse and lot, before balance IDs were recorded.
+    for (const row of build.orders) {
+      await s.ProductionOrder.update(row.id,{assembly_build_inventory_account_id:null,assembly_build_overhead_account_id:null});
+      for (const material of await s.ProductionMaterial.filter({production_order_id:row.id})) {
+        const layers = material.assembly_build_source_lots.map(layer => {
+          const legacyLayer = {...layer};
+          delete legacyLayer.balance_id;
+          return legacyLayer;
+        });
+        await s.ProductionMaterial.update(material.id,{assembly_build_source_lots:layers});
+      }
+    }
+    const orderId = build.orders.find(order=>order.product_id==='chocolate').id;
+    const open = {action:'assemblyCorrectionWorkspace',orderId};
+    signInAsGM(f);
+    const workspace = await invoke(open);
+    assert.equal(workspace.status, 200, JSON.stringify(workspace.data));
+    assert.deepEqual(workspace.data.rows.map(row=>row.product_id).sort(), ['chocolate','nature']);
+    // A new master recipe applies to future builds, not this previously posted batch.
+    await s.Product.update('nature',{components:nature.components.map(c=>c.product_id==='cups'?{...c,quantity:2}:c)});
+    const body = {action:'correctAssemblyBuild',orderId,revision:workspace.data.revision,requestKey:crypto.randomUUID(),
+      rows:[{product_id:'nature',quantity:20},{product_id:'chocolate',quantity:20}],
+      actualMaterials:[{product_id:'milk',quantity:20,unit:'kg'}],reason:'Use the counted output and weighed milk for both flavours.',notes:'Counts checked'};
+    const period = (await s.AccountingPeriod.list())[0];
+    await s.AccountingPeriod.update(period.id,{status:'closed'});
+    const before = await s.StockBalance.list('id');
+    assert.notEqual((await invoke(body)).status, 200);
+    assert.deepEqual(await s.StockBalance.list('id'),before);
+    await s.AccountingPeriod.update(period.id,{status:'open'});
+    const corrected = await invoke(body);
+    assert.equal(corrected.status, 200, JSON.stringify(corrected.data));
+    for (const row of build.orders) {
+      const actual = await s.ProductionOrder.get(row.id);
+      const [balance] = await s.StockBalance.filter({production_order_id:row.id});
+      assert.deepEqual([actual.actual_output,actual.total_material_cost,balance.quantity,balance.total_value],[20,10400,20,10400]);
+    }
+    assert.equal((await s.StockBalance.get('cup-lot')).quantity,80);
+    assert.equal((await s.StockBalance.get('milk-lot')).quantity,40);
+    const latest = await invoke(open);
+    assert.equal(latest.status, 200, JSON.stringify(latest.data));
+    assert.equal(latest.data.actualMaterials[0].quantity,20);
+    const [issuedLot] = await s.StockBalance.filter({production_order_id:orderId});
+    await s.StockBalance.update(issuedLot.id,{quantity:19,total_value:9880});
+    await s.StockMovement.create({product_id:'chocolate',movement_type:'customer_delivery',source_warehouse_id:'finished',
+      lot_number:build.batch_number,production_order_id:orderId,document_type:'SalesOrder',document_id:'issued-sale',
+      quantity:1,total_value:520,unit_cost:520,movement_date:f.body.date,status:'approved'});
+    const stock = await s.StockBalance.list('id');
+    const ledger = await s.JournalEntry.list('id');
+    const changeCost = {...body,revision:latest.data.revision,requestKey:crypto.randomUUID(),actualMaterials:[{product_id:'milk',quantity:21,unit:'kg'}]};
+    const refused = await invoke(changeCost);
+    assert.notEqual(refused.status, 200, 'The caller cannot revalue a batch already used by sales.');
+    const note = await invoke({...body,revision:latest.data.revision,requestKey:crypto.randomUUID(),notes:'Signed original is in the December binder.',reason:'Add the filing location.'});
+    assert.equal(note.status, 200, JSON.stringify(note.data));
+    assert.equal((await s.ProductionOrder.get(orderId)).notes,'Signed original is in the December binder.');
+    assert.deepEqual(await s.StockBalance.list('id'),stock);
+    assert.deepEqual(await s.JournalEntry.list('id'),ledger);
+    // Keeping the unit cost unchanged must leave the cost of the already issued unit intact.
+    const proportional = await invoke({...body,revision:note.data.revision,requestKey:crypto.randomUUID(),
+      rows:[{product_id:'nature',quantity:18},{product_id:'chocolate',quantity:18}],
+      actualMaterials:[{product_id:'milk',quantity:18,unit:'kg'}],reason:'Correct two sealed trays from the original count.'});
+    assert.equal(proportional.status,200,JSON.stringify(proportional.data));
+    const remaining = await s.StockBalance.get(issuedLot.id);
+    assert.deepEqual([remaining.quantity,remaining.total_value],[17,8840]);
+    assert.equal((await s.StockMovement.filter({document_id:'issued-sale'}))[0].total_value,520);
+  } finally {
+    delete globalThis.__assemblyDatabase;
+    await f.db.close();
+  }
+});
+
+test('an ingredient substitution with more finished cups and a lower carrying value replays exactly from stock movements', async () => {
+  const f = await fixture();
+  const {s, invoke} = f;
+  try {
+    const milk = await s.Product.get('milk'), nature = await s.Product.get('nature');
+    await s.Product.create({...milk,id:'powder',sku:'POWDER',name:'Alternative milk powder',purchase_price:500});
+    await s.StockBalance.create({id:'powder-lot',product_id:'powder',warehouse_id:'materials',quantity:50,total_value:25000,unit_cost:500,qc_status:'approved'});
+    await s.Account.update('raw-inventory',{balance:87400});
+    await s.Product.update('nature',{components:[...nature.components,{component_type:'inventory_part',product_id:'powder',quantity:500,unit:'g',unit_cost:0.5,cost_source:'registered'}]});
+    const build = await postedBuildForCorrection(f);
+    signInAsGM(f);
+    const orderId = build.orders[0].id;
+    const workspace = await invoke({action:'assemblyCorrectionWorkspace',orderId});
+    assert.equal(workspace.status,200,JSON.stringify(workspace.data));
+    const corrected = await invoke({action:'correctAssemblyBuild',orderId,revision:workspace.data.revision,requestKey:crypto.randomUUID(),
+      rows:[{product_id:'nature',quantity:105}],actualMaterials:[{product_id:'powder',quantity:40,unit:'kg'}],
+      reason:'The paper sheet lists 40 kg of the alternative powder and 105 sealed cups.',notes:''});
+    assert.equal(corrected.status,200,JSON.stringify(corrected.data));
+    const [balance] = await s.StockBalance.filter({production_order_id:orderId});
+    assert.deepEqual([balance.quantity,balance.total_value],[105,22100]);
+    assert.equal((await s.StockBalance.get('milk-lot')).quantity,60);
+    assert.equal((await s.StockBalance.get('powder-lot')).quantity,10);
+    assert.equal((await s.StockBalance.get('cup-lot')).quantity,15);
+    assert.equal((await s.Account.get('finished-inventory')).balance,22100);
+    assert.equal((await s.Account.get('raw-inventory')).balance,65300);
+    const movements = await s.StockMovement.filter({product_id:'nature',lot_number:build.batch_number});
+    const net = field => movements.reduce((total,row) => total + (row.destination_warehouse_id==='finished'?1:-1)*Number(row[field]),0);
+    assert.equal(net('quantity'),105);
+    assert.equal(net('total_value'),22100);
+    const latest = await invoke({action:'assemblyCorrectionWorkspace',orderId});
+    assert.deepEqual(latest.data.actualMaterials.map(row=>[row.product_id,row.quantity]),[['powder',40]]);
+  } finally {
+    delete globalThis.__assemblyDatabase;
+    await f.db.close();
+  }
+});
+
 test('audited inventory and accounting reconcile across purchasing, physical counts, production, sales and returns', async () => {
   const f = await fixture('production_manager', { openingStock: false });
   const { s, state, body: { date } } = f;

@@ -221,8 +221,8 @@ export default function JournalRegister({readOnly=false}) {
       )}
 
       {phone?<><div className="mt-5">{!readOnly&&<JournalEntryForm key={composerKey} embedded onSaved={()=>{setComposerKey(k=>k+1);refresh();}} onCancel={()=>setComposerKey(k=>k+1)}/>}</div><details className="mt-4 rounded-xl border bg-white p-3"><summary className="min-h-8 cursor-pointer text-xs font-semibold">{ui('Journal controls & export')}</summary><div className="mt-3 space-y-3"><JournalStats report={report} ledger={ledger} error={ledgerError}/><Button variant="outline" disabled={loading} onClick={refresh}>{ui('Refresh journals')}</Button>{journalExport}      {isAdmin&&<AccountingIntegrityCheck onCorrected={refresh}/>}
-      <JournalActivityFeed /></div></details></>:<>      {isAdmin&&<AccountingIntegrityCheck onCorrected={refresh}/>}
-      <JournalActivityFeed /></>}
+      <JournalActivityFeed key={[filters.from,filters.to,refreshKey].join('|')} from={filters.from} to={filters.to} /></div></details></>:<>      {isAdmin&&<AccountingIntegrityCheck onCorrected={refresh}/>}
+      <JournalActivityFeed key={[filters.from,filters.to,refreshKey].join('|')} from={filters.from} to={filters.to} /></>}
 
     </div>
   );

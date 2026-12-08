@@ -45,7 +45,7 @@ export async function payrollWorkspace(stores,context,runId='') {
   const [lines,payments,treasury,accounts,history,staff,advances]=await Promise.all([
     run?readRecords(stores.PayrollLine,{payroll_id:run.id}):[],run?paymentsFor(stores,run.id):[],
     readRecords(stores.TreasuryAccount),readRecords(stores.Account),
-    run?stores.AuditLog.filter({module:'payroll',entity_id:run.id},'-created_date',40):[],payrollEmployeeData(stores),payrollAdvances(stores),
+    run?readRecords(stores.AuditLog,{module:'payroll',entity_id:run.id}):[],payrollEmployeeData(stores),payrollAdvances(stores),
   ]);
   const paid=settlement(lines,payments),treasuryIds=new Set(treasury.map(t=>t.gl_account_id));
   paid.lines=paid.lines.map(line=>{const current=staff.byId.get(line.employee_id)?.snapshot;return {...line,employee_role:current?.employee_role||line.employee_role,employee_role_label:current?.employee_role_label||line.employee_role_label,employee_role_rank:current?.employee_role_rank??line.employee_role_rank,employee_current_name:current?.employee_name||line.employee_name,employee_current_base_salary:current?.employee_source_base_salary??line.employee_source_base_salary,employee_current_fingerprint:current?.employee_source_fingerprint,employee_data_changed:employeePayrollChanged(line,current)};}).sort(payrollHierarchy);
@@ -61,7 +61,7 @@ export async function payrollWorkspace(stores,context,runId='') {
     advances:visibleAdvances.map(p=>({id:p.id,party_id:p.party_id,party_name:p.party_name,payroll_advance_kind:p.payroll_advance_kind,status:p.status,amount:Number(p.amount),payment_date:p.payment_date||'',reference:p.reference||p.payroll_advance_authorization_reference,treasury_account_name:p.treasury_account_name||'',remaining_amount:advanceBalance(p)})),
     treasury_accounts:treasury.filter(t=>canUseTreasury(role,t) && t.is_active===true && ['cash','petty_cash','bank','mobile_money'].includes(t.account_type)).map(t=>({id:t.id,name:t.name,account_type:t.account_type,balance:t.balance})),
     accounts:accounts.filter(a=>active(a) && !treasuryIds.has(a.id) && !a.is_treasury && a.account_number!=='1050' && ['asset','liability'].includes(a.account_type)).map(a=>({id:a.id,name:a.name,account_number:a.account_number,account_type:a.account_type})),
-    history:history.filter(e=>e.audit_source!=='client_reported').map(e=>({id:e.id,action:e.action,description:e.description,reason:e.reason,user_id:e.user_id,user_name:e.user_name,created_date:e.created_date}))};
+    history:history.filter(e=>e.audit_source!=='client_reported').sort((a,b)=>String(b.created_date || '').localeCompare(String(a.created_date || '')) || String(a.id).localeCompare(String(b.id))).map(e=>({id:e.id,action:e.action,description:e.description,reason:e.reason,user_id:e.user_id,user_name:e.user_name,created_date:e.created_date}))};
 }
 async function log(stores,context,run,action,description,extra={}) {
   await stores.AuditLog.create({action,module:'payroll',entity_type:'PayrollRun',entity_id:run.id,user_id:context.user.id,user_name:label(context),actor_employee_id:context.employee?.id || '',description,...extra});

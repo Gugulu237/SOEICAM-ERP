@@ -99,7 +99,11 @@ function LiveWorkspace({ profile, options = [], managing = false }) {
   const employeeId = managing ? params.get('employee') || '' : employee?.id || '';
   const needsEmployee = ['driver','hotesse','commercial'].includes(template);
   const modules = managing ? profile.modules : allowedModules;
-  const scope = [user?.id,mode,employeeId,managing,profile.template_role,modules?.join(',')].join(':');
+  const workspaceScope = [user?.id,mode,employeeId,managing,profile.template_role,modules?.join(',')].join(':');
+  const [historySelection,setHistorySelection] = useState(null);
+  const historyPeriod = template === 'driver' && dashboardNavigation.activeTab === 'runs' && historySelection?.scope === workspaceScope
+    ? historySelection.period : null;
+  const scope = historyPeriod ? [workspaceScope,historyPeriod.from,historyPeriod.to].join(':') : workspaceScope;
   const showPerformance=params.get('performance')==='1';
   const setShowPerformance=next=>setParams(old=>{const p=new URLSearchParams(old);if(typeof next==='function'?next(showPerformance):next)p.set('performance','1');else p.delete('performance');return p;});
   const [selectionOpen, setSelectionOpen] = useState(false);
@@ -123,7 +127,7 @@ function LiveWorkspace({ profile, options = [], managing = false }) {
       const previous = requestInFlight.current;
       const pending = previous?.scope === scope && previous.pending;
       if (pending && !reuse) return;
-      const request = pending ? previous : { scope,pending:true,promise:Promise.resolve().then(() => invokeFieldOps({action:'employeeDashboard',mode,employeeId})) };
+      const request = pending ? previous : { scope,pending:true,promise:Promise.resolve().then(() => invokeFieldOps({action:'employeeDashboard',mode,employeeId,...(historyPeriod && {historyPeriod})})) };
       requestInFlight.current = request;
       try {
         const response = await request.promise;
@@ -138,7 +142,7 @@ function LiveWorkspace({ profile, options = [], managing = false }) {
     window.addEventListener('focus',refresh);
     document.addEventListener('visibilitychange',refresh);
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus',refresh); document.removeEventListener('visibilitychange',refresh); };
-  },[scope,mode,employeeId,Component,disabled,independent,reload]);
+  },[scope,mode,employeeId,Component,disabled,independent,reload,historyPeriod]);
   const refresh = () => { if (!requestInFlight.current?.pending) setReload(n => n+1); };
   const title = profile.label || roleLabel || data?.roleLabel;
   return <WorkspaceAccess modules={modules}><DashboardIdentity value={{ roleName: title, employeeName: data?.employee?.full_name || (!managing ? employee?.full_name || user?.full_name : ''), centralHero: true }}><div className="space-y-3 pb-6 sm:space-y-5">
@@ -158,7 +162,8 @@ function LiveWorkspace({ profile, options = [], managing = false }) {
       {needsEmployee && !employeeId ? <p className="rounded-2xl border bg-white p-6 text-sm text-slate-600">{ui("Choose an employee to see their assigned work and reports.")}{data?.choices?.length === 0 && <>{ui(" No employees have this role yet. ")}<Link to="/team-workspaces?section=people" className="font-semibold text-green-800 underline">{ui("Add an employee")}</Link></>}</p> : <>
 {managing && <div className="hidden sm:block"><ReadOnlyWorkspaceNotice employeeName={needsEmployee ? data?.employee?.full_name : undefined} sharedDepartment={!needsEmployee}/></div>}
         {managing&&template==='commercial'&&employeeId&&dashboardNavigation.activeTab==='home'&&<section className="rounded-xl border bg-white p-4"><Button variant="outline" aria-expanded={showPerformance} onClick={()=>setShowPerformance(value=>!value)}>{ui('Performance report')}</Button>{showPerformance&&<CommercialPerformance embedded readOnly selectedAgentId={employeeId}/>}</section>}
-        {Component && <Component key={scope} {...dashboardNavigation} data={data} loading={!data && loading} mode={profile.template_role} roleLabel={title} showReadOnlyNotice={false} hideMobileHero managing={managing} preview={readOnly} onRefresh={refresh} />}
+        {Component && <Component key={workspaceScope} {...dashboardNavigation} data={data} loading={!data && loading} mode={profile.template_role} roleLabel={title} employee={managing?null:employee} showReadOnlyNotice={false} hideMobileHero managing={managing} preview={readOnly} onRefresh={refresh}
+          {...(template === 'driver' && {historyPeriod,onHistoryPeriodChange:period=>setHistorySelection(period ? {scope:workspaceScope,period} : null)})} />}
       </>}
     </>}
   </div></DashboardIdentity></WorkspaceAccess>;

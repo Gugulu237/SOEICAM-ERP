@@ -39,6 +39,19 @@ export default function AccountantStockDesk(){
     </div>}
     {form==='return'&&<OutletExpiryReceiptForm onClose={()=>setForm(null)} onSaved={saved}/>}
     {form==='tasting'&&<CentralDegustationForm accountingEntry onClose={()=>setForm(null)} onSaved={saved}/>}
+    <details className="rounded-xl border bg-white px-4 py-3 text-sm">
+      <summary className="cursor-pointer font-semibold">{t('Which accounts record a return or replacement?', 'Quels comptes enregistrent un retour ou un remplacement ?')}</summary>
+      <dl className="mt-3 space-y-3">
+        <div><dt className="font-medium">{t('Expired Loss', 'Perte sur produits périmés')}</dt>
+          <dd>{t('Collect Returns charges the original cost of the expired goods less the value of the usable packaging collected.', 'À la collecte, ce compte enregistre le coût initial des produits périmés diminué de la valeur des emballages réutilisables récupérés.')}</dd></div>
+        <div><dt className="font-medium">{t('Inventory Assets → Recovered Packaging', 'Actifs de stocks → Emballages récupérés')}</dt>
+          <dd>{t('This balance sheet account holds the recorded value of recovered cups and bottles still in stock.', 'Ce compte du bilan présente la valeur comptabilisée des pots et bouteilles récupérés encore en stock.')}</dd></div>
+        <div><dt className="font-medium">{t('Customer replacements', 'Remplacements clients')}</dt>
+          <dd>{t('Delivering a free replacement charges the cost of the fresh stock issued. For an exchange recorded directly on a sale, the recognized packaging value reduces this expense.', 'La livraison d’un remplacement gratuit impute à ce compte le coût des produits frais sortis du stock. Pour un échange saisi directement lors d’une vente, la valeur comptabilisée des emballages récupérés diminue cette charge.')}</dd></div>
+        <div><dt className="font-medium">{t('Inventory losses/gains', 'Pertes et gains sur stocks')}</dt>
+          <dd>{t('Physical stock counts use this account for shortages and surpluses.', 'Lors d’un inventaire physique, ce compte enregistre les manquants et les excédents.')}</dd></div>
+      </dl>
+    </details>
     <AccountantStockRegister refreshKey={version}/>
   </section>;
 }

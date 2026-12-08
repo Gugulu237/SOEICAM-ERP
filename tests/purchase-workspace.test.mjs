@@ -21,8 +21,11 @@ async function setup(db){
   return {...f,body,product,run:body=>supplierAction(f.client,user,body)};
 }
 
-test('Purchases combines all administrator destinations and retains deep links',()=>{
+const accountant = {role:'warehouse_manager',assigned_role:'warehouse_manager',access_template:'warehouse_manager',status:'active'};
+
+test('Purchases exposes all administrator destinations and only orders for an assigned accountant',()=>{
   assert.deepEqual(purchaseSections('admin').map(s=>s.key),['orders','suppliers','receiving','bills','payments']);
+  assert.deepEqual(purchaseSections('warehouse_manager',accountant).map(s=>s.key),['orders']);
   for(const role of ['cashier','procurement','production_manager','employee','warehouse_manager','driver'])assert.deepEqual(purchaseSections(role),[]);
   const link=legacySupplierPath({supplier:'vendor / A',tab:'bills',role:'admin'});
   assert.equal(link,purchasePath({section:'suppliers',supplier:'vendor / A',supplierTab:'bills'}));
@@ -37,19 +40,77 @@ test('purchase workspaces list orders by order date newest first before applying
   assert.deepEqual(result.orders.filter(row=>row.po_number?.startsWith('SORT-')).map(row=>row.po_number),['SORT-newest','SORT-middle','SORT-oldest']);
 });
 
-test('only administrators can read, save or receive purchases',async()=>{
+test('unassigned staff cannot open the order register or record purchases',async()=>{
   const f=await setup(),s=f.entities,{order}=await f.run(f.body);
-  for(const role of ['cashier','procurement','production_manager','employee','warehouse_manager','driver']){
-    await s.Employee.update('cashier',{role});
+  for(const profile of [
+    ...['cashier','procurement','production_manager','employee','driver'].map(role=>({role,assigned_role:role,access_template:role})),
+    {...accountant,role:'supply_chain_manager',assigned_role:'supply_chain_manager'},
+    {...accountant,status:'inactive'},
+    {...accountant,employee_removed_at:date},
+  ]){
+    await s.Employee.update('cashier',profile);
     await assert.rejects(purchaseWorkspace(f.client,user,{section:'orders'}),{status:403});
     await assert.rejects(f.run({action:'supplierWorkspace',supplierId:'supplier'}),{status:403});
     await assert.rejects(f.run(f.body),{status:403});
     await assert.rejects(f.run({action:'receiveSupplierOrder',orderId:order.id}),{status:403});
   }
-  await s.Employee.update('cashier',{role:'admin'});
+  await s.Employee.update('cashier',{role:'admin',assigned_role:'admin',access_template:'admin',employee_removed_at:null});
   const options=await purchaseWorkspace(f.client,user,{compose:true});
   assert.equal(options.suppliers[0].name,'Supplier');
   assert.equal(options.suppliers[0].bank_account,undefined);
+});
+
+test('an active assigned accountant can record and retry an issued purchase order with authenticated attribution',async()=>{
+  const f=await setup(),s=f.entities;
+  await s.Employee.update('cashier',{...accountant,full_name:'Accountant A'});
+  const options=await purchaseWorkspace(f.client,user,{compose:true,supplierId:'supplier'});
+  assert.deepEqual(options.permissions,{purchase:true,suppliers:false,receive:false,finance:false,pay:false,approve:false});
+  assert.ok(options.suppliers.some(supplier=>supplier.id==='supplier'));
+  const catalogue=await purchaseWorkspace(f.client,user,{catalogue:true,supplierId:'supplier'});
+  assert.ok(catalogue.products.some(product=>product.id===f.product.id));
+
+  const input={...f.body,order:{...f.body.order,requested_by_id:'someone-else',notes:'Issued form 143'}};
+  const before=(await s.PurchaseOrder.list()).length;
+  const {order}=await f.run(input);
+  const retry=await f.run(input);
+  assert.equal(retry.reused,true);
+  assert.equal(retry.order.id,order.id);
+  assert.equal(order.status,'approved');
+  assert.equal(order.purchase_confirmed_by,user.id);
+  assert.equal(order.approved_by,undefined);
+  assert.equal(order.requested_by_id,'cashier');
+  assert.equal(order.requested_by_name,'Accountant A');
+  assert.equal(order.requested_department_id,'materials');
+  assert.equal(order.notes,'Issued form 143');
+  assert.equal((await s.PurchaseOrder.list()).length,before+1);
+  const detail=await purchaseWorkspace(f.client,user,{orderId:order.id});
+  assert.equal(detail.order.id,order.id);
+  assert.deepEqual(detail.orderLines.map(line=>line.product_id),[f.product.id]);
+  assert.ok((await purchaseWorkspace(f.client,user,{section:'orders'})).orders.some(row=>row.id===order.id));
+  assert.equal((await s.AuditLog.list()).filter(log=>log.action==='confirm_supplier_order').length,1);
+  for(const entity of ['GoodsReceipt','Bill','Payment','JournalEntry','TreasuryTransaction'])assert.deepEqual(await s[entity].list(),[]);
+});
+
+test('order recording does not grant supplier management, approval, receiving, bills or payment access',async()=>{
+  const f=await setup(),s=f.entities,{order}=await f.run(f.body);
+  await s.Employee.update('cashier',accountant);
+  const other=await s.PurchaseOrder.create({status:'draft',requested_by_id:'another-employee',supplier_id:'supplier'});
+  const register=await purchaseWorkspace(f.client,user,{section:'orders'});
+  assert.ok(!register.orders.some(row=>row.id===other.id));
+  await assert.rejects(purchaseWorkspace(f.client,user,{orderId:other.id}),{status:403});
+  await assert.rejects(f.run({...f.body,orderId:other.id}),{status:403});
+  for(const section of ['suppliers','receiving','bills','payments']){
+    await assert.rejects(purchaseWorkspace(f.client,user,{section}),{status:403});
+  }
+  for(const action of ['supplierWorkspace','saveSupplier','confirmSupplierOrder','approveSupplierOrder','rejectSupplierOrder','receiveSupplierOrder','registerSupplierBill','recordSupplierBillVat']){
+    await assert.rejects(f.run({action,supplierId:'supplier',orderId:order.id}),{status:403});
+  }
+  await assert.rejects(cashierAction(f.client,user,{action:'recordPurchasePayment',orderId:order.id,amount:100,accountId:'till',date}),/restricted/i);
+  await assert.rejects(purchasePaymentDecision(f.client,user,{action:'approvePurchasePayment',paymentId:'payment'}),/restricted/i);
+  await s.Bill.create({supplier_id:'supplier',po_id:order.id,bill_number:'BILL-PRIVATE'});
+  await s.Payment.create({party_id:'supplier',po_id:order.id,payment_type:'supplier_payment',amount:100});
+  const detail=await purchaseWorkspace(f.client,user,{orderId:order.id});
+  for(const key of ['accounts','orderBills','orderPayments'])assert.deepEqual(detail[key] ?? [],[]);
 });
 
 test('purchase options use the selected supplier links and prices across the canonical paged register',async()=>{

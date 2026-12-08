@@ -85,7 +85,8 @@ export async function unsoldStockReturnAction(client,user,body){
       try{Object.assign(view,await returnState(svc,run));}catch(error){view.error=error.message;}
       runs.push(view);
     }
-    return {mode:receiving?'receive':'own',employee:pick(employee,'id full_name'),runs,requests:requests.filter(row=>!receiving||row.status==='pending').sort((a,b)=>b.requested_at.localeCompare(a.requested_at)).slice(0,200)};
+    const ordered=requests.sort((a,b)=>b.requested_at.localeCompare(a.requested_at));
+    return {mode:receiving?'receive':'own',employee:pick(employee,'id full_name'),runs,requests:receiving?ordered.filter(row=>row.status==='pending').slice(0,200):ordered};
   }
   if(body.action==='requestUnsoldReturn'){
     if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(body.requestKey||''))throw Error('Reopen the return form for a valid request reference.');

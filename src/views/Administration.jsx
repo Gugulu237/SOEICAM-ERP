@@ -1,10 +1,13 @@
 
 /* localized-interface */
-import { ui } from '@/lib/i18n';
+import { ui, uiMessage } from '@/lib/i18n';
 import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
 import React, { useState, useEffect } from "react";
 import { erp } from "@/api/erpClient";
 import { formatDateTime } from "@/lib/formatters";
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
+import {dateRangeQuery} from '@/lib/record-period-query';
+import {readAll} from '@/lib/field-pos';
 import PageHeader from "@/components/shared/PageHeader";
 import DataTable from "@/components/shared/DataTable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -16,10 +19,29 @@ import DepartmentDialog from "@/components/admin/DepartmentDialog";
 import CompanyProfileSettings from "@/components/admin/CompanyProfileSettings";
 import AuditSourceBadge from "@/components/shared/AuditSourceBadge";
 
+function AuditHistory({columns}) {
+  const [period,setPeriod]=useState({from:'',to:''});
+  const [result,setResult]=useState(null),[retry,setRetry]=useState(0);
+  useEffect(() => {
+    let active=true;
+    setResult(null);
+    const query=period.from || period.to ? {created_date:dateRangeQuery(period,{timestamp:true})} : {};
+    readAll(erp.entities.AuditLog,query,'-created_date')
+      .then(rows=>{if (active) setResult({rows,period});})
+      .catch(error=>{if (active) setResult({error:error.message,period});});
+    return ()=>{active=false;};
+  },[period,retry]);
+  return <div className="space-y-4">
+    <AccountingPeriodPicker {...period} allowOpen onChange={setPeriod}/>
+    {result?.period!==period ? <p role="status">{ui("Loading...")}</p> : result.error ?
+      <p role="alert">{uiMessage(result.error)} <Button variant="outline" onClick={()=>setRetry(n=>n+1)}>{ui("Retry")}</Button></p> :
+      <DataTable columns={columns} data={result.rows} searchFields={["user_name","module","action","description"]}/>}
+  </div>;
+}
+
 export default function Administration() {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
-  const [auditLogs, setAuditLogs] = useState([]);
   const [branches, setBranches] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [departments, setDepartments] = useState([]);
@@ -31,12 +53,10 @@ export default function Administration() {
 
   function loadData() {
     Promise.all([
-      erp.entities.AuditLog.list("-created_date", 100),
       erp.entities.Branch.filter({}),
       erp.entities.Warehouse.filter({}),
       erp.entities.Department.filter({}),
-    ]).then(([a, b, w, d]) => {
-      setAuditLogs(a);
+    ]).then(([b, w, d]) => {
       setBranches(b);
       setWarehouses(w);
       setDepartments(d);
@@ -122,7 +142,7 @@ export default function Administration() {
 
         <TabsContent value="audit" className="mt-4">
           <p className="mb-3 text-sm text-slate-600">{ui("Each audit entry identifies its recorded account and verification source.")}</p>
-          <DataTable columns={auditCols} data={auditLogs} searchFields={["user_name", "module", "action", "description"]} />
+          <AuditHistory columns={auditCols}/>
         </TabsContent>
       </Tabs>
 

@@ -7,7 +7,7 @@ import {purchasePermissions} from '../src/lib/purchase-workspace.js';
 const require=createRequire(import.meta.url);
 async function ui(){
   const output=await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Workspace,{PurchaseOrderDialog} from './src/components/purchases/PurchasesWorkspace.jsx';import SupplierWorkspace from './src/components/suppliers/SupplierWorkspace.jsx';export const render=(props,detail=false)=>renderToStaticMarkup(React.createElement(detail==='supplier'?SupplierWorkspace:detail?PurchaseOrderDialog:Workspace,props));`,resolveDir:process.cwd(),loader:'jsx'},bundle:true,format:'cjs',platform:'node',write:false,plugins:[{name:'purchase-ui',setup(b){
-    b.onResolve({filter:/^react$/},args=>/(?:PurchasesWorkspace|SupplierWorkspace|DataTable)\.jsx$/.test(args.importer)?{path:'hooks',namespace:'fixture'}:undefined);
+    b.onResolve({filter:/^react$/},args=>/(?:PurchasesWorkspace|SupplierWorkspace|SupplierDialogs|DataTable)\.jsx$/.test(args.importer)?{path:'hooks',namespace:'fixture'}:undefined);
     b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`import React from ${JSON.stringify(require.resolve('react'))};export default {...React,createElement:(tag,props,...children)=>{globalThis.__purchaseUI.capture(tag,props,children);return React.createElement(tag,props,...children);}};export const useMemo=fn=>fn();export const useState=v=>globalThis.__purchaseUI.state('purchase',v);export const useRef=v=>globalThis.__purchaseUI.ref('purchase',v);export const useEffect=(fn,deps)=>globalThis.__purchaseUI.effect('purchase',fn,deps);export function useCallback(fn,deps){const slot=globalThis.__purchaseUI.ref('purchase',null);if(!slot.current || deps.some((v,i)=>!Object.is(v,slot.current.deps[i])))slot.current={fn,deps};return slot.current.fn;}`,resolveDir:process.cwd()}));
     const mocks={
       'next/dynamic':`import React from 'react';export default function dynamic(){return function Lazy(){globalThis.__purchaseUI.suppliersMounted=true;return React.createElement('p',null,'Supplier management loaded');};}`,
@@ -86,7 +86,7 @@ test('cashier purchase links show an access error without fetching any purchase 
   const render=await ui(),r=runtime('cashier');globalThis.__purchaseUI=r;r.query='section=payments';const calls=[];
   r.request=async body=>{calls.push(body);return {};};
   const draw=()=>{r.beforeRender();return render();};
-  try{assert.match(draw(),/Purchases are reserved for administrators/);await r.flush();assert.deepEqual(calls,[]);assert.equal(r.suppliersMounted,undefined);}finally{r.cleanup();delete globalThis.__purchaseUI;}
+  try{assert.match(draw(),/role="alert"/);await r.flush();assert.deepEqual(calls,[]);assert.equal(r.suppliersMounted,undefined);}finally{r.cleanup();delete globalThis.__purchaseUI;}
 });
 
 test('an administrator can confirm an existing order and retry a failed confirmation',async()=>{
@@ -150,11 +150,57 @@ test('purchase landing opens four separate destinations without fetching registe
   }finally{r.cleanup();delete globalThis.__purchaseUI;}
 });
 
-test('a direct purchase order link cannot load records for warehouse staff',async()=>{
+test('a direct purchase order link cannot load records for a custom role using the accountant template',async()=>{
   const render=await ui(),r=runtime('warehouse_manager'),calls=[];globalThis.__purchaseUI=r;r.query='order=order-a';
+  r.session.employee={id:'employee',role:'supply_chain_manager',assigned_role:'supply_chain_manager',access_template:'warehouse_manager',status:'active'};
   r.request=async body=>{calls.push(body);return {};};
-  try{r.beforeRender();assert.match(render(),/Purchases are reserved for administrators/);await r.flush();assert.deepEqual(calls,[]);}
+  try{r.beforeRender();assert.match(render(),/role="alert"/);await r.flush();assert.deepEqual(calls,[]);}
   finally{r.cleanup();delete globalThis.__purchaseUI;}
+});
+
+test('accountants can record a purchase order directly on desktop and phone',async()=>{
+  const render=await ui();
+  for(const phone of [false,true]){
+    const r=runtime('warehouse_manager'),calls=[];
+    const employee={id:'accountant',role:'warehouse_manager',assigned_role:'warehouse_manager',access_template:'warehouse_manager',status:'active'};
+    const product={id:'cups',name:'Cups',unit:'ea',inventory_type:'packaging',is_active:true};
+    const supplier={id:'supplier-a',name:'Dairy supplier',is_active:true,supplier_items:[{product_id:product.id,unit_price:25}]};
+    Object.assign(r.session,{employee,principalRole:'warehouse_manager',allowedModules:['purchases']});
+    r.phone=phone;r.query='section=orders';globalThis.__purchaseUI=r;
+    r.request=async body=>{
+      calls.push(body);
+      if(body.action==='saveSupplierOrder')return {order:{id:'recorded',status:'approved'}};
+      return {permissions:purchasePermissions('warehouse_manager',employee),orders:[order],suppliers:[supplier],supplier:body.supplierId===supplier.id?supplier:undefined,warehouses:[],products:[product]};
+    };
+    const draw=()=>{r.beforeRender();return render();};
+    try{
+      draw();await r.flush();
+      const register=draw();
+      assert.match(register,/PO-TEST-01/);
+      assert.doesNotMatch(register,/Review existing order|Receive goods|Pay supplier bill|Record cash payment/i);
+      r.buttons.find(button=>button.label==='New purchase order').onClick();
+      assert.equal(new URLSearchParams(r.query).get('compose'),'order');
+      draw();await r.flush();
+      const chooseSupplier=draw();
+      assert.match(chooseSupplier,/Choose a supplier/);
+      assert.doesNotMatch(chooseSupplier,/Manage \/ add suppliers/);
+      assert.ok(calls.some(body=>body.action==='purchasesWorkspace'&&body.compose===true));
+      r.controls.find(control=>control['aria-label']==='Purchase supplier').onChange({target:{value:supplier.id}});
+      draw();await r.flush();
+      assert.doesNotMatch(draw(),/Manage supplier catalogues/);
+      r.buttons.find(button=>button['aria-label']==='Add Cups').onClick();
+      draw();
+      const save=r.buttons.find(button=>button.label==='Save purchase order');
+      assert.equal(save.disabled,false);
+      await save.onClick();
+      const [saved]=calls.filter(body=>body.action==='saveSupplierOrder');
+      assert.equal(saved.status,'confirmed');
+      assert.equal(saved.order.supplier_id,supplier.id);
+      assert.equal(saved.order.lines[0].product_id,product.id);
+      assert.equal(new URLSearchParams(r.query).get('order'),'recorded');
+      assert.equal(r.suppliersMounted,undefined);
+    }finally{r.cleanup();delete globalThis.__purchaseUI;}
+  }
 });
 
 test('goods receiving remains reachable from purchase orders and shows only orders awaiting delivery',async()=>{
@@ -178,5 +224,27 @@ test('supplier profiles have a list return and a compact report selector without
     assert.equal((html.match(/data-page-back=/g)||[]).length,1);assert.equal(r.buttons.filter(b=>b['data-page-back']!==undefined)[0]['aria-label'],'Back to suppliers');
     const selector=r.controls.find(c=>c['aria-label']==='Supplier details');assert.equal(selector.value,'overview');selector.onChange({target:{value:'items'}});draw();assert.equal(new URLSearchParams(r.query).get('supplier_tab'),'items');assert.equal(calls.filter(c=>c.action!=='supplierWorkspace').length,0);
     r.buttons.find(b=>b["aria-label"]==='Back to suppliers').onClick();assert.equal(r.query,'section=suppliers');draw();await r.flush();html=draw();assert.doesNotMatch(html,/Supplier details/);
+  }finally{r.cleanup();delete globalThis.__purchaseUI;}
+});
+
+test('bill periods use bill dates while an out-of-period payment request still prevents duplicate payment',async()=>{
+  const render=await ui(),r=runtime();
+  globalThis.__purchaseUI=r;r.query='section=bills';
+  const february={id:'feb',bill_number:'BILL-FEB',supplier_name:'Test supplier',po_id:'po-feb',bill_date:'2024-02-29',due_date:'2024-03-15',balance:200,total:200,status:'open'};
+  const march={...february,id:'mar',bill_number:'BILL-MAR',po_id:'po-mar',bill_date:'2024-03-01',balance:500,total:500};
+  r.request=async()=>({permissions:purchasePermissions('admin'),orders:[],bills:[february,march],payments:[{id:'request',po_id:'po-feb',payment_date:'2024-03-01',status:'approved'}],date:'2024-03-02'});
+  const capture=r.capture.bind(r);let setPeriod;
+  r.capture=(tag,props,children)=>{
+    if(props?.allowOpen && typeof props?.onChange==='function')setPeriod=props.onChange;
+    capture(tag,props,children);
+  };
+  const draw=()=>{r.beforeRender();return render();};
+  try{
+    draw();await r.flush();assert.match(draw(),/BILL-MAR/);
+    setPeriod({from:'2024-02-01',to:'2024-02-29'});
+    const html=draw();assert.match(html,/BILL-FEB/);assert.doesNotMatch(html,/BILL-MAR/);
+    assert.match(html,/1 registered bills/);
+    assert.equal(r.buttons.find(button=>button.label==='Request payment').disabled,true);
+    setPeriod({from:'',to:''});assert.match(draw(),/BILL-MAR/);
   }finally{r.cleanup();delete globalThis.__purchaseUI;}
 });

@@ -76,7 +76,10 @@ export async function outletAction(base44, user, body) {
   }
   if (body.action === 'outletReports') {
     const { from, to } = periodDates(body.from, body.to);
-    const query = { visit_date: { $gte: from, $lte: to }, ...(role === 'hotesse' ? { employee_id: employee.id } : {}) };
+    const ownReports = role === 'hotesse' || principalRole(user,employee) === 'hotesse';
+    const employeeId = ownReports ? employee.id : body.employeeId;
+    if (employeeId !== undefined && (typeof employeeId !== 'string' || !employeeId || employeeId.length > 256)) throw Error('Choose a valid employee');
+    const query = {visit_date:{$gte:from,$lte:to}, ...(employeeId && {employee_id:employeeId})};
     return { reports: await readRecords(svc.entities.OutletVisit, query) };
   }
   if (role !== 'admin') throw new Error('Only the General Manager can manage outlet reporting');

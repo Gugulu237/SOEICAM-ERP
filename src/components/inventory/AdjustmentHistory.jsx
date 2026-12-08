@@ -1,4 +1,5 @@
 import React, {useEffect, useState} from 'react';
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
 import {invokeFieldOps} from '@/lib/field-ops';
 import {ui, uiMessage} from '@/lib/i18n';
 import {useLocaleRender} from '@/lib/localization';
@@ -11,13 +12,14 @@ import {ClipboardCheck, RefreshCw} from 'lucide-react';
 
 export default function AdjustmentHistory({onAdjust, refreshKey=0}) {
   useLocaleRender();
+  const [period,setPeriod]=useState({from:'',to:''});
   const [page,setPage]=useState(1),[reload,setReload]=useState(0),[data,setData]=useState(null);
   const [loading,setLoading]=useState(true),[error,setError]=useState(''),[selected,setSelected]=useState(''),[detail,setDetail]=useState(null),[detailError,setDetailError]=useState('');
   useEffect(()=>{
     let active=true;setLoading(true);setError('');setData(null);
-    invokeFieldOps({action:'warehouseAdjustmentHistory',page}).then(({data:next})=>{if(next.error)throw Error(next.error);if(active)setData(next);}).catch(e=>{if(active)setError(e.message);}).finally(()=>{if(active)setLoading(false);});
+    invokeFieldOps({action:'warehouseAdjustmentHistory',page,...period}).then(({data:next})=>{if(next.error)throw Error(next.error);if(active)setData(next);}).catch(e=>{if(active)setError(e.message);}).finally(()=>{if(active)setLoading(false);});
     return()=>{active=false;};
-  },[page,reload,refreshKey]);
+  },[page,reload,refreshKey,period]);
   useEffect(()=>{
     if(!selected)return;
     let active=true;setDetail(null);setDetailError('');
@@ -28,6 +30,7 @@ export default function AdjustmentHistory({onAdjust, refreshKey=0}) {
   return <div className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">{onAdjust&&<Button onClick={onAdjust}><ClipboardCheck size={17} className="mr-2"/>{ui('Record physical count')}</Button>}<Button variant="outline" disabled={loading} onClick={()=>setReload(n=>n+1)}><RefreshCw size={16} className="mr-2"/>{ui('Refresh')}</Button></div>
     <p className="text-sm text-slate-600">{ui('Record counted quantities by location and lot. Every posted difference keeps its count reference, responsible staff, stock movement and accounting entry.')}</p>
+    <AccountingPeriodPicker {...period} allowOpen onChange={range=>{setPeriod(range);setPage(1);}}/>
     {error&&<p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{uiMessage(error)}</p>}
     {loading?<p role="status">{ui('Loading adjustments...')}</p>:<div className="space-y-2">{data?.adjustments.map(row=><button type="button" key={row.id} onClick={()=>setSelected(row.id)} className="flex w-full min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-4 text-left hover:border-primary"><span className="min-w-0"><strong className="block break-words text-sm">{row.reference}</strong><span className="text-xs text-slate-500">{formatDate(row.date)} · {row.warehouse_name}</span><span className="block text-xs text-slate-500">{row.recorded_by} · {ui('{0} counted lots',row.line_count)}</span></span><span className="text-right"><strong className="block text-sm">{formatXAF(row.value_difference)}</strong><span className="text-xs text-slate-500">{row.journal_number||ui('No value change')}</span></span></button>)}{data&&!data.adjustments.length&&<p className="rounded-xl border bg-white p-5 text-sm text-slate-500">{ui('No posted quantity adjustments.')}</p>}</div>}
     <div className="flex items-center justify-end gap-3"><Button variant="outline" disabled={loading||page===1} onClick={()=>setPage(p=>p-1)}>{ui('Previous')}</Button><span className="text-xs">{ui('Page {0}',page)}</span><Button variant="outline" disabled={loading||!data?.has_more} onClick={()=>setPage(p=>p+1)}>{ui('Next')}</Button></div>

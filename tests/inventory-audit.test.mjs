@@ -78,6 +78,9 @@ test('real route posts independent-approved counts once with balanced GL, preser
     const detail = await env.ok({ action: 'inventoryAuditDetail', auditId: a.id }); assert.equal(detail.history.length, 5); assert.deepEqual(detail.history.map(h => h.revision), [1, 2, 3, 4, 5]);
     const workspace = await env.ok({ action: 'inventoryAuditWorkspace' }); assert.equal(workspace.total, 1); assert.equal(workspace.audits[0].status, 'posted'); assert.equal(workspace.audits[0].rows, undefined);
     const movements = await env.ok({ action: 'inventoryAuditMovements', balanceId: 'lot1' }); assert.equal(movements.total, 1); assert.equal(movements.rows[0].document_id, a.id);
+    const onDay=await env.ok({action:'inventoryAuditMovements',balanceId:'lot1',from:a.count_date,to:a.count_date});
+    assert.deepEqual(onDay.rows,movements.rows);
+    assert.equal((await env.ok({action:'inventoryAuditMovements',balanceId:'lot1',to:'2000-01-01'})).total,0);
     const admin = { user: { id: 'gm', role: 'admin' }, role: 'admin', employee: null };
     for (const [op, args] of [['create', [{ journal_id: a.journal_id, account_id: 'loss', debit: 1 }]], ['update', [lines[0].id, { debit: 999 }]], ['delete', [lines[0].id]], ['updateMany', [{ journal_id: a.journal_id }, { credit: 999 }]]]) await assert.rejects(storeModule.entityOperation(admin, 'JournalLine', op, args), /immutable/);
     const draft = await e.JournalEntry.create({ journal_number: 'DRAFT-1', description: 'Unrelated draft journal', entry_date: businessDate(), status: 'draft' });
@@ -260,6 +263,11 @@ test('count history export uses the same saved scope without scanning stock or t
     assert.deepEqual(exported.audits,normal.audits);assert.equal(exported.total,1);assert.equal(exported.audits[0].id,a.id);assert.equal(exported.rows,undefined);
     assert.ok(reads.some(sql=>/FROM\s+public\."audit_log"/i.test(sql)));
     assert.ok(!reads.some(sql=>/FROM\s+public\."(?:product|stock_balance|warehouse)"/i.test(sql)));
+    await env.db.query("UPDATE public.audit_log SET created_date=$1 WHERE action='inventoryAuditStart' AND entity_id=$2",['2026-11-30T23:00:00.000Z',a.id]);
+    const november=await env.ok({action:'inventoryAuditWorkspace',historyOnly:true,to:'2026-11-30'});
+    assert.equal(november.total,0);
+    const december=await env.ok({action:'inventoryAuditWorkspace',historyOnly:true,from:'2026-12-01',to:'2026-12-01'});
+    assert.deepEqual(december.audits.map(audit=>audit.id),[a.id]);
     env.actAs('blocked','warehouse_manager');assert.equal((await env.call({action:'inventoryAuditWorkspace',historyOnly:true})).status,400);
   }finally{await env.close();}
 });

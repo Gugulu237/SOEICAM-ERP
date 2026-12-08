@@ -37,6 +37,11 @@ test('daily endpoint scopes sales and driver runs to the authenticated Commercia
   assert.equal(data.runBalances[0].quantity, 10); assert.equal(data.runProducts[0].id, 'product-a');
   assert.equal(data.runs[0].can_supply, true);
   assert.equal(data.runs[0].driver_id, driver.id);
+  const period=await commercialAction(client,user,{action:'commercialDailySupplies',from:'2000-01-01',to:date});
+  assert.deepEqual(period.sales.map(row=>row.id).sort(),['old','sale']);
+  assert.deepEqual(period.runs,[]);
+  assert.equal(period.from,'2000-01-01');
+  assert.equal(period.to,date);
   await assert.rejects(commercialAction(client, user, { action: 'commercialDailySupplies', date: '2026-02-30' }), /valid start/);
 });
 

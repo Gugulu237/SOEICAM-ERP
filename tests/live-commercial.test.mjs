@@ -6,6 +6,22 @@ import { employeeWorkspaceAction } from '../src/server/domain/employee-workspace
 import { fixture, staff, user } from './helpers/commercial-supply.mjs';
 import { driverRunStock } from '../src/lib/driver-stock.js';
 
+test('driver history reads older closed runs for the selected employee and keeps active work available', async () => {
+  const {client,tables} = fixture();
+  const driver = tables.Employee[1];
+  client.entities.Employee.filter = async () => [driver];
+  for (const [id,day,driverId] of [['earlier','2019-05-31',driver.id],['first','2019-06-01',driver.id],
+    ['last','2019-06-30',driver.id],['other','2019-06-20','another-driver']]) {
+    tables.Dispatch.push({...tables.Dispatch[0],id,dispatch_date:day,driver_id:driverId,status:'completed'});
+  }
+  const request = historyPeriod => employeeWorkspaceAction(client,{id:'driver-login',role:'user'},
+    {action:'employeeDashboard',mode:'driver',historyPeriod});
+  assert.deepEqual((await request()).dispatches.map(row=>row.id),['run-a']);
+  const result = await request({from:'2019-06-01',to:'2019-06-30'});
+  assert.deepEqual(result.dispatches.map(row=>row.id).sort(),['first','last','run-a']);
+  await assert.rejects(request({from:'2019-06-01',to:'2018-01-01'}),/valid date range/);
+});
+
 test('live Commercial identity is fixed to the signed-in employee for agents', () => {
   const employee = { id: 'own-agent', status: 'active' };
   assert.equal(commercialWorkspaceSubject('commercial', employee, 'someone-else'), 'own-agent');

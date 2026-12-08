@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { finishedProduct, validateCustodyLines, registrationData, commercialReport, reportScope, periodDates } from '../src/server/domain/commercial-rules.js';
-import { readRecords, commercialAction } from '../src/server/domain/commercial-workspace.js';
+import { readRecords, commercialAction, customerAcquisitions } from '../src/server/domain/commercial-workspace.js';
+import {fixture} from './helpers/cashier.mjs';
 import { hasCustomerLocation, customerMapUrl } from '../src/lib/customer-location.js';
 import { productBackdropMask, productMaskSvg } from '../src/lib/product-photo-mask.js';
 
@@ -62,6 +63,19 @@ test('reports count approved supplies only and separate acquisition credit, date
   assert.equal(report.agents[1].registered, 0); assert.equal(report.agents[1].net, 500); assert.equal(report.agents[1].total, 596.25);
   assert.equal(report.agents[1].customers_supplied, 1); assert.equal(report.supplies.length, 1);
   assert.deepEqual(report.supplies[0].products.map((p) => [p.unit, p.quantity]), [['bottle', 5], ['box', 1]]);
+});
+
+test('historical acquisitions without a sale follow the Cameroon registration date and agent scope', async () => {
+  const {entities} = await fixture();
+  const customer = {acquired_by_id:'agent', business_name:'Historical customer'};
+  const match = await entities.Customer.create({...customer, registered_at:'2026-11-30T23:10:00Z'});
+  await entities.Customer.create({...customer, registered_at:'2026-12-01T23:10:00Z'});
+  await entities.Customer.create({...customer, acquired_by_id:'other', registered_at:'2026-12-01T08:00:00Z'});
+  await entities.Customer.create({...customer, acquisition_date:'2026-11-30', registered_at:'2026-12-01T08:00:00Z'});
+  const period = {from:'2026-12-01', to:'2026-12-01'};
+  const customers = await customerAcquisitions(entities.Customer, period, 'agent');
+  const report = commercialReport({...period, agents:[], customers, sales:[], lines:[]});
+  assert.deepEqual(report.registrations.map(row => [row.id,row.acquisition_date]), [[match.id,'2026-12-01']]);
 });
 
 test('backend pagination reads beyond the first page and rejects repeated results', async () => {

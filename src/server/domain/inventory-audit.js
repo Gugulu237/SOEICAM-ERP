@@ -5,6 +5,7 @@ import { requireFinishedStorage } from '../../lib/finished-product-storage.js';
 import { createHash } from 'node:crypto';
 import { requireStaff, postJournal } from './field-ops.js';
 import { readRecords } from './commercial-workspace.js';
+import {dateRangeQuery} from '../../lib/record-period-query.js';
 import { stockUnit } from '../../lib/item-units.js';
 import { businessDate } from '../../lib/business-date.js';
 import { MANAGED_WAREHOUSE_TYPES } from '../../lib/warehouse-workspace.js';
@@ -137,7 +138,9 @@ export async function inventoryAuditAction(client, user, body) {
     const page = Number(body.page || 1);
     if (!Number.isSafeInteger(page) || page < 1) throw Error('Choose a valid history page');
     const historyOnly = body.historyOnly === true;
-    const [c, balances, starts] = await Promise.all([historyOnly ? null : catalogue(s), historyOnly ? [] : readRecords(s.StockBalance), s.AuditLog.filter({ ...eventQuery, action: 'inventoryAuditStart' }, { sort: '-created_date,-id', limit: 20, skip: (page - 1) * 20 })]);
+    const openingDates=dateRangeQuery(body,{timestamp:true});
+    const startsQuery={...eventQuery,action:'inventoryAuditStart',...(Object.keys(openingDates).length&&{created_date:openingDates})};
+    const [c, balances, starts] = await Promise.all([historyOnly ? null : catalogue(s), historyOnly ? [] : readRecords(s.StockBalance), s.AuditLog.filter(startsQuery, { sort: '-created_date,-id', limit: 20, skip: (page - 1) * 20 })]);
     const ids = starts.items.map(r => r.entity_id), history = ids.length ? await readRecords(s.AuditLog, { ...eventQuery, entity_id: { $in: ids } }) : [];
     const audits = ids.map(id => current(history.filter(h => h.entity_id === id))).filter(Boolean).map(a => { const { rows: omitted, ...summary } = a; return summary; });
     // Exporting count history must not reload all stock and the item catalogue on every page.
@@ -154,7 +157,8 @@ export async function inventoryAuditAction(client, user, body) {
     if (!Number.isSafeInteger(page) || page < 1) throw Error('Choose a valid movement history page');
     const balance = await s.StockBalance.get(body.balanceId);
     if (!balance) throw Error('Stock lot not found');
-    const result = await s.StockMovement.filter({ product_id: balance.product_id, lot_number: balance.lot_number || '', $or: [{ source_warehouse_id: balance.warehouse_id }, { destination_warehouse_id: balance.warehouse_id }] }, { sort: '-movement_date,-created_date,-id', limit: 50, skip: (page - 1) * 50 });
+    const movementDates=dateRangeQuery(body);
+    const result = await s.StockMovement.filter({ product_id: balance.product_id, lot_number: balance.lot_number || '', ...(Object.keys(movementDates).length&&{movement_date:movementDates}), $or: [{ source_warehouse_id: balance.warehouse_id }, { destination_warehouse_id: balance.warehouse_id }] }, { sort: '-movement_date,-created_date,-id', limit: 50, skip: (page - 1) * 50 });
     return { rows: result.items.map(r => view(r, 'id movement_date movement_type quantity unit_cost total_value source_warehouse_id destination_warehouse_id lot_number document_type document_id journal_id reason status')), total: result.total, has_more: result.has_more };
   }
   if (body.action === 'inventoryAuditDetail') {

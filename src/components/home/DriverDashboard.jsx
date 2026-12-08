@@ -1,6 +1,9 @@
 
 /* localized-interface */
 import { ui } from '@/lib/i18n';
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
+import {isInDateRange} from '@/lib/accounting-period';
+import {businessDate} from '@/lib/business-date';
 import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
 import { MobileDashboardIdentity, useDashboardIdentity } from './DashboardIdentity';
 import DashboardTaskGrid from '@/components/shared/DashboardTaskGrid';
@@ -27,7 +30,7 @@ const formatQuantity = value => value == null ? '-' : new Intl.NumberFormat('en-
 
 const statusLabel = (status) => ({ approved: ui("Awaiting warehouse loading"), loaded: ui("Ready to depart"), in_transit: ui("On the road"), returned: ui("Returned to warehouse"), completed: 'Closed', cancelled: 'Cancelled' }[status] || status);
 
-export default function DriverDashboard({ data, preview = false, loading = false, onRefresh, activeTab, onTabChange, onBackToMenu, managing=false }) {
+export default function DriverDashboard({ data, preview = false, loading = false, onRefresh, activeTab, onTabChange, onBackToMenu, managing=false, historyPeriod, onHistoryPeriodChange }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
   const { centralHero } = useDashboardIdentity();
   const auth = useCurrentUser();
@@ -49,7 +52,12 @@ export default function DriverDashboard({ data, preview = false, loading = false
   const runs = data?.dispatches || [], activities = data?.activities || [], stops = data?.stops || [];
   const returned = (id) => activities.some((a) => a.dispatch_id === id && a.type === 'trip_returned');
   const activeRuns = runs.filter((r) => ['approved', 'loaded', 'in_transit'].includes(r.status) && !returned(r.id));
-  const history = runs.filter((r) => !activeRuns.includes(r));
+  const today = data?.date || businessDate();
+  const history = runs.filter(r => !activeRuns.includes(r) && (!historyPeriod || isInDateRange(r.dispatch_date,historyPeriod)));
+  function chooseRuns(nextTab) {
+    setTab(nextTab);
+    onHistoryPeriodChange?.(nextTab === 'period' ? {from:today.slice(0,8)+'01',to:today} : null);
+  }
   const current = runs.find((r) => r.id === selected);
   const stock = driverRunStock(data || {}, current);
   const currentActivities = activities.filter((a) => a.dispatch_id === selected);
@@ -71,10 +79,11 @@ export default function DriverDashboard({ data, preview = false, loading = false
   return <div className="min-w-0 space-y-5">
     {heading}
     {!current&&<div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{[[ui("Active runs"), activeRuns.length], [ui("Stops to follow up"), pending.length], [ui("Complete deliveries reported today"), doneToday], [ui("Runs back for reconciliation"), runs.filter((r) => returned(r.id) && !['completed', 'cancelled'].includes(r.status)).length]].map(([label, value]) => <div key={label} className="rounded-2xl border bg-white p-4 sm:p-5"><p className="text-xs text-slate-500">{label}</p><p className="mt-2 text-2xl font-bold text-slate-900">{ready ? value : '—'}</p></div>)}</div>}
-    {!current ? <section><div className="mb-4 flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">{ui("My runs")}</h2><div className="flex gap-1"><Button variant={tab === 'active' ? 'default' : 'outline'} onClick={() => setTab('active')}>{ui("Active")}</Button><Button variant={tab === 'history' ? 'default' : 'outline'} onClick={() => setTab('history')}>{ui("Recent history")}</Button></div></div>
+    {!current ? <section><div className="mb-4 flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">{ui("My runs")}</h2><div className="flex flex-wrap gap-1"><Button variant={tab === 'active' ? 'default' : 'outline'} onClick={() => chooseRuns('active')}>{ui("Active")}</Button><Button variant={tab === 'history' ? 'default' : 'outline'} onClick={() => chooseRuns('history')}>{ui("Recent history")}</Button>{onHistoryPeriodChange && <Button variant={tab === 'period' ? 'default' : 'outline'} onClick={() => chooseRuns('period')}>{ui('Reporting period')}</Button>}</div></div>
+      {tab === 'period' && historyPeriod && <AccountingPeriodPicker {...historyPeriod} className="mb-4" maxDate={today} onChange={onHistoryPeriodChange}/>}
       <div className="grid gap-4 lg:grid-cols-2">{!(tab === 'active' ? activeRuns : history).length && <div className="rounded-2xl border border-dashed bg-white p-8 text-center lg:col-span-2"><Truck size={34} className="mx-auto mb-3 text-slate-400" /><h3 className="font-semibold">{ready ? ui("No runs in this view") : ui("Your assigned runs will appear here")}</h3><p className="mt-2 text-sm text-slate-500">{ui("Dispatch assigns your vehicle, route and customer orders before departure.")}</p></div>}
-        {[...(tab === 'active' ? activeRuns : history)].sort((a, b) => (a.dispatch_date || '').localeCompare(b.dispatch_date || '')).map((r) => <button key={r.id} onClick={() => { setSelected(r.id); setSearch(''); }} className="rounded-2xl border bg-white p-5 text-left transition hover:border-blue-400 hover:shadow-sm"><div className="flex flex-wrap items-start justify-between gap-2"><span className="rounded-xl bg-blue-50 p-3 text-blue-700"><Truck size={23} /></span><span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium">{returned(r.id) && !['completed', 'cancelled'].includes(r.status) ? ui("Back at base · reconciliation pending") : statusLabel(r.status)}</span></div><h3 className="mt-4 text-lg font-semibold">{r.route_name || ui("Assigned delivery run")}</h3><p className="mt-1 text-sm text-slate-500">{r.vehicle_name} · {r.dispatch_number}</p><div className="mt-5 flex justify-between border-t pt-3 text-xs text-slate-500"><span>{r.dispatch_date}</span><span>{stops.filter((s) => s.dispatch_id === r.id).length}{ui(" customer orders →")}</span></div></button>)}
-      </div><p className="mt-3 text-xs text-slate-500">{ui("History includes recently closed runs from the last 30 days and runs still awaiting reconciliation.")}</p>
+        {[...(tab === 'active' ? activeRuns : history)].sort((a, b) => (tab === 'active' ? 1 : -1) * (a.dispatch_date || '').localeCompare(b.dispatch_date || '')).map((r) => <button key={r.id} onClick={() => { setSelected(r.id); setSearch(''); }} className="rounded-2xl border bg-white p-5 text-left transition hover:border-blue-400 hover:shadow-sm"><div className="flex flex-wrap items-start justify-between gap-2"><span className="rounded-xl bg-blue-50 p-3 text-blue-700"><Truck size={23} /></span><span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium">{returned(r.id) && !['completed', 'cancelled'].includes(r.status) ? ui("Back at base · reconciliation pending") : statusLabel(r.status)}</span></div><h3 className="mt-4 text-lg font-semibold">{r.route_name || ui("Assigned delivery run")}</h3><p className="mt-1 text-sm text-slate-500">{r.vehicle_name} · {r.dispatch_number}</p><div className="mt-5 flex justify-between border-t pt-3 text-xs text-slate-500"><span>{r.dispatch_date}</span><span>{stops.filter((s) => s.dispatch_id === r.id).length}{ui(" customer orders →")}</span></div></button>)}
+      </div>{tab === 'history' && <p className="mt-3 text-xs text-slate-500">{ui("History includes recently closed runs from the last 30 days and runs still awaiting reconciliation.")}</p>}
     </section> : <section className="space-y-5">
       <div className="rounded-2xl border bg-white p-5"><div className="flex flex-wrap justify-between gap-4"><div><h2 className="text-xl font-bold">{current.route_name || current.dispatch_number}</h2><p className="mt-1 text-sm text-slate-500">{current.vehicle_name} · {current.dispatch_number} · {current.dispatch_date}</p></div><span className="h-fit rounded-full bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800">{returned(current.id) ? ui("Return reported to dispatch") : statusLabel(current.status)}</span></div>
         <div className="mt-4 flex items-start gap-2 rounded-xl bg-slate-50 p-3 text-sm"><Users size={18} className="mt-0.5 shrink-0 text-blue-600" /><div><p className="font-medium">{ui("Commercial agent: ")}{current.salesperson_name || ui("Not paired yet")}</p><p className="mt-1 text-xs leading-5 text-slate-500">{ui("Your agent records the customer, cash or credit terms, exact supplied quantities and receipt photo. Delivery outcome reports below are for coordination.")}</p></div></div>

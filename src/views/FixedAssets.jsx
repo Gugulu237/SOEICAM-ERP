@@ -18,6 +18,8 @@ import { useNavigate } from "@/lib/router";
 import { formatXAF, formatDate } from "@/lib/formatters";
 import { round2 } from "@/lib/posting";
 import { monthlyDepreciation } from "@/lib/assets";
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
+import {isInDateRange} from '@/lib/accounting-period';
 import PageHeader from "@/components/shared/PageHeader";
 import KPICard from "@/components/shared/KPICard";
 import DataTable from "@/components/shared/DataTable";
@@ -39,6 +41,8 @@ export default function FixedAssets() {
   const navigate = useNavigate();
   const phone=usePhoneLayout();
   const { isAdmin, isCashier, allowedModules } = useCurrentUser();
+  const [depreciationPeriod,setDepreciationPeriod]=useState({from:'',to:''});
+  const [transferPeriod,setTransferPeriod]=useState({from:'',to:''});
   const [assets, setAssets] = useState([]);
   const [depreciation,setDepreciation]=useState(null);
   const [entries, setEntries] = useState([]);
@@ -95,7 +99,8 @@ export default function FixedAssets() {
   ];
 
   const historyContent=(<>
-          <DataTable exportTitle="Depreciation register" exportDisabled={!!error || loading} columns={entryCols} data={entries} searchFields={["asset_number", "asset_name", "period_label"]} />
+          <AccountingPeriodPicker {...depreciationPeriod} allowOpen onChange={setDepreciationPeriod} className="mb-4"/>
+          <DataTable exportPeriod={depreciationPeriod} exportTitle="Depreciation register" exportDisabled={!!error || loading} columns={entryCols} data={entries.filter(row=>isInDateRange(row.depreciation_date,depreciationPeriod))} searchFields={["asset_number", "asset_name", "period_label"]} />
         </>);
   const fundingContent=(<>
           <p className="rounded-lg bg-blue-50 p-4 text-sm text-blue-900">{ui("Depreciation is an expense with no cash payment. Each new charge creates a replacement-funding target. Record actual transfers into a separate reserve treasury account below. These targets are internal savings commitments, not supplier payables. Historical charges without a target remain unchanged.")}</p>
@@ -108,7 +113,8 @@ export default function FixedAssets() {
           ]} />
           <h3 className="font-semibold">{ui("Transfer history")}</h3>
           <p className="text-xs text-slate-500">{ui("Transferred totals show recorded contributions, not the reserve account's current balance after other movements. Current balances remain in Treasury.")}</p>
-          <DataTable exportTitle="Asset replacement transfers" exportDisabled={!!error || loading} data={transfers} searchFields={["description","reference","treasury_account_name","counterparty_account_name"]} columns={[{key:'transaction_date',label:'Date',render:formatDate},{key:'description',label:'Asset / period'},{key:'treasury_account_name',label:'From'},{key:'counterparty_account_name',label:'Reserve account'},{key:'amount',label:'Amount',render:formatXAF},{key:'reference',label:'Reference'},{key:'journal_id',label:'Journal'}]} />
+          <AccountingPeriodPicker {...transferPeriod} allowOpen onChange={setTransferPeriod}/>
+          <DataTable exportPeriod={transferPeriod} exportTitle="Asset replacement transfers" exportDisabled={!!error || loading} data={transfers.filter(row=>isInDateRange(row.transaction_date,transferPeriod))} searchFields={["description","reference","treasury_account_name","counterparty_account_name"]} columns={[{key:'transaction_date',label:'Date',render:formatDate},{key:'description',label:'Asset / period'},{key:'treasury_account_name',label:'From'},{key:'counterparty_account_name',label:'Reserve account'},{key:'amount',label:'Amount',render:formatXAF},{key:'reference',label:'Reference'},{key:'journal_id',label:'Journal'}]} />
         </>);
   const dialogs=(<>      {dialog === "asset" && <AssetDialog onClose={() => setDialog(null)} onDone={() => { setDialog(null); load(); }} />}
       {dialog === "depreciation" && <DepreciationRunDialog assets={assets} accounts={accounts} reconciliation={reconciliation} onPlanSaved={load} onClose={() => setDialog(null)} onDone={() => { setDialog(null); load(); }} />}

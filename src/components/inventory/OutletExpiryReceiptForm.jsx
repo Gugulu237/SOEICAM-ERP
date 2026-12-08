@@ -229,7 +229,7 @@ export default function OutletExpiryReceiptForm({onClose,onSaved}) {
             {readyPacks(row.product).filter(p=>Number(row.counts[p.product_id])>0).map(p=><p key={p.product_id} className="text-slate-600">{p.product_name} · {row.counts[p.product_id]} {t('recovered','récupéré(s)')}</p>)}
           </li>)}</ul>
           <p className="text-sm"><strong>{returned}</strong> {t('expired units','unité(s) périmée(s)')} · <strong>{recovered}</strong> {t('reusable packages','emballage(s) réutilisable(s)')}{recovered>0&&destination?' → '+destination.name:''}</p>
-          <p className="text-xs leading-relaxed text-slate-600">{t('Expired Loss is the original production cost less the value of the recovered packaging. These sold products do not return to finished stock.','La perte sur périmés correspond au coût de production initial moins la valeur des emballages récupérés. Les produits déjà vendus ne rentrent pas dans le stock de produits finis.')}</p>
+          <p className="text-xs leading-relaxed text-slate-600">{t('Expired Loss is the original production cost less the value of the recovered packaging. Usable cups and bottles are debited to Inventory Assets → Recovered Packaging.','La perte sur périmés correspond au coût de production initial moins la valeur des emballages récupérés. Les pots et bouteilles réutilisables sont portés au débit du compte Actifs de stocks → Emballages récupérés.')}</p>
         </div>}
         {saveError&&<p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{uiMessage(saveError)}{unresolved&&' '+t('Retry this receipt, or check receipt history before starting another return.','Réessayez cette réception ou vérifiez l’historique avant de saisir un autre retour.')}</p>}
       </>}

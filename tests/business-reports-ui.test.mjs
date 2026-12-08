@@ -27,7 +27,7 @@ async function bundle(){
 const data={sales:100000,cogs:30000,expenses:20000,other_income:5000,profit:55000,margin:55,cash:300000,unpaid_invoices:{amount:7000,count:2},overdue_invoices:{amount:3000,count:1},unpaid_bills:{amount:2000,count:1},inventory:{amount:90000},pending_expenses:{count:1},commercial_cash:{amount:5000},active_production:2,sales_trend:[{date:businessDate(),amount:100000}],expense_breakdown:[{name:'Factory running costs',amount:20000}]};
 function runtime(){
  const r=hookRuntime(),capture=r.capture.bind(r);
- r.capture=(tag,props,children)=>{capture(tag,props,children);if(tag==='form')r.submit=props.onSubmit;};
+ r.capture=(tag,props,children)=>{capture(tag,props,children);if(typeof tag==='function'&&props?.maxDate)r.picker=props;};
  r.session={role:'admin',loading:false};r.calls=[];r.invoke=async payload=>{r.calls.push(payload);if(r.fail)throw Error('Report temporarily unavailable');return {data};};return r;
 }
 test('Reports presents the company position without images and applies dates through the read-only summary',async()=>{
@@ -37,9 +37,11 @@ test('Reports presents the company position without images and applies dates thr
   for(const label of ['Sales revenue','Operating expenses','Net profit','Unpaid invoices','Needs attention','Factory running costs'])assert.ok(html.includes(label));
   assert.match(html,/href="\/sales\?tab=outlets"/);assert.doesNotMatch(html,/<img|ProductPhoto|ProductCatalogue/);
   assert.equal(r.calls[0].action,'businessOverview');assert.equal(r.calls[0].to,businessDate());
-  const date=businessDate().slice(0,8)+'01';r.controls[0].onChange({target:{value:date}});r.controls[1].onChange({target:{value:date}});
-  paint();r.submit({preventDefault(){}});paint();await r.flush();paint();
+  assert.match(html,/Last month/);assert.equal(r.picker.maxDate,businessDate());
+  const date='2024-02-29';r.picker.onChange({from:date,to:date});
+  paint();await r.flush();paint();
   assert.deepEqual(r.calls.at(-1),{action:'businessOverview',from:date,to:date});assert.equal(r.calls.length,2);
+  assert.ok(paint().includes('/sales-reports?from=2024-02-29&amp;to=2024-02-29'));
   r.buttons.find(b=>b.variant==='outline').onClick();paint();await r.flush();paint();assert.equal(r.calls.length,3);
  }finally{r.cleanup();delete globalThis.__reportFlow;}
 });

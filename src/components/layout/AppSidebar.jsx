@@ -16,7 +16,7 @@ import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { hasRoleAccess } from "@/lib/permissions";
 import { INVENTORY_PATH, INVENTORY_ROLES, isInventoryPath } from "@/lib/inventory-navigation";
 import { QUALITY_ROLES, isQualityPath } from '@/lib/quality-workspace';
-import { PURCHASE_ROLES } from '@/lib/purchase-workspace';
+import { PURCHASE_ROLES,canRecordPurchaseOrders } from '@/lib/purchase-workspace';
 import { permitsWorkspace,workspacePath,hasWorkspaceGrant } from '@/lib/workspace-navigation';
 import {InstallAppButton} from '@/components/pwa/PwaProvider';
 import {mobileNavigationItems,groupNavigationItems,navigationGroup} from '@/lib/ui-navigation';
@@ -52,7 +52,7 @@ export default function AppSidebar() {
   useEffect(()=>{try{setCollapsed(window.localStorage.getItem('soeicam:sidebar-collapsed')==='1');}catch{/* Optional preference storage. */}},[]);
   const toggleCollapsed=()=>setCollapsed(previous=>{const next=!previous;try{window.localStorage.setItem('soeicam:sidebar-collapsed',next?'1':'0');}catch{/* Keep navigation usable without storage. */}return next;});
   const location = useLocation();
-  const { user, role, principalRole, assignedRole, allowedModules } = useCurrentUser();
+  const { user, role, principalRole, assignedRole, employee, allowedModules } = useCurrentUser();
   const { logout } = useAuth();
 
   const openMobileMenu = event => {
@@ -77,7 +77,7 @@ export default function AppSidebar() {
     if (mobile && path === '/customers') return '/customers?view=list';
     return role==='hotesse'&&path==='/sales'?'/outlet-reports':role==='cashier'&&path==='/team-workspaces'?'/team-workspaces?section=payroll':workspacePath(path,allowedModules);
   };
-  const permits = path => permitsWorkspace(targetPath(path),allowedModules);
+  const permits = path => (path!=='/purchases'||canRecordPurchaseOrders(principalRole||role,employee))&&permitsWorkspace(targetPath(path),allowedModules);
   const visibleItems = navItems.filter(item => (!user?.centralized_inventory?.enabled || item.path!=='/distribution') && (!item.personalCommercial || role === 'commercial' || (principalRole||role)!=='admin'&&allowedModules?.includes('commercial')) && (!item.requiresGrant || role==='admin' || allowedModules?.includes(item.requiresGrant)) && (hasRoleAccess(role, item.roles) || hasWorkspaceGrant(role,targetPath(item.path),allowedModules)) && (!item.assignedRole || item.assignedRole === assignedRole) && permits(item.path));
 
   const isActive = (path) => {

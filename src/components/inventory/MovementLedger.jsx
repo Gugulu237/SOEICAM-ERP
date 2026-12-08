@@ -6,6 +6,7 @@ import { uiMessage } from '@/lib/i18n';
 import { ui } from '@/lib/i18n';
 import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
 import React, { useEffect, useState } from 'react';
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
 import { usePageState } from '@/lib/navigation-context';
 import { ArrowRight, ArrowDownLeft, ArrowUpRight, ArrowLeftRight, Download, RefreshCw, List, GitBranch } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -33,6 +34,7 @@ export default function MovementLedger({ warehouses, products = [], warehouseId 
   const [filters,setFilters] = usePageState('movements:filters:' + warehouseId, () => defaultMovementFilters(warehouseId));
   const [page,setPage] = usePageState('movements:page:' + warehouseId, 1), [view,setView] = usePageState('movements:view:' + warehouseId, reportMode ? 'routes' : 'ledger');
   const [result,setResult] = useState(null), [error,setError] = useState(''), [loading,setLoading] = useState(true), [downloading,setDownloading] = useState(false), [reload,setReload] = useState(0);
+  const [validPeriod,setValidPeriod] = useState(true), [resetKey,setResetKey] = useState(0);
   const query = new URLSearchParams({...filters,page:String(page)}).toString();
   const data = result?.query === query ? result.data : null;
   useEffect(() => {
@@ -45,7 +47,7 @@ export default function MovementLedger({ warehouses, products = [], warehouseId 
     return () => controller.abort();
   },[query,refreshKey,reload]);
   const set = (key,value) => setDraft(previous => ({...previous,[key]:value}));
-  function run(event) { event?.preventDefault(); setFilters({...draft}); setPage(1); setReload(n => n+1); }
+  function run(event) { event?.preventDefault(); if (!validPeriod) return; setFilters({...draft}); setPage(1); setReload(n => n+1); }
   async function exportReport() {
     setDownloading(true); setError('');
     try {
@@ -62,17 +64,17 @@ export default function MovementLedger({ warehouses, products = [], warehouseId 
   return <div className="space-y-4">
     <form onSubmit={run} className="rounded-2xl border bg-white p-4 sm:p-5">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">{reportMode ? ui("Warehouse activity report") : ui("Stock movement history")}</h2><p className="mt-1 text-xs text-slate-500">{ui("Choose a period and follow each item from its source to its destination.")}</p></div><Button type="button" variant="outline" size="sm" onClick={() => setReload(n => n+1)} disabled={loading}><RefreshCw size={14} className="mr-2" />{ui("Refresh")}</Button></div>
+      <AccountingPeriodPicker key={resetKey} from={draft.from} to={draft.to} className="mb-3" onValidityChange={setValidPeriod}
+        onChange={range => setDraft(previous => ({...previous,...range}))}/>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Filter label={ui("Warehouse")}><select className={control} value={draft.warehouse} disabled={!!warehouseId} onChange={e => set('warehouse',e.target.value)}><option value="">{ui("All warehouses")}</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></Filter>
         <Filter label={ui("Source")}><select className={control} value={draft.source} onChange={e => set('source',e.target.value)}><option value="">{ui("All sources")}</option><option value="__none__">{ui("External / unrecorded")}</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></Filter>
         <Filter label={ui("Destination")}><select className={control} value={draft.destination} onChange={e => set('destination',e.target.value)}><option value="">{ui("All destinations")}</option><option value="__none__">{ui("External / unrecorded")}</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></Filter>
         <Filter label={ui("Item")}><select className={control} value={draft.product} onChange={e => set('product',e.target.value)}><option value="">{ui("All items")}</option>{products.filter(p => p.inventory_type !== 'service').map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Filter>
-        <Filter label={ui("Start date")}><input className={control} type="date" required value={draft.from} onChange={e => set('from',e.target.value)} /></Filter>
-        <Filter label={ui("End date")}><input className={control} type="date" required value={draft.to} min={draft.from} onChange={e => set('to',e.target.value)} /></Filter>
         <Filter label={ui("Movement type")}><select className={control} value={draft.type} onChange={e => set('type',e.target.value)}><option value="">{ui("All movements")}</option>{MOVEMENT_TYPES.map(type => <option key={type} value={type}>{movementLabel(type)}</option>)}</select></Filter>
         <Filter label={ui("Status")}><select className={control} value={draft.status} onChange={e => set('status',e.target.value)}>{['approved','all','pending','reversed'].map(status => <option key={status} value={status}>{status === 'approved' ? ui("Approved / recorded") : movementLabel(status)}</option>)}</select></Filter>
       </div>
-      <div className="mt-4 flex flex-wrap gap-2"><Button type="submit" disabled={loading}>{ui("Run report")}</Button><Button type="button" variant="ghost" onClick={() => {const reset=defaultMovementFilters(warehouseId);setDraft(reset);setFilters(reset);setPage(1);}}>{ui("Reset filters")}</Button><Button type="button" className="sm:ml-auto" variant="outline" disabled={downloading || loading || !data} onClick={exportReport}><Download size={15} className="mr-2" />{downloading ? ui("Preparing...") : ui("Export report (CSV)")}</Button></div>
+      <div className="mt-4 flex flex-wrap gap-2"><Button type="submit" disabled={loading || !validPeriod}>{ui("Run report")}</Button><Button type="button" variant="ghost" onClick={() => {const reset=defaultMovementFilters(warehouseId);setDraft(reset);setFilters(reset);setPage(1);setResetKey(n => n+1);}}>{ui("Reset filters")}</Button><Button type="button" className="sm:ml-auto" variant="outline" disabled={downloading || loading || !data || !validPeriod || draft.from !== filters.from || draft.to !== filters.to} onClick={exportReport}><Download size={15} className="mr-2" />{downloading ? ui("Preparing...") : ui("Export report (CSV)")}</Button></div>
     </form>
     {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{uiMessage(error)}</p>}
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">{[

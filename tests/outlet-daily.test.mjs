@@ -102,6 +102,21 @@ test('outlet and daily report permissions refuse other roles and recheck assignm
   assert.equal(writes, 0);
 });
 
+test('outlet history applies the selected dates and keeps staff within their own reports', async () => {
+  const queries = [];
+  const client = {
+    auth:{staff:async()=>employee},
+    asServiceRole:{entities:{OutletVisit:{filter:async query=>{queries.push(query);return [];}}}},
+  };
+  const period = {action:'outletReports',from:'2024-01-01',to:'2024-12-31'};
+  await outletAction(client,{id:'staff',role:'user'},{...period,employeeId:'another'});
+  await outletAction(client,{id:'gm',role:'admin'},{...period,employeeId:'another'});
+  await outletAction(client,{id:'gm',role:'admin'},period);
+  await assert.rejects(outletAction(client,{id:'gm',role:'admin'},{...period,employeeId:{$ne:'x'}}),/valid employee/);
+  const visit_date = {$gte:period.from,$lte:period.to};
+  assert.deepEqual(queries,[{visit_date,employee_id:employee.id},{visit_date,employee_id:'another'},{visit_date}]);
+});
+
 test('PostgreSQL stores daily report extensions and prevents duplicate daily reports while retaining legacy visits', async () => {
   const db = new PGlite();
   try {

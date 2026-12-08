@@ -1,8 +1,10 @@
+import CashierHistory from '@/components/cashier/CashierHistory';
 
 /* localized-interface */
 import { ui } from '@/lib/i18n';
 import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
 import React, { useEffect, useState } from "react";
+import {readAll} from '@/lib/field-pos';
 import { erp } from "@/api/erpClient";
 import { isPettyCash, floatHealth } from "@/lib/petty-cash";
 import { formatXAF, formatDate } from "@/lib/formatters";
@@ -29,10 +31,10 @@ export default function PettyCashPanel({ accounts, canManage, userId, userName, 
 
   async function load() {
     const [v, r] = await Promise.all([
-      erp.entities.ExpenseRequest.filter({ petty_cash: true }, { sort: "-created_date", limit: 50 }),
+      readAll(erp.entities.ExpenseRequest, {petty_cash:true}, '-request_date'),
       erp.entities.ExpenseRequest.filter({ status: "approved" }, { sort: "-request_date", limit: 50 }),
     ]);
-    setVouchers(v.items);
+    setVouchers(v);
     setReimbursements(r.items);
   }
 
@@ -121,6 +123,7 @@ export default function PettyCashPanel({ accounts, canManage, userId, userName, 
       )}
 
       <h4 className="text-sm font-semibold text-slate-700 mb-2">{ui("Recent Petty Cash Vouchers")}</h4>
+      <CashierHistory rows={vouchers} dateField="request_date">{visibleRows => (
       <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
         <table className="w-full text-sm">
           <thead>
@@ -135,9 +138,9 @@ export default function PettyCashPanel({ accounts, canManage, userId, userName, 
             </tr>
           </thead>
           <tbody>
-            {vouchers.length === 0 ? (
+            {visibleRows.length === 0 ? (
               <tr><td colSpan={7} className="px-4 py-10 text-center text-slate-400">{ui("No petty cash expenses recorded yet")}</td></tr>
-            ) : vouchers.map(v => (
+            ) : visibleRows.map(v => (
               <tr key={v.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
                 <td className="px-4 py-3 font-medium">{v.request_number}</td>
                 <td className="px-4 py-3">{formatDate(v.request_date)}</td>
@@ -158,6 +161,7 @@ export default function PettyCashPanel({ accounts, canManage, userId, userName, 
           </tbody>
         </table>
       </div>
+      )}</CashierHistory>
 
       {recordOpen && (
         <PettyCashExpenseDialog

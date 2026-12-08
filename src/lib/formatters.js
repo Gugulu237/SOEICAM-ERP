@@ -1,5 +1,6 @@
 // Currency and number formatting utilities for SOEICAM (XAF)
 import { getLocale,ui } from './i18n.js';
+import { businessTimeZone,parseBusinessTimestamp } from './business-date.js';
 export function formatXAF(amount) {
   if (amount == null || isNaN(amount)) return "0 FCFA";
   const num = Math.round(Number(amount));
@@ -23,12 +24,12 @@ export function formatQuantity(num) {
 
 export function formatDate(dateStr) {
   if (!dateStr) return "";
-  return new Date(dateStr).toLocaleDateString(getLocale(), { year: "numeric", month: "short", day: "numeric" });
+  return parseBusinessTimestamp(dateStr).toLocaleDateString(getLocale(), { timeZone:businessTimeZone, year: "numeric", month: "short", day: "numeric" });
 }
 
 export function formatDateTime(dateStr) {
   if (!dateStr) return "";
-  return new Date(dateStr).toLocaleDateString(getLocale(), { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return parseBusinessTimestamp(dateStr).toLocaleDateString(getLocale(), { timeZone:businessTimeZone, year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
 export function statusColor(status) {

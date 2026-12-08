@@ -3,7 +3,9 @@
 import { ui } from '@/lib/i18n';
 import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
 import CustomerMapLinks from '@/components/customers/CustomerMapLinks';
-import React from "react";
+import React, {useState} from "react";
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
+import {isInDateRange} from '@/lib/accounting-period';
 import StatusBadge from "@/components/shared/StatusBadge";
 import { formatDate, formatNumber, formatXAF } from "@/lib/formatters";
 import TraceJourney from "@/components/quality/TraceJourney";
@@ -20,6 +22,7 @@ function Section({ title, children }) {
 }
 
 export default function BatchGenealogy({ direction, lot, data }) {
+  const [period,setPeriod]=useState({from:'',to:''});
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   if (!data) {
@@ -83,6 +86,8 @@ export default function BatchGenealogy({ direction, lot, data }) {
   }
 
   const { produced, delivered, returned, onHand, customers, movements } = data;
+  const visibleSupplies=customers.filter(customer=>isInDateRange(customer.date,period));
+  const visibleMoves=movements.filter(movement=>isInDateRange(movement.movement_date,period));
   const inStock = onHand.reduce((s, o) => s + o.quantity, 0);
   const reachedFwd = [];
   if (produced > 0) reachedFwd.push("production");
@@ -121,9 +126,10 @@ export default function BatchGenealogy({ direction, lot, data }) {
         ))}
       </Section>
 
+      <AccountingPeriodPicker className="mb-4" {...period} allowOpen onChange={setPeriod}/>
       <Section title={ui("Customers Who Received This Batch")}>
-        {customers.length === 0 && <p className="text-sm text-slate-400">{ui("No customer stock issues are recorded for this exact product batch.")}</p>}
-        {customers.map((c, i) => (
+        {visibleSupplies.length === 0 && <p className="text-sm text-slate-400">{ui('No records found')}</p>}
+        {visibleSupplies.map((c, i) => (
           <div key={i} className="flex items-center justify-between py-2 border-b border-slate-100 text-sm">
             <div>
               <p className="font-medium">{c.customer_name}{c.location_name ? " / " + c.location_name : ""}</p><p className="mt-1 text-xs text-slate-500">{c.supply_type} · {c.commercial_name}{c.driver_name ? " · Driver " + c.driver_name : ""}</p>
@@ -134,11 +140,11 @@ export default function BatchGenealogy({ direction, lot, data }) {
         ))}
       </Section>
 
-      {customers.some(c => c.phone || c.address) && <Section title={ui("Current customer contact details")}><div className="grid gap-3 sm:grid-cols-2">{[...new Map(customers.map(c => [c.customer_id + ':' + c.location_id,c])).values()].map(c => <div key={c.customer_id + ':' + c.location_id} className="rounded-xl border p-3"><p className="text-sm font-semibold">{c.customer_name}{c.location_name ? ' / ' + c.location_name : ''}</p>{c.phone && <a href={'tel:' + c.phone} className="mt-2 block text-sm text-blue-700 underline">{c.phone}</a>}<p className="mt-1 text-xs text-slate-500">{c.address}</p><CustomerMapLinks customer={c}/></div>)}</div></Section>}
+      {visibleSupplies.some(c => c.phone || c.address) && <Section title={ui("Current customer contact details")}><div className="grid gap-3 sm:grid-cols-2">{[...new Map(visibleSupplies.map(c => [c.customer_id + ':' + c.location_id,c])).values()].map(c => <div key={c.customer_id + ':' + c.location_id} className="rounded-xl border p-3"><p className="text-sm font-semibold">{c.customer_name}{c.location_name ? ' / ' + c.location_name : ''}</p>{c.phone && <a href={'tel:' + c.phone} className="mt-2 block text-sm text-blue-700 underline">{c.phone}</a>}<p className="mt-1 text-xs text-slate-500">{c.address}</p><CustomerMapLinks customer={c}/></div>)}</div></Section>}
 
       <Section title={ui("Movement Timeline")}>
         <ol className="relative border-l border-slate-200 ml-2">
-          {movements.map(m => (
+          {visibleMoves.map(m => (
             <li key={m.id} className="ml-4 pb-4">
               <span className="absolute -left-1.5 w-3 h-3 bg-slate-400 rounded-full" />
               <p className="text-sm font-medium text-slate-900">{m.movement_type.replace(/_/g, " ")}</p>
@@ -150,7 +156,7 @@ export default function BatchGenealogy({ direction, lot, data }) {
             </li>
           ))}
         </ol>
-        {movements.length === 0 && <p className="text-sm text-slate-400">{ui("No ledger movements recorded for this batch.")}</p>}
+        {visibleMoves.length === 0 && <p className="text-sm text-slate-400">{ui('No records found')}</p>}
       </Section>
     </div>
   );

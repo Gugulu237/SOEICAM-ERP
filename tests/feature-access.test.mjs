@@ -78,6 +78,28 @@ test('actual request client lets general staff use checked Inventory and Sales f
 });
 
 
+test('the purchase form can record an order through fieldOps with a signed-in Accountant',async()=>{
+ const f=await fixture(),roleCatalogue=catalogueFromStored();
+ const staff=await f.entities.Employee.update('cashier',{role:'warehouse_manager'});
+ const employee=decorateEmployee(user,staff,roleCatalogue);
+ globalThis.__featureTest={context:{user,roleCatalogue,employee,role:effectiveRole(user,employee)},stores:f.entities};
+ try{
+  const product=await f.entities.Product.create({name:'Milk powder',inventory_type:'raw_material',unit_of_measure:'kg',is_active:true});
+  await f.entities.Supplier.update('supplier',{is_active:true,supplier_items:[{product_id:product.id,unit:'kg',unit_price:100}]});
+  await requestClient();
+  const {invoke}=await compiled;
+  const post=body=>invoke(new Request('http://localhost/api/functions/fieldOps',{method:'POST',body:JSON.stringify(body)}));
+  const entry=await post({action:'saveSupplierOrder',requestKey:crypto.randomUUID(),status:'confirmed',order:{supplier_id:'supplier',order_date:date,lines:[{product_id:product.id,quantity:2,unit_price:100}]}});
+  const saved=await entry.json();
+  assert.equal(entry.status,200,JSON.stringify(saved));
+  assert.equal(saved.order.requested_by_id,employee.id);
+  assert.equal(saved.order.status,'approved');
+  const register=await post({action:'purchasesWorkspace',section:'orders'});
+  assert.equal(register.status,200);
+  assert.deepEqual((await register.json()).orders.map(order=>order.id),[saved.order.id]);
+ }finally{delete globalThis.__featureTest;}
+});
+
 test('feature lookups work across job titles, but never authorize writes to a dependency feature',()=>{
  for(const [module,entity] of [['inventory','Account'],['sales','Product'],['accounting','Customer'],['cashier','Employee'],['payroll','Employee'],['manufacturing','Warehouse']]){
   const ctx=featureContext(context([module]),module);assert.equal(assertEntityAccess(ctx,entity,'filter'),'admin');
@@ -120,7 +142,7 @@ test('owning-feature access takes precedence over a dependency lookup so HR reta
 });
 
 test('approval grants authorize only the specific checked decision target',()=>{
- const ctx=featureContext(context(['approvals']),'approvals','admin','approveSupplierOrder');assert.throws(()=>assertModule(ctx,'purchases'),/reserved for administrators/);assert.throws(()=>assertModule(ctx,'cashier'));
+ const ctx=featureContext(context(['approvals']),'approvals','admin','approveSupplierOrder');assert.throws(()=>assertModule(ctx,'purchases'),{status:403});assert.throws(()=>assertModule(ctx,'cashier'));
  const unbound=featureContext(context(['approvals']),'approvals');assert.throws(()=>assertModule(unbound,'purchases'));
  assert.throws(()=>guardMutation(unbound,'ExpenseRequest','update',{amount:1},{status:'pending_approval'}),/review decisions/);
 });

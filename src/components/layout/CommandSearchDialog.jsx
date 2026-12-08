@@ -8,6 +8,7 @@ import { erp } from "@/api/erpClient";
 import { qualityPath } from '@/lib/quality-workspace';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { moduleForPath } from '@/server/domain/role-catalogue';
+import { canOpenFieldPath } from '@/lib/permissions';
 import {
   CommandDialog, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem,
 } from "@/components/ui/command";
@@ -30,8 +31,9 @@ export default function CommandSearchDialog({open,onOpenChange:setOpen}) {
 
   const [data, setData] = useState(null);
   const navigate = useNavigate();
-  const { role, principalRole, allowedModules } = useCurrentUser();
-  const permits = path => moduleForPath(path)==='purchases' ? (principalRole||role)==='admin' : role==='admin'||!allowedModules||allowedModules.includes(moduleForPath(path));
+  const { role, principalRole, employee, allowedModules } = useCurrentUser();
+  const purchaseAdmin=(principalRole||role)==='admin';
+  const permits = path => moduleForPath(path)==='purchases' ? canOpenFieldPath(principalRole||role,path,allowedModules,employee) : role==='admin'||!allowedModules||allowedModules.includes(moduleForPath(path));
 
   useEffect(() => {
     if (!open) { setData(null); return; }
@@ -43,8 +45,8 @@ export default function CommandSearchDialog({open,onOpenChange:setOpen}) {
       permits('/sales') ? erp.entities.SalesOrder.list("-updated_date", 100) : [],
       permits('/manufacturing') ? erp.entities.ProductionOrder.list("-updated_date", 100) : [],
       permits('/distribution') ? erp.entities.Vehicle.list("-updated_date", 50) : [],
-      permits('/purchases') ? erp.entities.Supplier.list("-updated_date", 100) : [],
-      permits('/purchases') ? erp.entities.PurchaseOrder.list("-updated_date", 100) : [],
+      purchaseAdmin ? erp.entities.Supplier.list("-updated_date", 100) : [],
+      purchaseAdmin ? erp.entities.PurchaseOrder.list("-updated_date", 100) : [],
       permits('/accounting') ? erp.entities.Invoice.list("-updated_date", 100) : [],
     ].map(promise => Promise.resolve(promise).catch(() => []))).then(([customers, products, balances, salesOrders, prodOrders, vehicles, suppliers, pos, invoices]) => {
       if (!active) return;
@@ -54,7 +56,7 @@ export default function CommandSearchDialog({open,onOpenChange:setOpen}) {
       setData({ customers: customers.filter(customer => !customer.customer_removed_at), products, batches, salesOrders, prodOrders, vehicles, suppliers, pos, invoices });
     });
     return () => { active = false; };
-  }, [open, role, allowedModules]);
+  }, [open, role, purchaseAdmin, allowedModules]);
 
   function go(path) {
     setOpen(false);
@@ -121,7 +123,7 @@ export default function CommandSearchDialog({open,onOpenChange:setOpen}) {
                   </CommandItem>
                 ))}
               </CommandGroup>
-              <CommandGroup heading={ui("Purchase Orders")}>
+              {purchaseAdmin && <CommandGroup heading={ui("Purchase Orders")}>
                 {data.pos.map(o => (
                   <CommandItem key={o.id} value={`purchase ${o.po_number || ""} ${o.supplier_name || ""}`} onSelect={() => go(`/purchases/${o.id}`)}>
                     <ShoppingCart className="text-sky-500" />
@@ -129,7 +131,7 @@ export default function CommandSearchDialog({open,onOpenChange:setOpen}) {
                     <span className="text-xs text-slate-400 truncate">{o.supplier_name}</span>
                   </CommandItem>
                 ))}
-              </CommandGroup>
+              </CommandGroup>}
               <CommandGroup heading={ui("Invoices")}>
                 {data.invoices.map(i => (
                   <CommandItem key={i.id} value={`invoice ${i.invoice_number || ""} ${i.customer_name || ""}`} onSelect={() => go("/accounting/receivables")}>
@@ -146,13 +148,13 @@ export default function CommandSearchDialog({open,onOpenChange:setOpen}) {
                   </CommandItem>
                 ))}
               </CommandGroup>
-              <CommandGroup heading={ui("Suppliers")}>
+              {purchaseAdmin && <CommandGroup heading={ui("Suppliers")}>
                 {data.suppliers.map(s => (
                   <CommandItem key={s.id} value={`supplier ${s.name}`} onSelect={() => go('/purchases?section=suppliers&supplier='+encodeURIComponent(s.id))}>
                     <Users className="text-slate-500" /> {s.name}
                   </CommandItem>
                 ))}
-              </CommandGroup>
+              </CommandGroup>}
             </>
           )}
         </CommandList>

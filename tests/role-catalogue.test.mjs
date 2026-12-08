@@ -17,6 +17,25 @@ test('Accountant combines inventory and accounting with scoped feature grants an
  assert.throws(()=>assertEntityAccess(accounting,'Employee','update'),{status:403});assert.equal(featureContext(context,'employees'),context);assert.equal(featureContext(context,'admin'),context);
 });
 
+test('existing Accountant profiles gain checked purchase order entry and can have it revoked',()=>{
+ const user={id:'login',role:'user'};
+ const staff={id:'accountant',user_id:user.id,role:'warehouse_manager',status:'active'};
+ const legacy={...catalogueFromStored().roles.warehouse_manager,modules:['accounting'],module_permissions_version:5};
+ const catalogue=catalogueFromStored({roles:{warehouse_manager:legacy}});
+ const employee=decorateEmployee(user,staff,catalogue);
+ const context={user,employee,role:'warehouse_manager',roleCatalogue:catalogue};
+ assert.deepEqual(employee.allowed_modules,['accounting','purchases']);
+ assert.deepEqual(employee.full_access_modules,['accounting']);
+ assert.doesNotThrow(()=>assertModule(context,'purchases'));
+ assert.equal(featureContext(context,'purchases'),context);
+ assert.throws(()=>assertEntityModule(context,'Supplier','create'),{status:403});
+ const revoked=validateRoleProfile({...legacy,modules:['accounting']});
+ const limited=decorateEmployee(user,staff,catalogueFromStored({roles:{warehouse_manager:revoked}}));
+ assert.throws(()=>assertModule({...context,employee:limited},'purchases'),{status:403});
+ const custom=validateRoleProfile({...legacy,key:'warehouse_clerk',modules:['inventory','purchases']});
+ assert.deepEqual(custom.modules,['inventory']);
+});
+
 test('Hotesse sales and commercial module selections cannot elevate the reporting role into a customer seller',()=>{
  const roleCatalogue=catalogueFromStored({roles:{hotesse:{template_role:'hotesse',modules:['outlets','sales','commercial','sales_reports'],module_permissions_version:5}}}),user={id:'hotesse-login',role:'user'},employee=decorateEmployee(user,{id:'hotesse',user_id:user.id,role:'hotesse',status:'active'},roleCatalogue),context={user,employee,role:'hotesse',roleCatalogue};
  assert.equal(featureContext(context,'sales'),context);assert.equal(featureContext(context,'commercial','commercial'),context);assert.notEqual(featureContext(context,'outlets','hotesse'),context);assert.notEqual(featureContext(context,'sales_reports'),context);
@@ -140,7 +159,7 @@ test('Supply Chain receives sales-report access on legacy profiles and an explic
 test('inventory adjustment defaults are reserved for top admins and revocations remain revoked',()=>{
  const old=catalogueFromStored({roles:{warehouse_manager:{template_role:'warehouse_manager',modules:['inventory'],module_permissions_version:3},cashier:{template_role:'cashier',modules:['accounting'],module_permissions_version:3}}});
  assert.ok(old.roles.admin.modules.includes('inventory_adjustments'));assert.ok(!old.roles.warehouse_manager.modules.includes('inventory_adjustments'));assert.ok(!old.roles.cashier.modules.includes('inventory_adjustments'));
- const narrowed=validateRoleProfile({...old.roles.warehouse_manager,label:'Warehouse',category:'Operations',modules:['inventory']});assert.equal(narrowed.module_permissions_version,5);assert.ok(!catalogueFromStored({roles:{warehouse_manager:narrowed}}).roles.warehouse_manager.modules.includes('inventory_adjustments'));
+ const narrowed=validateRoleProfile({...old.roles.warehouse_manager,label:'Warehouse',category:'Operations',modules:['inventory']});assert.equal(narrowed.module_permissions_version,6);assert.ok(!catalogueFromStored({roles:{warehouse_manager:narrowed}}).roles.warehouse_manager.modules.includes('inventory_adjustments'));
 });
 
 

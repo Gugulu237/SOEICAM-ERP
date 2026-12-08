@@ -20,6 +20,8 @@ test('Cashier received history is paginated, preserves acknowledgement details a
   assert.equal(first.records.length,50);assert.equal(first.has_more,true);assert.equal(first.next_cursor,'50');assert.equal(first.records[0].acknowledgement_reference,'ACK-0');assert.equal(first.records[0].private_notes,undefined);
   const next=await cashierAction(client,user,{...body,cursor:first.next_cursor});assert.equal(next.records.length,2);assert.equal(next.has_more,false);assert.equal(next.next_cursor,null);assert.equal(new Set([...first.records,...next.records].map(h=>h.id)).size,52);
   const old=await cashierAction(client,user,{action:'cashierHandoverHistory',commercialId:'agent-b',from:'2020-01-01',to:'2020-01-01'});assert.equal(old.records[0].handover_number,'OTHER');
+  const fullPeriod=await cashierAction(client,user,{...body,to:'2099-12-31'});
+  assert.deepEqual(fullPeriod.records,first.records);
   await assert.rejects(cashierAction(client,user,{...body,from:'2026-99-99'}),/valid date/);await assert.rejects(cashierAction(client,user,{...body,from:'2026-01-02',to:'2026-01-01'}),/on or after/);await assert.rejects(cashierAction(client,user,{...body,cursor:'1.5'}),/valid handover history page/);
   assert.equal((await s.JournalEntry.list()).length,0);assert.equal((await s.TreasuryAccount.get('till')).balance,100000);
 });
@@ -164,4 +166,19 @@ test('real HTTP transactions roll back a late cash posting error, then retry the
     assert.equal((await entities.TreasuryTransaction.list()).length, 2);
     assert.equal((await entities.JournalEntry.list()).length, 1);
   } finally { delete globalThis.__cashierClient; delete globalThis.__cashierTransaction; await db.close(); }
+});
+
+test('cashier history uses the recorded business date across months and protects bank and PO activity',async()=>{
+ const {client,entities:s}=await fixture();
+ const query=register=>({action:'cashierWorkspace',view:'activityHistory',register,from:'2025-12-31',to:'2026-01-02'});
+ for(const [day,account,label] of [['2025-12-30','till','earlier'],['2025-12-31','till','first'],['2026-01-02','float','last'],['2026-01-02','bank','bank']])
+   await s.TreasuryTransaction.create({transaction_date:day,treasury_account_id:account,transaction_number:label});
+ assert.deepEqual((await cashierAction(client,user,query('movements'))).rows.map(row=>row.transaction_number),['last','first']);
+ for(const [posted,requested,title] of [['2025-12-25','2026-01-02','already paid'],['2026-01-02','2025-11-30','paid'],['','2025-12-31','legacy']])
+   await s.ExpenseRequest.create({status:'paid',paid_date:posted,request_date:requested,title,treasury_account_id:'till'});
+ assert.deepEqual((await cashierAction(client,user,query('expenses'))).rows.map(row=>row.title),['paid','legacy']);
+ for(const [po,account,label] of [['','till','operating'],['po','till','order'],['','bank','bank']])
+   await s.Payment.create({payment_type:'supplier_payment',payment_date:'2025-12-31',status:'posted',po_id:po,treasury_account_id:account,payment_number:label});
+ assert.deepEqual((await cashierAction(client,user,query('payments'))).rows.map(row=>row.payment_number),['operating']);
+ await assert.rejects(cashierAction(client,user,{...query('movements'),from:'2026-01-03'}),/valid date range/);
 });

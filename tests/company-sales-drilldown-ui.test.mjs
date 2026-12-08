@@ -5,9 +5,9 @@ import {createRequire} from 'node:module';
 import {hookRuntime} from './helpers/commercial-ui.mjs';
 import {buildProductSalesReport} from '../src/lib/product-sales-report.js';
 const require=createRequire(import.meta.url);
-const result=await build({stdin:{contents:"import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Register from './src/components/sales/CompanySalesRegister.jsx';export const render=()=>renderToStaticMarkup(React.createElement(Register));",resolveDir:process.cwd(),loader:'jsx'},bundle:true,format:'cjs',platform:'node',write:false,plugins:[{name:'company-sales-report-flow',setup(b){
- b.onResolve({filter:/^react$/},a=>/(CompanySalesRegister|MobileSalesRegister|SalesReportExplorer)\.jsx$/.test(a.importer)?{path:a.importer,namespace:'hooks'}:undefined);
- b.onLoad({filter:/.*/,namespace:'hooks'},a=>({resolveDir:process.cwd(),contents:`import React from ${JSON.stringify(require.resolve('react'))};const key=${JSON.stringify(a.path)};export default {...React,createElement:(tag,props,...children)=>{globalThis.__salesReport.capture(tag,props,children);return React.createElement(tag,props,...children);}};export const useState=v=>globalThis.__salesReport.state(key,v),useEffect=(fn,d)=>globalThis.__salesReport.effect(key,fn,d),useMemo=fn=>fn();`}));
+const result=await build({stdin:{contents:"import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Register from './src/components/sales/CompanySalesRegister.jsx';export const render=()=>renderToStaticMarkup(React.createElement(Register,{initialPeriod:globalThis.__salesReport.initialPeriod,reportPage:globalThis.__salesReport.reportPage,readOnly:globalThis.__salesReport.reportPage}));",resolveDir:process.cwd(),loader:'jsx'},bundle:true,format:'cjs',platform:'node',write:false,plugins:[{name:'company-sales-report-flow',setup(b){
+ b.onResolve({filter:/^react$/},a=>/(CompanySalesRegister|MobileSalesRegister|SalesReportExplorer|AccountingPeriodPicker)\.jsx$/.test(a.importer)?{path:a.importer,namespace:'hooks'}:undefined);
+ b.onLoad({filter:/.*/,namespace:'hooks'},a=>({resolveDir:process.cwd(),contents:`import React from ${JSON.stringify(require.resolve('react'))};const key=${JSON.stringify(a.path)};export default {...React,createElement:(tag,props,...children)=>{globalThis.__salesReport.capture(tag,props,children);return React.createElement(tag,props,...children);}};export const useId=()=>key,useState=v=>globalThis.__salesReport.state(key,v),useEffect=(fn,d)=>globalThis.__salesReport.effect(key,fn,d),useMemo=fn=>fn();`}));
  const mocks={
   '@/hooks/usePhoneLayout':'export const usePhoneLayout=()=>!!globalThis.__salesReport.phone;',
   '@/hooks/useCurrentUser':'export const useCurrentUser=()=>({role:"admin",isAdmin:true});',
@@ -70,4 +70,28 @@ test('mobile total sales shows the selected-period revenue and opens its matchin
   assert.match(totalMarkup(),/50 FCFA/);
   assert.doesNotMatch(totalMarkup(),/380 FCFA/);
  }finally{f.close();}
+});
+
+test('Sales Reports shows the statement period controls on desktop and phone and exports the selected year',async()=>{
+ for(const phone of [false,true]){
+  const f=setup(phone);
+  f.r.reportPage=true;
+  f.r.initialPeriod={from:'2025-11-01',to:'2025-11-30'};
+  try{
+   const first=await f.ready();
+   assert.match(first,/Reporting period/);
+   assert.equal(f.r.calls[0].from,'2025-11-01');
+   assert.ok(!first.includes('data-sleek-sales-register'));
+   f.r.buttons.find(button=>button.label==='Year').onClick();
+   await f.ready();
+   const year=f.r.controls.find(control=>control['aria-label']==='Year');
+   assert.ok(year);
+   year.onChange({target:{value:'2024'}});
+   await f.ready();
+   const report=f.r.calls.at(-1);
+   assert.deepEqual([report.from,report.to],['2024-01-01','2024-12-31']);
+   assert.equal(report.includeDetails,undefined);
+   assert.deepEqual(f.r.exports[0].getReport().metadata.slice(0,2),[['From','2024-01-01'],['To','2024-12-31']]);
+  }finally{f.close();}
+ }
 });

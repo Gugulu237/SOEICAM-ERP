@@ -1,4 +1,5 @@
 import {businessDate} from '../../lib/business-date.js';
+import {accountingPeriodRange} from '../../lib/accounting-period.js';
 import {canViewAllCommercialReports} from '../../lib/operations-access.js';
 import {isOpeningRecord} from '../../lib/opening-records.js';
 import {requireStaff} from './field-ops.js';
@@ -24,6 +25,14 @@ export function commissionMonth(month=businessDate().slice(0,7),asOf=businessDat
  if(from>asOf)throw Error('Choose the current month or an earlier commission month.');
  const next=new Date(from+'T12:00:00Z');next.setUTCMonth(next.getUTCMonth()+1);next.setUTCDate(0);
  return {month,from,to:[next.toISOString().slice(0,10),asOf].sort()[0],as_of:asOf};
+}
+
+function commissionPeriod(body) {
+ if (!Object.hasOwn(body,'from') && !Object.hasOwn(body,'to')) return commissionMonth(body.month);
+ const asOf=businessDate();
+ const range=accountingPeriodRange({mode:'custom',from:body.from,to:body.to},{maxDate:asOf});
+ if (!range || Object.hasOwn(body,'month')) throw Error('Choose a valid date range.');
+ return {...range,as_of:asOf};
 }
 
 function checkedRevenue(journal,lines,accounts){
@@ -108,7 +117,7 @@ function percentage(cents,rate){
 
 export function customerCommissionModel({employees=[],customers=[],sales=[],month,from,to,as_of}){
  const employeeMap=new Map(employees.map(e=>[e.id,e])),sourceCustomers=new Map(customers.map(c=>[c.id,c])),customerMap=new Map(),summary=new Map();
- const customerView=(customer,agentId,historical=false)=>{const agent=employeeMap.get(agentId),registered=registeredDate(customer),registeredThisMonth=!historical&&Boolean(registered&&inPeriod(registered,from,to));return {id:customer.id,report_key:customer.id+':'+agentId,business_name:customer.business_name||'',parent_id:customer.parent_id||'',agent_id:agentId,agent_name:agent.full_name||customer.acquired_by_name||'',registered_date:registered,registered_this_month:registeredThisMonth,verified:customer.acquisition_verified==='verified_unique',eligible_for_commission:!['duplicate','rejected'].includes(customer.acquisition_verified),historical_only:historical,net_sales:0,total_sales:0,sales_count:0};};
+ const customerView=(customer,agentId,historical=false)=>{const agent=employeeMap.get(agentId),registered=registeredDate(customer),registeredInPeriod=!historical&&Boolean(registered&&inPeriod(registered,from,to));return {id:customer.id,report_key:customer.id+':'+agentId,business_name:customer.business_name||'',parent_id:customer.parent_id||'',agent_id:agentId,agent_name:agent.full_name||customer.acquired_by_name||'',registered_date:registered,registered_in_period:registeredInPeriod,...(month?{registered_this_month:registeredInPeriod}:{}),verified:customer.acquisition_verified==='verified_unique',eligible_for_commission:!['duplicate','rejected'].includes(customer.acquisition_verified),historical_only:historical,net_sales:0,total_sales:0,sales_count:0};};
  for(const customer of customers){const agentId=owner(customer);if(!agentId||!employeeMap.has(agentId))continue;
   const view=customerView(customer,agentId);customerMap.set(view.report_key,view);
  }
@@ -116,7 +125,7 @@ export function customerCommissionModel({employees=[],customers=[],sales=[],mont
   try{if(bonus.value!==null)bonusCents=journalCents(bonus.value);}catch{bonus.error=true;}
   summary.set(employee.id,{id:employee.id,full_name:employee.full_name||'',registered_customers:0,total_customers:0,verified_new_customers:0,net_sales:0,total_sales:0,eligible_net_sales:0,sales_count:0,commission_rate_percent:rate.value,new_customer_bonus:bonus.value,configured:!invalid&&!bonus.error&&(rate.value!==null||bonus.value!==null),configuration_error:invalid||bonus.error?'Review the employee commission rate and customer bonus before calculating commissions.':'',_bonus_cents:bonusCents});
  }
- for(const customer of customerMap.values()){const row=summary.get(customer.agent_id);row.total_customers++;if(customer.registered_this_month)row.registered_customers++;if(customer.registered_this_month&&customer.verified&&customer.eligible_for_commission)row.verified_new_customers++;}
+ for(const customer of customerMap.values()){const row=summary.get(customer.agent_id);row.total_customers++;if(customer.registered_in_period)row.registered_customers++;if(customer.registered_in_period&&customer.verified&&customer.eligible_for_commission)row.verified_new_customers++;}
  const attributed=[];
  for(const sale of sales){const sourceCustomer=sourceCustomers.get(sale.customer_id);if(!sourceCustomer)continue;const agentId=Object.hasOwn(sale,'acquisition_agent_id')?sale.acquisition_agent_id:owner(sourceCustomer);if(!agentId||!employeeMap.has(agentId))continue;const key=sourceCustomer.id+':'+agentId;let customer=customerMap.get(key);if(!customer){customer=customerView(sourceCustomer,agentId,true);customerMap.set(key,customer);}const row=summary.get(agentId),net=Math.round(sale.net*100),total=Math.round(sale.total*100);if(!Number.isSafeInteger(net)||!Number.isSafeInteger(total))throw Error('Commission totals exceed the supported precision.');
   for(const target of [row,customer]){target.net_sales=sum(Math.round(target.net_sales*100),net)/100;target.total_sales=sum(Math.round(target.total_sales*100),total)/100;if(!sale.is_reversal)target.sales_count++;}
@@ -147,11 +156,11 @@ async function reportModuleAccess(client,role,canViewAll,ownReport){
 export async function customerCommissionAction(client,user,body={}){
  const {employee}=await requireStaff(client,user,ROLE_KEYS,'customer commission reports'),role=principalRole(user,employee),canViewAll=canViewAllCommercialReports(role,employee);
  if(!user?.id||role!=='admin'&&(!employee||employee.status!=='active'||employee.user_id&&employee.user_id!==user.id))throw denied();
- if(body.action!=='customerCommissions'||Object.keys(body).some(key=>!['action','month','commercialId'].includes(key)))throw Error('Choose a valid customer commission report.');
+ if(body.action!=='customerCommissions'||Object.keys(body).some(key=>!['action','month','commercialId','from','to'].includes(key)))throw Error('Choose a valid customer commission report.');
  const requested=body.commercialId??'';if(typeof requested!=='string'||requested.length>200)throw denied();
  if(!canViewAll&&requested&&requested!==employee.id)throw denied();
  const canViewAllReport=await reportModuleAccess(client,role,canViewAll,!canViewAll||Boolean(employee?.id&&requested===employee.id));
- const period=commissionMonth(body.month),selected=canViewAll?requested:employee.id,s=client.asServiceRole.entities;
+ const period=commissionPeriod(body),selected=canViewAll?requested:employee.id,s=client.asServiceRole.entities;
  const employees=selected?await byIds(s.Employee,'id',[selected]):await readRecords(s.Employee),customers=selected?await readRecords(s.Customer,{$or:[{acquired_by_id:selected},{registered_employee_id:selected}]}):await readRecords(s.Customer);
  if(selected&&!employees.some(e=>e.id===selected))throw Error('Choose an existing employee for the commission report.');
  // An explicitly attributed acquirer takes precedence over a registrar snapshot.

@@ -13,7 +13,10 @@ import {stockOnHandGroups} from '../../lib/stock-on-hand.js';
 import {isAssemblyPackaging,isActualAssemblyMaterial} from '../../lib/assembly-materials.js';
 import {productComponentType} from '../../lib/assembly-components.js';
 
-export const ASSEMBLY_BUILD_ACTIONS=['assemblyBuildWorkspace','previewAssemblyBuild','postAssemblyBuild'];
+import {assemblyCorrectionAction} from './assembly-correction.js';
+import {assemblyBatchHistory} from './assembly-history.js';
+
+export const ASSEMBLY_BUILD_ACTIONS=['assemblyBuildWorkspace','previewAssemblyBuild','postAssemblyBuild','assemblyBatchHistory','assemblyCorrectionWorkspace','correctAssemblyBuild'];
 const money=n=>Math.round(n*100)/100;
 const round=n=>Math.round(n*1000)/1000;
 const ceil=n=>Math.ceil((n-1e-9)*1000)/1000;
@@ -187,6 +190,8 @@ export async function assemblyBuildAction(client,user,body){
   if(employee?.status&&employee.status!=='active'||role!=='admin'&&employee?.status!=='active')throw Error('An active manufacturing account is required.');
   client.auth.assertModule?.('manufacturing');
   const stores=client.asServiceRole.entities,canBuild=['admin','production_manager'].includes(role);
+  if(body.action==='assemblyBatchHistory')return assemblyBatchHistory(stores,body);
+  if(body.action==='assemblyCorrectionWorkspace'||body.action==='correctAssemblyBuild')return assemblyCorrectionAction(stores,user,employee,body);
   let eventId,payload;
   if(body.action==='postAssemblyBuild'){
     if(!canBuild)throw Error('Only production management can record assembly builds.');
@@ -246,13 +251,13 @@ export async function assemblyBuildAction(client,user,body){
   await createRows(stores.RecipeLine,builds.flatMap(({output},index)=>output.materials.map(m=>({recipe_id:recipes[index].id,material_id:m.product_id,material_name:m.product_name,quantity:m.required/output.quantity,unit:m.unit,assembly_build_id:eventId}))));
   const createdOrders=await createRows(stores.ProductionOrder,builds.map(({output,orderNumber},index)=>({...(!index?{id:ownerId}:{assembly_build_batch_owner_id:ownerId}),order_number:orderNumber,recipe_id:recipes[index].id,product_id:output.product.id,product_name:output.product.name,planned_output:output.quantity,actual_output:output.quantity,
       production_date:body.date,expiry_date:output.expiry_date,batch_number:batch,status:'released',production_method:'assembly_build',assembly_build_id:eventId,
-      assembly_build_components:output.actualComponents,assembly_build_template_components:output.components,assembly_build_consumption_mode:'actual_materials',assembly_build_overhead:output.overhead,total_material_cost:output.total_cost,actual_cost_per_unit:output.total_cost/output.quantity,
+      assembly_build_components:output.actualComponents,assembly_build_template_components:output.components,assembly_build_consumption_mode:'actual_materials',assembly_build_inventory_account_id:output.account.id,assembly_build_overhead_account_id:p.allocation?.id||'',assembly_build_overhead:output.overhead,total_material_cost:output.total_cost,actual_cost_per_unit:output.total_cost/output.quantity,
       warehouse_id:p.destination.id,output_warehouse_id:p.destination.id,output_warehouse_name:p.destination.name,output_journal_id:journal.id,approved_by:user.id,approved_at:now,
       completed_by:user.id,completed_at:now,qc_released_by_user_id:user.id,qc_released_at:now,created_by:user.id,notes:body.notes||''})));
   const materials=[],receipts=[],movements=[...issues],orders=[];
   builds.forEach(({output,orderNumber},index)=>{
     const order=createdOrders[index];
-    for(const m of output.materials)materials.push({production_order_id:order.id,material_id:m.product_id,material_name:m.product_name,standard_quantity:m.standard_required,issued_quantity:m.required,consumed_quantity:m.required,unit:m.unit,unit_cost:m.cost/m.required,total_cost:m.cost,assembly_build_id:eventId,assembly_build_consumption_method:m.kind==='packaging'?'automatic_packaging':'actual',assembly_build_source_lots:p.requirements.get(m.product_id).layers.map(l=>({lot_number:l.balance.lot_number||'',warehouse_id:l.balance.warehouse_id,expiry_date:l.balance.expiry_date||'',quantity:l.quantity,total_value:l.cost,...(l.balance.inventory_recovery_id?{inventory_recovery_id:l.balance.inventory_recovery_id}:{}),inventory_account_id:l.account.id})),assembly_build_shared_sources:p.outputs.length>1});
+    for(const m of output.materials)materials.push({production_order_id:order.id,material_id:m.product_id,material_name:m.product_name,standard_quantity:m.standard_required,issued_quantity:m.required,consumed_quantity:m.required,unit:m.unit,unit_cost:m.cost/m.required,total_cost:m.cost,assembly_build_id:eventId,assembly_build_consumption_method:m.kind==='packaging'?'automatic_packaging':'actual',assembly_build_source_lots:p.requirements.get(m.product_id).layers.map(l=>({balance_id:l.balance.id,lot_number:l.balance.lot_number||'',warehouse_id:l.balance.warehouse_id,expiry_date:l.balance.expiry_date||'',quantity:l.quantity,total_value:l.cost,...(l.balance.inventory_recovery_id?{inventory_recovery_id:l.balance.inventory_recovery_id}:{}),inventory_account_id:l.account.id})),assembly_build_shared_sources:p.outputs.length>1});
     receipts.push({product_id:output.product.id,product_name:output.product.name,warehouse_id:p.destination.id,warehouse_name:p.destination.name,quantity:output.quantity,total_value:output.total_cost,
       unit_cost:output.total_cost/output.quantity,lot_number:batch,batch_number:batch,production_order_id:order.id,expiry_date:output.expiry_date,qc_status:'approved',qc_released_by_user_id:user.id,qc_released_at:now,
       qc_notes:'Assembly build completed and released by production management.',assembly_build_id:eventId});

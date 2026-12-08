@@ -1,15 +1,36 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {useLocaleRender} from '@/lib/localization';
 import { ui,uiMessage } from '@/lib/i18n';
-import { formatNumber,formatXAF } from '@/lib/formatters';
+import { formatNumber,formatXAF,formatDate } from '@/lib/formatters';
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle } from '@/components/ui/dialog';
 
-async function call(body) {
-  const response=await fetch('/api/inventory/recovery',body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
+async function call(body,query) {
+  const response=await fetch('/api/inventory/recovery'+(query?'?'+new URLSearchParams(query):''),body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
   const data=await response.json();if(!response.ok)throw Error(data.error || 'Recovery could not load');return data;
 }
+function DisposalHistory({workspace}) {
+  const [open,setOpen]=useState(false),[period,setPeriod]=useState({from:'',to:''}),[retry,setRetry]=useState(0);
+  const [result,setResult]=useState(null);
+  useEffect(()=>{
+    if(!open)return;
+    let active=true;
+    setResult(null);
+    call(null,{view:'disposals',...period}).then(data=>{if(active)setResult(data);})
+      .catch(error=>{if(active)setResult({error:error.message});});
+    return ()=>{active=false;};
+  },[open,period,workspace,retry]);
+  return <details className="rounded-lg border bg-white p-4" onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary className="cursor-pointer text-sm font-semibold">{ui('Disposal history')}</summary>
+    {open&&<div className="mt-3 space-y-2"><AccountingPeriodPicker {...period} allowOpen onChange={setPeriod}/>
+      {!result?<p role="status">{ui('Loading...')}</p>:result.error?<p role="alert">{uiMessage(result.error)} <Button size="sm" variant="outline" onClick={()=>setRetry(value=>value+1)}>{ui('Retry')}</Button></p>:
+        result.history.length?result.history.map(row=><div key={row.id} className="border-t py-2 text-xs"><time className="mr-2 text-slate-500" dateTime={row.date}>{formatDate(row.date)}</time><strong>{row.reference} · {row.product_name}</strong><p>{formatNumber(row.quantity,3)} {row.unit} · {ui('Loss')}: {formatXAF(row.content_and_packaging_loss)} · {ui('Packaging recovered')}: {formatXAF(row.recovered_value)} · {row.actor}</p>{row.recovered?.length>0 && <p className="text-slate-500">{ui(row.packaging_quantity_basis)}</p>}<p className="text-slate-500">{row.journal_number || ui('Zero carrying value — no additional loss journal')}</p></div>):<p className="text-sm text-slate-500">{ui('No records found')}</p>}
+    </div>}
+  </details>;
+}
+
 export default function ExpiryRecovery({onSaved,mode='accounting'}) {
   useLocaleRender();
   const accounting=mode==='accounting';
@@ -45,7 +66,7 @@ export default function ExpiryRecovery({onSaved,mode='accounting'}) {
         {!accounting&&received&&data.can_release&&(!lot.disposition||lot.disposition==='reuse_review'&&lot.valued_at)&&<Button size="sm" variant="outline" onClick={()=>release(lot)}>{ui('Inspect & release')}</Button>}
       </div>;
     })}</section>}
-    {accounting && !!data?.history.length && <details className="rounded-lg border bg-white p-4"><summary className="cursor-pointer text-sm font-semibold">{ui('Recent disposal records')}</summary><div className="mt-3 space-y-2">{data.history.map(row=><div key={row.id} className="border-t py-2 text-xs"><strong>{row.reference} · {row.product_name}</strong><p>{formatNumber(row.quantity,3)} {row.unit} · {ui('Loss')}: {formatXAF(row.content_and_packaging_loss)} · {ui('Packaging recovered')}: {formatXAF(row.recovered_value)} · {row.actor}</p>{row.recovered?.length>0 && <p className="text-slate-500">{ui(row.packaging_quantity_basis)}</p>}<p className="text-slate-500">{row.journal_number || ui('Zero carrying value — no additional loss journal')}</p></div>)}</div></details>}
+    {accounting&&data&&<DisposalHistory workspace={data}/>}
     <Dialog open={!!form} onOpenChange={open=>{if(!open && !busy.current){setForm(null);setError('');}}}><DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto" onEscapeKeyDown={e=>{if(saving)e.preventDefault();}} onPointerDownOutside={e=>{if(saving)e.preventDefault();}}><DialogHeader><DialogTitle>{form?.valuing?ui('Value recovered packaging'):form?.receive?ui('Receive recovered packaging'):form?.release?ui('Inspect recovered packaging'):ui('Record expired stock disposal')}</DialogTitle><DialogDescription>{form?.lot.product_name} · {form?.lot.lot_number}</DialogDescription></DialogHeader>{form && <fieldset disabled={saving} className="space-y-4">
       {form.receive && <label className="block space-y-1 text-sm">{ui('Quantity physically received')} ({form.lot.unit})<Input type="number" min="0.001" step="0.001" value={form.quantity} onChange={e=>edit('quantity',e.target.value)}/></label>}
       {form.valuing&&<label className="block space-y-1 text-sm">{ui('Supported recovery value (XAF)')}<Input type="number" min="0" step="0.01" max={form.lot.valuation_ceiling??undefined} value={form.value} onChange={e=>edit('value',e.target.value)}/>{form.lot.valuation_ceiling!=null&&<span className="text-xs text-muted-foreground">{ui('Packaging cost limit')}: {formatXAF(form.lot.valuation_ceiling)}</span>}</label>}

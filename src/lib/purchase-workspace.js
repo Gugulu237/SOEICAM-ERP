@@ -1,6 +1,7 @@
 /* localized-metadata */
 import {ui} from './i18n.js';
-export const PURCHASE_ROLES = ['admin'];
+import { isActiveAccountant } from './accountant-stock-access.js';
+export const PURCHASE_ROLES = ['admin', 'warehouse_manager'];
 export const PURCHASE_SECTIONS = [
   { key: 'orders', get label(){return ui("Purchase orders");} },
   { key: 'suppliers', get label(){return ui("Suppliers");} },
@@ -9,13 +10,20 @@ export const PURCHASE_SECTIONS = [
   { key: 'payments', get label(){return ui("Payments");} },
 ];
 
-export function purchasePermissions(role) {
-  const admin = role === 'admin';
-  return { suppliers:admin, purchase:admin, receive:admin, finance:admin, pay:admin, approve:admin };
+export function canRecordPurchaseOrders(role, employee) {
+  if (role === 'admin') return true;
+  return isActiveAccountant(role, employee) &&
+    (!Array.isArray(employee.allowed_modules) || employee.allowed_modules.includes('purchases'));
 }
 
-export function purchaseSections(role) {
-  return PURCHASE_ROLES.includes(role) ? PURCHASE_SECTIONS : [];
+export function purchasePermissions(role, employee) {
+  const admin = role === 'admin';
+  return { suppliers:admin, purchase:canRecordPurchaseOrders(role, employee), receive:admin, finance:admin, pay:admin, approve:admin };
+}
+
+export function purchaseSections(role, employee) {
+  if (role === 'admin') return PURCHASE_SECTIONS;
+  return canRecordPurchaseOrders(role, employee) ? PURCHASE_SECTIONS.filter(section => section.key === 'orders') : [];
 }
 
 export function purchasePath({ section = 'orders', supplier, supplierTab, order, compose } = {}) {

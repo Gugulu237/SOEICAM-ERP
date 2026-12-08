@@ -7,6 +7,14 @@ import { requestTiming, attachRequestTiming } from '@/server/request-timing';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 const handlers = { fieldOps, customerReceipts };
+const snapshotReads = new Set([
+  'outletExpiryWorkspace','outletReplacementWorkspace','accountantStockRegister','promotionExchangeReport','approvalHistory',
+  'degustationWorkspace','employeeStockWorkspace','employeeStockSnapshot','employeeSalesWorkspace','employeeSalesStock',
+  'assemblyBuildWorkspace','previewAssemblyBuild','assemblyBatchHistory','assemblyCorrectionWorkspace','yogurtWorkspace',
+  'warehouseAdjustmentWorkspace','existingStockWorkspace','cashFlowReport','inventoryAuditWorkspace','inventoryAuditDetail',
+  'fieldStockInventory','commercialDailySupplies','driverReturnsWorkspace','checkProductionMaterials','productionPurchaseOptions',
+  'companySales','customerCommissions',
+]);
 export async function POST(request,{ params }) {
   const timing = requestTiming();
   attachRequestTiming(request,timing);
@@ -26,10 +34,10 @@ export async function POST(request,{ params }) {
       return handlers[name](attempt);
     };
     if (isReadOnlyFunction(name,body.action)) {
-      const load = invoke;
-      // Multi-page reports and stock comparisons need one consistent snapshot. Other dashboard
-      // reads retain their existing transaction-free path.
-      return respond(await timing.measure('handler',() => name === 'fieldOps' && ['outletExpiryWorkspace','outletReplacementWorkspace','accountantStockRegister','promotionExchangeReport','approvalHistory','degustationWorkspace','employeeStockWorkspace','employeeStockSnapshot','employeeSalesWorkspace','employeeSalesStock','assemblyBuildWorkspace','previewAssemblyBuild','yogurtWorkspace', 'warehouseAdjustmentWorkspace', 'existingStockWorkspace', 'cashFlowReport', 'inventoryAuditWorkspace', 'inventoryAuditDetail', 'fieldStockInventory', 'commercialDailySupplies', 'driverReturnsWorkspace', 'checkProductionMaterials', 'productionPurchaseOptions'].includes(body.action) ? transaction(load) : load()));
+      // Read every page of a report and its totals from the same snapshot.
+      const needsSnapshot = name === 'fieldOps' && (snapshotReads.has(body.action) ||
+        (body.action === 'cashierWorkspace' && body.view === 'activityHistory'));
+      return respond(await timing.measure('handler',() => needsSnapshot ? transaction(invoke) : invoke()));
     }
     try {
       return respond(await timing.measure('transaction',() => transaction(async () => {

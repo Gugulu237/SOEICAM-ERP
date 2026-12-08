@@ -1,4 +1,5 @@
-import {businessDate} from '../../lib/business-date.js';
+import {isInDateRange} from '../../lib/accounting-period.js';
+import {dateRangeQuery} from '../../lib/record-period-query.js';
 import {requireStaff} from './field-ops.js';
 import {principalRole} from './roles.js';
 import {readRecords} from './commercial-workspace.js';
@@ -23,8 +24,8 @@ export async function approvalHistory(client,user,body){
  if(role!=='admin'&&(!employee||employee.status!=='active'||employee.employee_removed_at))throw Error('An active staff account is required.');
  const {from,to}=periodDates(body.from,body.to),s=client.asServiceRole.entities;
  const actions=[...new Set(Object.values(types).flatMap(t=>t.actions))];
- const start=new Date(from+'T00:00:00+01:00').toISOString(),end=new Date(to+'T23:59:59.999+01:00').toISOString();
- const [events,staff]=await Promise.all([readRecords(s.AuditLog,{action:{$in:actions},created_date:{$gte:start,$lte:end}}),readRecords(s.Employee)]);
+ const timestamps=dateRangeQuery({from,to},{timestamp:true});
+ const [events,staff]=await Promise.all([readRecords(s.AuditLog,{action:{$in:actions},created_date:timestamps}),readRecords(s.Employee)]);
  const names=new Map(staff.flatMap(e=>[[e.id,e.full_name],[e.user_id,e.full_name]]).filter(([id])=>id));names.set(user.id,user.full_name||employee?.full_name||user.email);
  const identities=[employee?.id,user.id,user.email].filter(Boolean),rows=[];
  for(const [entity,type] of Object.entries(types)){
@@ -39,7 +40,7 @@ export async function approvalHistory(client,user,body){
      // Historical metadata remains useful when no server audit event was retained.
      // Never infer approval from a paid/posted status or fabricate an actor/date.
      const time=doc.approved_at;
-     if(time&&Number.isFinite(Date.parse(time))&&businessDate(new Date(time))>=from&&businessDate(new Date(time))<=to&&!related.some(e=>e.action!=='confirm_handover'))rows.push(make(entity+':'+doc.id,time,doc.approved_by_user_id||doc.approved_by_name||doc.approved_by,'','Approval metadata','Approved'));
+     if(isInDateRange(time,{from,to})&&!related.some(e=>e.action!=='confirm_handover'))rows.push(make(entity+':'+doc.id,time,doc.approved_by_user_id||doc.approved_by_name||doc.approved_by,'','Approval metadata','Approved'));
    }
  }
  return {rows:rows.sort((a,b)=>b.approved_at.localeCompare(a.approved_at)||a.id.localeCompare(b.id)),scope:role==='admin'?'Company approval history':'Approvals visible to your role and your own records',from,to};

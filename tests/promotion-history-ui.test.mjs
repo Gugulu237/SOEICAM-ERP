@@ -20,7 +20,7 @@ const compiled = await build({
   bundle: true, platform: 'node', format: 'cjs', write: false,
   plugins: [{name: 'promotion-history', setup(build) {
     build.onResolve({filter: /^react$/}, ({importer}) => {
-      const component = importer.match(/(Promotion\w+)\.jsx$/)?.[1];
+      const component = importer.match(/(Promotion\w+|AccountingPeriodPicker)\.jsx$/)?.[1];
       return component && {path: component, namespace: 'report-hooks'};
     });
     build.onLoad({filter: /.*/, namespace: 'report-hooks'}, ({path}) => ({
@@ -164,7 +164,6 @@ const namedButton = (state, name) => state.buttons.find(button => button.name ==
 const customerButtons = state => state.buttons.filter(button => typeof button['aria-expanded'] === 'boolean');
 const customerButton = (state, name) => customerButtons(state).find(button => button.text.includes(name));
 const control = (state, name) => state.controls.find(input => input['aria-label'] === name);
-const periodSelector = state => state.controls.find(input => input.tag === 'select' && input.value === 'month');
 function change(control, value) {
   assert.ok(control, 'expected the filter to be available');
   control.onChange({target: {value}});
@@ -320,7 +319,7 @@ test('read-only history reloads the selected period without retaining customers 
   assert.equal(namedButton(f.state, 'Issue Degustation'), undefined);
   assert.equal(namedButton(f.state, 'Collect Returns'), undefined);
   assert.equal(namedButton(f.state, 'Record exchange'), undefined);
-  change(periodSelector(f.state), 'previous_month');
+  click(namedButton(f.state, 'Last month'));
   const html = await f.settle();
   assert.equal(control(f.state, 'History employee').value, '');
   assert.deepEqual(f.state.calls, [november, october]);
@@ -340,7 +339,7 @@ test('late responses and report errors cannot display stale totals or real-looki
   await f.state.flush();
   const pending = f.draw();
   assert.doesNotMatch(pending, /0 FCFA|Sample Retailer/);
-  change(periodSelector(f.state), 'previous_month');
+  click(namedButton(f.state, 'Last month'));
   const failed = await f.settle();
   assert.match(failed, /History unavailable/);
   finishNovember(f.state.history);
@@ -379,4 +378,16 @@ test('the stock actions are available in French', async t => {
   assert.ok(namedButton(f.state, 'Collecter les retours'));
   assert.ok(namedButton(f.state, 'Sortir des dégustations'));
   assert.match(customerButton(f.state, 'Sample Retailer').text, /245,63 FCFA/);
+});
+
+test('the promotions year picker requests a complete past year and caps the current year at today', async t => {
+  const f = fixture();
+  t.after(() => f.close());
+  await f.settle();
+  click(namedButton(f.state,'Year'));
+  await f.settle();
+  assert.deepEqual(f.state.calls.at(-1),{...november,from:'2026-01-01'});
+  click(namedButton(f.state,'Previous year'));
+  await f.settle();
+  assert.deepEqual(f.state.calls.at(-1),{...november,from:'2025-01-01',to:'2025-12-31'});
 });

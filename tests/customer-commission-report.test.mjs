@@ -134,3 +134,14 @@ test('month selection validates real dates, year transitions, current-month cuto
  assert.equal(commissionMonth('2024-02','2026-11-09').to,'2024-02-29');assert.equal(commissionMonth('2025-12','2026-11-09').to,'2025-12-31');assert.equal(period.to,'2026-11-09');
  for(const month of ['2026-13','2026-00','2026-1','2026-12'])assert.throws(()=>commissionMonth(month,'2026-11-09'));
 });
+
+test('custom commission dates select registrations with inclusive boundaries and preserve portfolio scope',async()=>{
+ const {client,s}=await backend();
+ await s.Customer.update('customer-a',{acquisition_date:'2025-12-31'});
+ const report=range=>customerCommissionAction(client,user,{action:'customerCommissions',...range});
+ const includes=await report({from:'2025-12-31',to:'2026-01-02'});
+ assert.equal(includes.agents[0].registered_customers,1);assert.equal(includes.customers[0].registered_in_period,true);assert.equal(includes.scope,'own');
+ assert.equal((await report({from:'2026-01-01',to:'2026-01-02'})).agents[0].registered_customers,0);
+ for(const range of [{from:'2026-01-01'},{from:'2026-02-31',to:'2026-03-01'},{from:'2026-01-02',to:'2025-12-31'},{from:'2026-01-01',to:'9999-01-01'},{month:'2026-01',from:'2026-01-01',to:'2026-01-02'}])await assert.rejects(report(range),/valid date range/);
+ await assert.rejects(report({from:'2025-12-31',to:'2026-01-02',commercialId:'other'}),{status:403});
+});

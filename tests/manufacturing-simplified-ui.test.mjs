@@ -27,6 +27,7 @@ let compiled;
 async function renderer(){
   if(compiled)return compiled;
   const mocks={
+    '@/components/manufacturing/AssemblyHistory':'import React from "react";export default props=>React.createElement("section",null,props.latest?"Latest posted assembly":"Posted assembly list");',
     'next/dynamic':'import React from "react";let index=0;export default ()=>{const name=["build","quality"][index++];return props=>{globalThis.__simpleManufacturing.panels.push({name,props});return React.createElement("section",null,"Mounted "+name);};};',
     '@/components/manufacturing/AssemblyBuildPanel':'export default ()=>null;',
     '@/views/QualityControl':'export default ()=>null;',
@@ -56,8 +57,8 @@ async function fixture(run,{role='admin',phone=true,query='',modules}={}){
   try{await run(r,draw);}finally{r.cleanup();delete globalThis.__simpleManufacturing;}
 }
 
-test('phone and desktop default to assemblies with three focused destinations and no recipe features',async()=>{
-  for(const phone of [true,false])await fixture(async(r,draw)=>{const html=draw(),nav=html.match(/<nav aria-label="Manufacturing sections"[^>]*>([\s\S]*?)<\/nav>/)[1];assert.match(nav,/Assemblies/);assert.match(nav,/Build assemblies/);assert.match(nav,/Batches &amp; expiry/);assert.doesNotMatch(html,/New Recipe|Recipes|New Production Order/);assert.equal(r.panels[0].name,'assemblies');assert.equal(r.panels[0].props.canPlan,true);assert.deepEqual(r.reads,[]);},{phone});
+test('phone and desktop default to assemblies with the latest posted batch and its history and no recipe features',async()=>{
+  for(const phone of [true,false])await fixture(async(r,draw)=>{const html=draw(),nav=html.match(/<nav aria-label="Manufacturing sections"[^>]*>([\s\S]*?)<\/nav>/)[1];assert.match(nav,/Assemblies/);assert.match(nav,/Build assemblies/);assert.match(nav,/Batches &amp; expiry/);assert.match(nav,/Assembly history/);assert.match(html,/Latest posted assembly/);assert.doesNotMatch(html,/New Recipe|Recipes|New Production Order/);assert.equal(r.panels[0].name,'assemblies');assert.equal(r.panels[0].props.canPlan,true);assert.deepEqual(r.reads,[]);},{phone});
 });
 
 test('old assembly links normalize without dropping selection and primary batch navigation mounts actual tracking',async()=>fixture(async(r,draw)=>{

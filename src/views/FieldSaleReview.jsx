@@ -1,5 +1,7 @@
 
 /* localized-messages */
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
+import {isInDateRange} from '@/lib/accounting-period';
 import { sourceMessage, uiMessage } from '@/lib/i18n';
 
 /* localized-interface */
@@ -43,6 +45,7 @@ export default function FieldSaleReview() {
   const { toast } = useToast();
   const navigate=useNavigate(),[reversing,setReversing]=useState(false);
   const [filter, setFilter] = useState("queue");
+  const [period, setPeriod] = useState({from:'', to:''});
   const [sales, setSales] = useState([]);
   const [selected, setSelected] = useState(null);
   const [lines, setLines] = useState([]);
@@ -52,6 +55,7 @@ export default function FieldSaleReview() {
   const [error, setError] = useState('');
   const loadRequest = useRef(0);
 
+  const visibleSales = sales.filter(row=>isInDateRange(row.transaction_date || row.created_date,period));
   const active = FILTERS.find((f) => f.key === filter);
 
   const load = async () => {
@@ -193,6 +197,7 @@ export default function FieldSaleReview() {
       <PageHeader title={ui("Field Sale Review")} subtitle={ui("Check the receipt, then approve and post")} />
       {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-4 text-sm text-red-700">{uiMessage(error)} <button className="underline" onClick={load}>{ui("Retry")}</button></p>}
 
+      <AccountingPeriodPicker {...period} allowOpen onChange={setPeriod}/>
       <Tabs value={filter} onValueChange={setFilter} className="mb-4">
         <TabsList className="flex h-auto flex-wrap justify-start">
           {FILTERS.map((f) => <TabsTrigger key={f.key} value={f.key}>{f.label}</TabsTrigger>)}
@@ -203,8 +208,8 @@ export default function FieldSaleReview() {
         <div className="flex justify-center py-24"><Loader2 className="w-6 h-6 animate-spin text-slate-400" /></div>
       ) : (
         <Card><CardContent className="p-0 divide-y divide-slate-100">
-          {!sales.length && <p className="p-4 text-sm text-slate-500">{ui("Nothing in this list.")}</p>}
-          {sales.map((s) => (
+          {!visibleSales.length && <p className="p-4 text-sm text-slate-500">{ui("Nothing in this list.")}</p>}
+          {visibleSales.map((s) => (
             <button key={s.id} onClick={() => open(s)} className="w-full text-left flex items-center justify-between px-4 py-3 hover:bg-slate-50">
               <div>
                 <div className="font-medium text-slate-800">{s.sale_number} — {s.customer_name}</div>

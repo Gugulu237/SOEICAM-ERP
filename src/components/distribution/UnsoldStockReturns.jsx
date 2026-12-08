@@ -3,6 +3,8 @@ import {ui, uiMessage} from '@/lib/i18n';
 import {useLocaleRender} from '@/lib/localization';
 import {invokeFieldOps} from '@/lib/field-ops';
 import {formatDate, formatQuantity} from '@/lib/formatters';
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
+import {isInDateRange} from '@/lib/accounting-period';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 
@@ -33,6 +35,8 @@ export default function UnsoldStockReturns({mode = 'own', onChanged}) {
   }, [mode, reset]);
   useEffect(() => {setData(null); reset(); load(); return () => {sequence.current++;};}, [load, reset]);
   const receiving = mode === 'receive';
+  const [period,setPeriod]=useState({from:'',to:''});
+  const requests=(data?.requests||[]).filter(request=>receiving||isInDateRange(request.requested_at,period));
   const record = selected?.kind === 'run' ? data?.runs.find(row => row.id === selected.id) : data?.requests.find(row => row.id === selected?.id);
   const rows = record?.rows || [], countReady = rows.length > 0 && rows.every(row => sameQuantity(counts[row.product_id], row.quantity));
   const countTouched = rows.some(row => counts[row.product_id] !== undefined && counts[row.product_id] !== '');
@@ -65,7 +69,9 @@ export default function UnsoldStockReturns({mode = 'own', onChanged}) {
     {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{ui(notice)}</p>}
     {data && !selected && <>
       {!receiving && <div className="grid gap-3 md:grid-cols-2">{data.runs.map(run => <article key={run.id} className="space-y-3 rounded-xl border bg-white p-4"><div><h3 className="font-semibold">{run.dispatch_number || ui('Assigned load')}</h3><p className="mt-1 text-sm text-slate-500">{run.holder_name}{run.driver_name ? ' - ' + run.driver_name : ''}</p><p className="mt-1 text-xs text-slate-500">{run.vehicle_name || ui('Employee-held goods')} - {formatDate(run.dispatch_date)}</p><p className="mt-1 text-xs text-slate-500">{ui('Receiving warehouse')}: {run.warehouse_name}</p></div><div className="space-y-1 text-sm">{run.rows.map(row => <p key={row.product_id} className="flex justify-between gap-3"><span>{row.product_name}</span><span className="shrink-0 font-medium">{formatQuantity(row.quantity)} {row.unit}</span></p>)}</div>{run.error && <p role="alert" className="text-sm text-red-700">{uiMessage(run.error)}</p>}{run.pending_request_id ? <p className="text-sm text-amber-800">{ui('Awaiting warehouse receipt')}</p> : <Button variant="outline" disabled={busy || loading || !!run.error || !run.rows.length} aria-label={ui('Count unsold goods') + ': ' + (run.dispatch_number || run.id)} onClick={() => choose('run', run.id)}>{ui('Count unsold goods')}</Button>}</article>)}</div>}
-      {data.requests.length > 0 && <div className="space-y-3"><h3 className="text-sm font-semibold">{ui(receiving ? 'Warehouse return requests' : 'My return requests')}</h3>{data.requests.map(request => <article key={request.id} className="rounded-xl border bg-white p-4"><div className="flex flex-wrap items-start justify-between gap-2"><div><h4 className="font-semibold">{request.dispatch_number || ui('Assigned load')}</h4><p className="mt-1 text-xs text-slate-500">{request.holder_name}{request.driver_name ? ' - ' + request.driver_name : ''} - {request.warehouse_name}</p><p className="mt-1 text-xs text-slate-500">{formatDate(request.requested_at)}</p></div><span className="text-xs font-medium">{ui(statusText(request.status))}</span></div>{request.review_note && <p className="mt-2 text-sm text-slate-600">{request.review_note}</p>}{request.error && <p role="alert" className="mt-2 text-sm text-red-700">{uiMessage(request.error)}</p>}<Button className="mt-3" variant="outline" disabled={busy || loading} aria-label={ui('Review return') + ': ' + (request.dispatch_number || request.id)} onClick={() => choose('request', request.id)}>{ui('Review return')}</Button></article>)}</div>}
+      {data.requests.length > 0 && <div className="space-y-3"><h3 className="text-sm font-semibold">{ui(receiving ? 'Warehouse return requests' : 'My return requests')}</h3>{!receiving&&<AccountingPeriodPicker {...period} allowOpen onChange={setPeriod}/>}
+        {!requests.length&&<p className="text-sm text-slate-500">{ui('No records found')}</p>}
+        {requests.map(request => <article key={request.id} className="rounded-xl border bg-white p-4"><div className="flex flex-wrap items-start justify-between gap-2"><div><h4 className="font-semibold">{request.dispatch_number || ui('Assigned load')}</h4><p className="mt-1 text-xs text-slate-500">{request.holder_name}{request.driver_name ? ' - ' + request.driver_name : ''} - {request.warehouse_name}</p><p className="mt-1 text-xs text-slate-500">{formatDate(request.requested_at)}</p></div><span className="text-xs font-medium">{ui(statusText(request.status))}</span></div>{request.review_note && <p className="mt-2 text-sm text-slate-600">{request.review_note}</p>}{request.error && <p role="alert" className="mt-2 text-sm text-red-700">{uiMessage(request.error)}</p>}<Button className="mt-3" variant="outline" disabled={busy || loading} aria-label={ui('Review return') + ': ' + (request.dispatch_number || request.id)} onClick={() => choose('request', request.id)}>{ui('Review return')}</Button></article>)}</div>}
       {!data.requests.length && (receiving || !data.runs.length) && <p className="rounded-xl border bg-white p-6 text-sm text-slate-500">{ui(receiving ? 'No unsold goods are awaiting warehouse receipt.' : 'No issued load or return request is available.')}</p>}
     </>}
     {record && <article className="space-y-4 rounded-xl border bg-white p-4 sm:p-5">

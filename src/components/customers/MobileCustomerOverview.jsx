@@ -13,12 +13,12 @@ import StatusBadge from '@/components/shared/StatusBadge';
 
 // Fiche client: the export's three figures, contact card, responsible person,
 // branches and recent history, using only this customer's loaded ERP records.
-export default function MobileCustomerOverview({partner,balanceLabel='Account balance due',balance=customerAccountBalance(partner),deliveryBalances,billingSummary,sales=[],monthlySales=null,subPartners=[],locationsByCustomer={},onSelect,onEditGps,onSale,loading=false,salesUnavailable=false,salesError='',onRetrySales}) {
+export default function MobileCustomerOverview({partner,balanceLabel='Account balance due',balance=customerAccountBalance(partner),deliveryBalances,billingSummary,sales=[],monthlySales=null,invoiceLabel='Invoiced this month',subPartners=[],locationsByCustomer={},onSelect,onEditGps,onSale,loading=false,salesUnavailable=false,salesError='',onRetrySales}) {
   const [mapPoint,setMapPoint]=useState(null);
   const points=locationsByCustomer[partner.id]?.length?locationsByCustomer[partner.id]:[partner];
   const initials=(partner.acquired_by_name||partner.registered_by_name||'?').split(/\s+/).filter(Boolean).slice(0,2).map(word=>word[0]).join('').toUpperCase();
   return <div data-mobile-customer-profile className="space-y-5 sm:hidden">
-    <div className="grid grid-cols-3 gap-2">{[[ui('Invoiced this month'),loading||monthlySales===null?'—':formatXAF(monthlySales)],[ui(balanceLabel),balance===null?'—':formatAccountingXAF(balance)],[ui('Branches'),subPartners.length]].map(([label,value])=><div key={label} className="min-w-0 rounded-xl border bg-white p-3"><p className="text-[11px] leading-4 text-muted-foreground">{label}</p><p className="mt-1 break-words text-sm font-bold tabular-nums">{value}</p></div>)}</div>
+    <div className="grid grid-cols-3 gap-2">{[[ui(invoiceLabel),loading||monthlySales===null?'—':formatXAF(monthlySales)],[ui(balanceLabel),balance===null?'—':formatAccountingXAF(balance)],[ui('Branches'),subPartners.length]].map(([label,value])=><div key={label} className="min-w-0 rounded-xl border bg-white p-3"><p className="text-[11px] leading-4 text-muted-foreground">{label}</p><p className="mt-1 break-words text-sm font-bold tabular-nums">{value}</p></div>)}</div>
     {billingSummary}
     <section><h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-primary">{ui('Contact')} · {ui('Delivery location')}</h3><div className="divide-y rounded-xl border bg-white">
       <div className="flex min-h-12 items-center justify-between gap-3 px-3 py-2"><span className="text-xs text-muted-foreground">{ui('Phone')}</span>{partner.phone?<a href={'tel:'+partner.phone} className="flex min-h-11 items-center gap-2 text-sm font-semibold"><Phone size={15}/>{partner.phone}</a>:<span className="text-xs text-muted-foreground">{ui('Not recorded')}</span>}</div>

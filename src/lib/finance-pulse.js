@@ -1,40 +1,22 @@
 /* localized-metadata */
 import {isOpeningRecord} from './opening-records.js';
-import {ui} from './i18n.js';
+import {businessDate} from './business-date.js';
+import {readAll} from './field-pos.js';
+import {presetRange} from './expense-register.js';
+import {dateRangeQuery} from './record-period-query.js';
 // Aggregates a quick financial health snapshot for a chosen period.
 import { erp } from "@/api/erpClient";
 
-export const PERIODS = [
-  { key: "today", get label(){return ui("Today");} },
-  { key: "week", get label(){return ui("This Week");} },
-  { key: "month", get label(){return ui("This Month");} },
-  { key: "quarter", get label(){return ui("This Quarter");} },
-  { key: "year", get label(){return ui("This Year");} },
-];
-
 const SPOILAGE_TYPES = ["damage", "expiry"];
 
-export function periodRange(key, ref = new Date()) {
-  const d = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate());
-  let start;
-  if (key === "today") start = d;
-  else if (key === "week") { start = new Date(d); start.setDate(d.getDate() - ((d.getDay() + 6) % 7)); }
-  else if (key === "month") start = new Date(d.getFullYear(), d.getMonth(), 1);
-  else if (key === "quarter") start = new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3, 1);
-  else start = new Date(d.getFullYear(), 0, 1);
-  const end = new Date(d);
-  end.setDate(end.getDate() + 1);
-  return { start, end };
-}
-
-function iso(date) {
-  return date.toISOString().slice(0, 10);
-}
-
-function inRange(dateStr, start, end) {
-  if (!dateStr) return false;
-  const v = String(dateStr).slice(0, 10);
-  return v >= iso(start) && v < iso(end);
+export function pulsePreset(key, today = businessDate()) {
+  if (key === 'today') return {from: today, to: today};
+  if (key === 'week') {
+    const monday = new Date(today + 'T12:00:00Z');
+    monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+    return {from: monday.toISOString().slice(0, 10), to: today};
+  }
+  return presetRange(key, today);
 }
 
 function sum(rows, field) {
@@ -42,31 +24,27 @@ function sum(rows, field) {
 }
 
 // Returns cash position plus period totals for sales, purchases, expenses and spoilage.
-export async function getFinancePulse(periodKey, {includePurchases=true}={}) {
-  const { start, end } = periodRange(periodKey);
-
-  const [accounts, invoices, purchases, treasuryTx, movements] = await Promise.all([
-    erp.entities.TreasuryAccount.filter({ is_active: true }),
-    erp.entities.Invoice.list("-invoice_date", 1000),
-    includePurchases?erp.entities.PurchaseOrder.list("-order_date", 1000):[],
-    erp.entities.TreasuryTransaction.list("-transaction_date", 1000),
-    erp.entities.StockMovement.list("-created_date", 1000),
+export async function getFinancePulse(period, {includePurchases=true}={}) {
+  const dates = dateRangeQuery(period);
+  const hasBounds = Boolean(period.from || period.to);
+  const dated = field => hasBounds ? {[field]: dates} : {};
+  const spoilageQuery = {movement_type: {$in: SPOILAGE_TYPES}};
+  if (hasBounds) {
+    spoilageQuery.$or = [
+      {movement_date: dates},
+      {movement_date: {$in: [null, '']}, created_date: dateRangeQuery(period, {timestamp: true})},
+    ];
+  }
+  const [accounts, invoices, purchases, periodExpenses, movements] = await Promise.all([
+    readAll(erp.entities.TreasuryAccount, {is_active: true}, 'id'),
+    readAll(erp.entities.Invoice, dated('invoice_date'), 'id'),
+    includePurchases ? readAll(erp.entities.PurchaseOrder, dated('order_date'), 'id') : [],
+    readAll(erp.entities.TreasuryTransaction, {transaction_type: 'expense', ...dated('transaction_date')}, 'id'),
+    readAll(erp.entities.StockMovement, spoilageQuery, 'id'),
   ]);
-
-  const periodInvoices = invoices.filter(i =>
-    !isOpeningRecord(i) && i.status !== "cancelled" && i.status !== "draft" && inRange(i.invoice_date, start, end)
-  );
-  const periodPurchases = purchases.filter(p =>
-    !["draft", "cancelled"].includes(p.status) && inRange(p.order_date, start, end)
-  );
-  const periodExpenses = treasuryTx.filter(t =>
-    t.transaction_type === "expense" && inRange(t.transaction_date, start, end)
-  );
-  const periodSpoilage = movements.filter(m =>
-    SPOILAGE_TYPES.includes(m.movement_type) &&
-    m.status !== "reversed" &&
-    inRange(m.movement_date || m.created_date, start, end)
-  );
+  const periodInvoices = invoices.filter(row => !isOpeningRecord(row) && !['cancelled', 'draft'].includes(row.status));
+  const periodPurchases = purchases.filter(row => !['cancelled', 'draft'].includes(row.status));
+  const periodSpoilage = movements.filter(row => row.status !== 'reversed');
 
   const cashByType = {};
   accounts.forEach(a => { cashByType[a.account_type] = (cashByType[a.account_type] || 0) + (a.balance || 0); });
@@ -78,7 +56,7 @@ export async function getFinancePulse(periodKey, {includePurchases=true}={}) {
   const spoilage = sum(periodSpoilage, "total_value");
 
   return {
-    start, end,
+    from: period.from, to: period.to,
     cashTotal: accounts.reduce((s, a) => s + (a.balance || 0), 0),
     accounts,
     cashByType,

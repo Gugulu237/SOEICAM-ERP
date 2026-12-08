@@ -196,3 +196,20 @@ test('warehouse receipt removes a packaging-only holder while retaining the retu
   const receivedPackaging=(await f.s.StockBalance.list()).find(row=>row.product_id===container.id&&row.warehouse_id!==bin.id&&row.quantity>0);
   assert.equal(receivedPackaging.quantity,2);assert.equal(receivedPackaging.qc_status,'quarantine');assert.ok(receivedPackaging.inventory_recovery_received_at);
 });
+
+test('distribution periods count supplies and acquisitions at the boundaries and retain current holdings',async()=>{
+  const f=await setup(),{dispatch}=await f.run(f.body);
+  const sale=await supply(f,dispatch),from='2020-05-01',to='2020-05-31';
+  await f.s.FieldSale.update(sale.id,{transaction_date:from});
+  await f.s.Customer.update('customer-a',{acquisition_date:to});
+  const read=(start,end)=>distributionControlAction(f.client,{id:'gm',role:'admin'},{action:'distributionControl',from:start,to:end});
+  const report=await read(from,to),agent=report.agents.find(a=>a.id===f.agent.id);
+  assert.equal(agent.sales,1000);
+  assert.equal(agent.new_customers,1);
+  assert.equal(agent.has_current_stock,true);
+  const excluded=(await read('2020-05-02','2020-05-30')).agents.find(a=>a.id===f.agent.id);
+  assert.equal(excluded.sales,0);
+  assert.equal(excluded.new_customers,0);
+  assert.equal(excluded.has_current_stock,true);
+  await assert.rejects(read(to,from),/valid start and end date/);
+});

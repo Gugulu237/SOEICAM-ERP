@@ -5,7 +5,7 @@ import {createRequire} from 'node:module';
 import {hookRuntime} from './helpers/commercial-ui.mjs';
 const require=createRequire(import.meta.url);
 async function compiled(){
- const output=await build({stdin:{contents:"import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Register from './src/components/accounting/JournalRegister.jsx';export * from './src/lib/journal-register.js';export const render=()=>renderToStaticMarkup(React.createElement(Register));",resolveDir:process.cwd(),loader:'jsx'},bundle:true,format:'cjs',platform:'node',write:false,plugins:[{name:'register',setup(b){
+ const output=await build({stdin:{contents:"import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Register from './src/components/accounting/JournalRegister.jsx';import Feed from './src/components/accounting/JournalActivityFeed.jsx';export const renderFeed=props=>renderToStaticMarkup(React.createElement(Feed,props));export * from './src/lib/journal-register.js';export const render=()=>renderToStaticMarkup(React.createElement(Register));",resolveDir:process.cwd(),loader:'jsx'},bundle:true,format:'cjs',platform:'node',write:false,plugins:[{name:'register',setup(b){
  b.onResolve({filter:/^react$/},a=>/(JournalRegister|JournalActivityFeed|AccountingIntegrityCheck)\.jsx$/.test(a.importer)?{path:a.importer,namespace:'hooks'}:undefined);
  b.onLoad({filter:/.*/,namespace:'hooks'},a=>({contents:'import React from '+JSON.stringify(require.resolve('react'))+';const key='+JSON.stringify(a.path)+';export default React;export const useState=v=>globalThis.__register.state(key,v),useRef=v=>globalThis.__register.ref(key,v),useEffect=(fn,d)=>globalThis.__register.effect(key,fn,d);',resolveDir:process.cwd()}));
  const mocks={
@@ -57,4 +57,22 @@ test('integrity findings link every repeated source journal without hiding poste
   draw();await r.flush();draw();await r.buttons.find(button=>button.label==='Check accounting').onClick();
   const html=draw();assert.match(html,/Several posted journals use the same source document/);assert.match(html,/Review repeated source postings/);assert.match(html,/href="\/accounting\/journals\/first"/);assert.match(html,/href="\/accounting\/journals\/second"/);assert.match(html,/All posted amounts remain included/);assert.match(html,/No records were changed/);
  }finally{globalThis.fetch=oldFetch;r.cleanup();delete globalThis.__register;}
+});
+
+test('journal activity applies the selected Cameroon dates to each cursor page',async()=>{
+ const ui=await compiled(),r=runtime(),calls=[];
+ globalThis.__register=r;
+ r.client.entities.AuditLog.filter=async(query,options)=>{
+  calls.push({query,options});
+  const next=!!options.cursor;
+  return {items:[{id:next?'older':'latest',description:next?'Older event':'Latest event'}],has_more:!next,next_cursor:next?null:'older-events'};
+ };
+ const draw=()=>{r.beforeRender();return ui.renderFeed({from:'2026-10-01',to:'2026-10-31'});};
+ try{
+  draw();await r.flush();assert.match(draw(),/Latest event/);
+  r.buttons.find(button=>button.label==='Load more').onClick();draw();await r.flush();
+  const html=draw();assert.match(html,/Older event/);assert.match(html,/Latest event/);assert.doesNotMatch(html,/Load more/);
+  assert.equal(calls[1].options.cursor,'older-events');
+  for(const {query} of calls)assert.deepEqual(query,{module:'accounting',created_date:{$gte:'2026-09-30T23:00:00.000Z',$lt:'2026-10-31T23:00:00.000Z'}});
+ }finally{r.cleanup();delete globalThis.__register;}
 });

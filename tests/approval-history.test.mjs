@@ -4,6 +4,16 @@ import {fixture,date,user} from './helpers/cashier.mjs';
 import {approvalHistory} from '../src/server/domain/approval-history.js';
 import {isReadOnlyFunction} from '../src/lib/function-actions.js';
 const gm={id:'gm',role:'admin',full_name:'Manager'},range={from:date.slice(0,8)+'01',to:date};
+test('approval history includes the last fractional second of the Cameroon month and local legacy timestamps',async()=>{
+ const {entities,client}=await fixture();
+ const payment=await entities.Payment.create({payment_number:'DECEMBER'});
+ const event={action:'approve_customer_receipt',audit_source:'server_verified',entity_type:'Payment',entity_id:payment.id,user_id:'gm'};
+ const last=await entities.AuditLog.create({...event,created_date:'2026-12-31T22:59:59.999999Z'});
+ await entities.AuditLog.create({...event,created_date:'2026-12-31T23:00:00.000Z'});
+ const legacy=await entities.Payment.create({payment_number:'LEGACY',approved_at:'2026-12-31T23:45:00'});
+ const result=await approvalHistory(client,gm,{from:'2026-12-01',to:'2026-12-31'});
+ assert.deepEqual(new Set(result.rows.map(row=>row.id)),new Set([last.id,'Payment:'+legacy.id]));
+});
 test('history retains approved payments after posting or reversal and preserves repeated decisions without inferring paid status',async()=>{
  const f=await fixture(),s=f.entities,approved=date+'T09:00:00.000Z';
  const paid=await s.Payment.create({payment_number:'RCP-1',payment_type:'customer_payment',status:'posted',amount:1200,approved_at:approved,approved_by_user_id:'gm',journal_id:'journal'});

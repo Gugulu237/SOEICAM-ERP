@@ -8,33 +8,37 @@ import { useNavigate } from "@/lib/router";
 import { formatAccountingXAF } from "@/lib/formatters";
 import { branchTotalDue, customerAccountBalance, customerOpenInvoiceQuery, headquartersDueForBranch } from '@/lib/customer-billing-summary';
 import { customerInvoiceQuery } from '@/lib/customer-mobile-summary';
+import {dateRangeQuery} from '@/lib/record-period-query';
 import { Button } from "@/components/ui/button";
 import { Store, Pencil, ChevronRight, MapPin } from "lucide-react";
 
 // Roll-up of a main partner and all its sub-partners (branches).
-export default function PartnerGroupPanel({ partner, subPartners = [], deliveryBalances, locationsByCustomer = {}, onSelect }) {
+const allDates={from:'',to:''};
+export default function PartnerGroupPanel({ partner, subPartners = [], period=allDates, deliveryBalances, locationsByCustomer = {}, onSelect }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const navigate = useNavigate();
-  const [metrics, setMetrics] = useState(null);
+  const [result,setResult]=useState(null);
+  const metrics=result?.period===period?result.metrics:null;
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     const ids = [...new Set([partner.id, ...subPartners.filter(branch => branch.parent_id === partner.id).map(branch => branch.id)])];
-    setMetrics(null);
+    const bounded=!!(period.from||period.to), bounds=dateRangeQuery(period);
+    setResult(null);
     Promise.allSettled([
-      erp.entities.SalesOrder.aggregate({ query: { customer_id: { $in: ids }, status: { $in: ["delivered", "partially_delivered", "invoiced"] } }, groupBy: "customer_id", sum: ["total"] }),
-      erp.entities.Invoice.aggregate({ query: customerInvoiceQuery({ $in: ids }), groupBy: "customer_id", sum: "total" }),
+      erp.entities.SalesOrder.aggregate({ query: { customer_id: { $in: ids }, status: { $in: ["delivered", "partially_delivered", "invoiced"] }, ...(bounded&&{order_date:bounds}) }, groupBy: "customer_id", sum: ["total"] }),
+      erp.entities.Invoice.aggregate({ query: {...customerInvoiceQuery({ $in: ids }), ...(bounded&&{invoice_date:bounds})}, groupBy: "customer_id", sum: "total" }),
       erp.entities.Invoice.aggregate({ query: customerOpenInvoiceQuery({ $in: ids }), groupBy: "customer_id", sum: "balance" }),
-      erp.entities.SpoilageRecord.aggregate({ query: { customer_id: { $in: ids } }, groupBy: "customer_id", sum: ["total_value"] }),
+      erp.entities.SpoilageRecord.aggregate({ query: { customer_id: { $in: ids }, ...(bounded&&{reported_date:bounds}) }, groupBy: "customer_id", sum: ["total_value"] }),
     ]).then(results => {
       if (cancelled) return;
       const metricFields = [['delivered', 'sum_total'], ['invoiced', 'sum_total'], ['outstanding', 'sum_balance'], ['spoilage', 'sum_total_value']];
-      setMetrics(Object.fromEntries(metricFields.map(([name, field], index) => [name, results[index].status === 'fulfilled' ? new Map(results[index].value.rows.map(row => [row.customer_id, Number(row[field] || 0)])) : null])));
+      setResult({period,metrics:Object.fromEntries(metricFields.map(([name, field], index) => [name, results[index].status === 'fulfilled' ? new Map(results[index].value.rows.map(row => [row.customer_id, Number(row[field] || 0)])) : null]))});
     });
     return () => { cancelled = true; };
-  }, [partner.id, subPartners, reload]);
+  }, [partner.id, subPartners, reload,period]);
 
   const metric = (name, id) => metrics?.[name] ? metrics[name].get(id) || 0 : null;
   const groupTotal = name => metrics?.[name] ? [...metrics[name].values()].reduce((sum, value) => sum + value, 0) : null;
@@ -53,7 +57,7 @@ export default function PartnerGroupPanel({ partner, subPartners = [], deliveryB
         <div className="bg-white border border-slate-200 rounded-xl p-3">
           <p className="text-xs uppercase tracking-wide text-slate-500">{ui("Invoiced")}</p>
           <p className="text-lg font-bold text-slate-900">{display(groupTotal('invoiced'))}</p>
-          <p className="text-xs text-slate-500">{ui('Open invoice balance')} · {display(groupTotal('outstanding'))}</p>
+          <p className="text-xs text-slate-500">{ui('Open invoice balance')}{(period.from||period.to)&&' ('+ui('All dates')+')'} · {display(groupTotal('outstanding'))}</p>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-3">
           <p className="text-xs uppercase tracking-wide text-slate-500">{ui("Delivered Value")}</p>

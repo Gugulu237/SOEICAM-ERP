@@ -4,6 +4,7 @@ import { readRecords } from './commercial-workspace.js';
 import { recoveredPackagingAccount } from './recovered-packaging-account.js';
 import { adjustmentAccess } from './inventory-adjustment-access.js';
 import { businessDate } from '../../lib/business-date.js';
+import {dateRangeQuery} from '../../lib/record-period-query.js';
 import { isAssemblyInventoryType } from '../../lib/item-types.js';
 import { stockUnit, unitFactor } from '../../lib/item-units.js';
 import { countedQuantity, roundMoney, roundQuantity } from '../../lib/inventory-audit.js';
@@ -21,6 +22,17 @@ export async function expiryRecoveryAction(client,user,body) {
   if(role!=='admin' && employee?.status!=='active')throw Error('An active staff account is required.');
   client.auth.assertModule?.(role==='cashier'?'accounting':'inventory');
   const s=client.asServiceRole.entities;
+  if(body.action==='disposalHistory'){
+    if(!['admin','cashier','warehouse_manager'].includes(role))throw Object.assign(Error('Accounting handles expired-stock disposal and recovery.'),{status:403});
+    client.auth.assertModule?.('accounting');
+    const dates=dateRangeQuery({from:body.from,to:body.to},{timestamp:true});
+    const query={module:'expiry_recovery',action:'dispose_expired_stock'};
+    if(Object.keys(dates).length)query.created_date=dates;
+    const events=await readRecords(s.AuditLog,query);
+    return {history:events.filter(event=>event.audit_source!=='client_reported')
+      .sort((a,b)=>Date.parse(b.created_date)-Date.parse(a.created_date)||String(b.id).localeCompare(String(a.id)))
+      .map(event=>({...event.inventory_recovery_result,id:event.id,date:event.created_date,actor:event.user_name}))};
+  }
   const [products,warehouses,balances,accounts,treasury]=await Promise.all([readRecords(s.Product),readRecords(s.Warehouse),readRecords(s.StockBalance),readRecords(s.Account),readRecords(s.TreasuryAccount)]);
   const pmap=new Map(products.map(p=>[p.id,p])),wmap=new Map(warehouses.map(w=>[w.id,w]));
   const treasuryIds=new Set(treasury.map(t=>t.gl_account_id));

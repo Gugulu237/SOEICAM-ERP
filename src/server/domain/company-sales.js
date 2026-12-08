@@ -97,7 +97,6 @@ export async function companySalesAction(base44, user, body) {
   base44.auth?.assertModule?.(user[FEATURE_AUTHORITY]?.module==='reports'?'reports':reports?'sales_reports':'sales');
   if (role !== 'admin' && employee?.status !== 'active') throw new Error('An active sales staff account is required');
   const { from, to } = periodDates(body.from, body.to);
-  if (Date.parse(to) - Date.parse(from) > 366 * 86400000) throw new Error('Choose a sales period of up to one year');
   const stores = base44.asServiceRole.entities;
   const [invoices, fieldSales] = await Promise.all([
     readRecords(stores.Invoice, { status: { $in: [...postedInvoiceStatuses,'credited'] }, $or:[{invoice_date: { $gte: from, $lte: to }},{sale_reversal_date:{$gte:from,$lte:to}},{payment_type:{$ne:'cash'},balance:{$gt:0}}] }),

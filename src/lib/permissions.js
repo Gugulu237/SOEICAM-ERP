@@ -1,7 +1,7 @@
 
 /* localized-interface */
 import { ui } from './i18n.js';
-import {hasWorkspaceGrant} from './workspace-navigation.js';
+import {canOpenPurchasePath,hasWorkspaceGrant} from './workspace-navigation.js';
 import { ACCOUNTING_REPORT_PATHS } from './management-access.js';
 import { normalizeRole, effectiveRole, hasRoleAccess, MANAGEMENT_HIERARCHY } from '../server/domain/roles.js';
 import { INVENTORY_ROLES } from './inventory-navigation.js';
@@ -175,7 +175,7 @@ export function roleLabel(role) {
 
 // Administrators can confirm outstanding legacy purchase requests.
 export const PO_APPROVERS = ['admin'];
-export const PO_FULL_ACCESS = PURCHASE_ROLES;
+export const PO_FULL_ACCESS = ['admin'];
 // Who can disburse payments
 export const PAYMENT_DISBURSERS = ['admin', 'cashier'];
 // Who can approve production orders (GM only)
@@ -224,7 +224,7 @@ export const NAV_ROLE_ACCESS = {
   '/cockpit': ['admin'],
   '/accounting': ['admin', 'cashier','production_manager','warehouse_manager'],
   '/purchases': PURCHASE_ROLES,
-  '/suppliers': PURCHASE_ROLES,
+  '/suppliers': PO_FULL_ACCESS,
   '/inventory': INVENTORY_ROLES,
   '/items': INVENTORY_ROLES,
   '/manufacturing': QUALITY_ROLES,
@@ -266,19 +266,19 @@ export function canReceiveHandover(role) {
   return HANDOVER_RECEIVERS.includes(role);
 }
 // Field staff use dedicated workspaces; hiding navigation alone is insufficient.
-export function canOpenFieldPath(role, path, allowedModules) {
-  const [pathname,query='']=String(path||'').split('?');path=pathname;
+export function canOpenFieldPath(role, target, allowedModules, employee) {
+  const [path,query='']=String(target||'').split('?');
   role = normalizeRole(role);
   if (!role) return false;
   if (role === 'admin') return true;
-  if(['/purchases','/suppliers'].some(root=>path===root||path.startsWith(root+'/')))return false;
+  if(['/purchases','/suppliers'].some(root=>path===root||path.startsWith(root+'/')))return (!allowedModules||allowedModules.includes('purchases'))&&canOpenPurchasePath(role,employee,target);
   if(path==='/approval-history')return true;
   if(path==='/my-stock'||path==='/my-stock/new'||path==='/my-stock/returns')return role!=='hotesse';
   if (path === '/profile' || path === '/profile/') return true;
   if (role === 'driver') return ['/', '/driver', '/driver/', '/distribution', '/distribution/', '/sales-reports'].includes(path);
   if (path === '/sales-reports') return true;
   if (role === 'commercial') return ['/', '/customers', '/commercial', '/field-sales', '/field-customers', '/commercial-performance', '/cash-handovers'].some(root => root === '/' ? path === '/' : path === root || path.startsWith(root + '/'));
-  if (hasWorkspaceGrant(role,pathname+(query?'?'+query:''),allowedModules)) return true;
+  if (hasWorkspaceGrant(role,target,allowedModules)) return true;
   const isWithin = root => root === '/' ? path === '/' : path === root || path.startsWith(root + '/');
   if (isWithin('/team-workspaces')) return role === 'admin'||role==='cashier'&&new URLSearchParams(query).get('section')==='payroll';
   if (isWithin('/commercial')) return ['commercial', 'production_manager'].includes(role) && path.replace(/\/+$/, '') === '/commercial';

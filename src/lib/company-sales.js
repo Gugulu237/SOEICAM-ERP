@@ -53,11 +53,18 @@ export function salesOverview({invoices=[],fieldSales=[],from,to,today}) {
   const linked=new Map(invoices.filter(i=>i.field_sale_id && postedInvoiceStatuses.includes(i.status)).map(i=>[i.field_sale_id,i]));
   const fieldJournals=new Set(fieldSales.map(s=>s.journal_id).filter(Boolean));
   const pending=[...invoices.filter(i=>!i.field_sale_id && !fieldJournals.has(i.journal_id) && postedInvoiceStatuses.includes(i.status) && posted(i) && i.payment_type!=='cash' && Number(i.balance)>0).map(i=>({id:i.id,invoice_id:i.id,document_number:i.invoice_number,customer_name:i.customer_name,date:i.invoice_date,due_date:i.due_date,balance:roundMoney(i.balance),source:'Invoice'})),...fieldSales.filter(s=>s.status==='approved_posted' && posted(s) && Number(s.amount_due)>0).map(s=>({id:'field:'+s.id,invoice_id:linked.get(s.id)?.id || '',field_sale_id:s.id,document_number:linked.get(s.id)?.invoice_number || s.sale_number,customer_name:s.customer_name,date:s.transaction_date,due_date:s.due_date,balance:roundMoney(s.amount_due),source:linked.has(s.id)?'Supply invoice':'Uninvoiced supply'}))].sort((a,b)=>String(a.due_date || '9999').localeCompare(String(b.due_date || '9999')));
-  const daily=[];
-  for(let time=Date.parse(from+'T00:00:00Z');time<=Date.parse(to+'T00:00:00Z');time+=86400000){const date=new Date(time).toISOString().slice(0,10);daily.push({date,cash:0,credit:0,total:0,count:0});}
-  const byDate=new Map(daily.map(d=>[d.date,d]));
-  for(const row of register.rows){const day=byDate.get(row.date);if(!day)continue;day.cash=roundMoney(day.cash+row.collected);day.credit=roundMoney(day.credit+row.total-row.collected);day.total=roundMoney(day.total+row.total);day.count++;}
-  return {cash_sales:cash,credit_sales:roundMoney(register.totals.sales-cash),pending_amount:roundMoney(pending.reduce((sum,i)=>sum+i.balance,0)),pending_count:pending.length,overdue_amount:roundMoney(pending.filter(i=>i.due_date && i.due_date<today).reduce((sum,i)=>sum+i.balance,0)),pending,daily};
+  const byDate=new Map();
+  const start=Date.parse(from),end=Date.parse(to),activeDaysOnly=end-start>366*86400000;
+  const emptyDay=date=>({date,cash:0,credit:0,total:0,count:0});
+  // Long custom ranges should not allocate a row for every empty calendar day.
+  if(!activeDaysOnly){
+    for(let time=start;time<=end;time+=86400000){
+      const date=new Date(time).toISOString().slice(0,10);
+      byDate.set(date,emptyDay(date));
+    }
+  }
+  for(const row of register.rows){if(!byDate.has(row.date))byDate.set(row.date,emptyDay(row.date));const day=byDate.get(row.date);day.cash=roundMoney(day.cash+row.collected);day.credit=roundMoney(day.credit+row.total-row.collected);day.total=roundMoney(day.total+row.total);day.count++;}
+  return {cash_sales:cash,credit_sales:roundMoney(register.totals.sales-cash),pending_amount:roundMoney(pending.reduce((sum,i)=>sum+i.balance,0)),pending_count:pending.length,overdue_amount:roundMoney(pending.filter(i=>i.due_date && i.due_date<today).reduce((sum,i)=>sum+i.balance,0)),pending,daily:[...byDate.values()].sort((a,b)=>a.date.localeCompare(b.date)),...(activeDaysOnly&&{active_days_only:true})};
 }
 
 export function salesChartBuckets(daily,group='day') {

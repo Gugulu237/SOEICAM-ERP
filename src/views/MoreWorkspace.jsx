@@ -18,7 +18,7 @@ export default function MoreWorkspace(){
   useLocaleRender();
   const {logout}=useAuth(),{user,employee,role,roleLabel,principalRole,allowedModules}=useCurrentUser();
   const name=employee?.full_name||user?.full_name||user?.email||ui('My profile');
-  const modules=modulesForRole(role,allowedModules).filter(m=>!user?.centralized_inventory?.enabled||!['distribution','driver'].includes(m.key));
+  const modules=modulesForRole(role,allowedModules,employee,principalRole||role).filter(m=>!user?.centralized_inventory?.enabled||!['distribution','driver'].includes(m.key));
   return <div data-sleek-screen="more" className="mx-auto max-w-3xl space-y-5">
     <h1 className="text-2xl font-bold">{ui('More')}</h1>
     <MyProfile embedded identity={{name,role:ui(roleLabel||'Employee')}}/>

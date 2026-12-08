@@ -22,7 +22,11 @@ import PartnerSalesPanel from "./PartnerSalesPanel";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatAccountingXAF, formatXAF } from "@/lib/formatters";
 import { branchTotalDue, customerAccountBalance, customerGroupBalance, headquartersDueForBranch } from '@/lib/customer-billing-summary';
-import {customerActivityScope,customerInvoiceQuery,customerMonthInvoiceQuery} from '@/lib/customer-mobile-summary';
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
+import {businessDate} from '@/lib/business-date';
+import {dateRangeQuery} from '@/lib/record-period-query';
+import {readAll} from '@/lib/field-pos';
+import {customerActivityScope,customerInvoiceQuery} from '@/lib/customer-mobile-summary';
 import { Plus } from "lucide-react";
 
 // 360° view of one business partner: its group (sub-partners), locations,
@@ -38,12 +42,12 @@ export default function PartnerDetail({ partner, onChanged, subPartners = [], pa
     if(value==='overview')next.delete('tab');else next.set('tab',value);
     setParams(next,{replace:true});
   };
-  const phone=usePhoneLayout();
+  const phone=usePhoneLayout(),today=businessDate();
+  const [period,setPeriod]=useState(()=>({from:phone?today.slice(0,7)+'-01':'',to:phone?today:''}));
   const [mobileSales,setMobileSales]=useState({loading:true,invoices:[],total:null,error:''});
   const [salesReload,setSalesReload]=useState(0);
   const [locations, setLocations] = useState([]);
-  const [orders, setOrders] = useState([]);
-  const [spoilage, setSpoilage] = useState([]),[loadError,setLoadError]=useState('');
+  const [activity,setActivity]=useState(null),[loadError,setLoadError]=useState('');
   const loadSequence=useRef(0);
   const [spoilOpen, setSpoilOpen] = useState(false),[reportVersion,setReportVersion]=useState(0);
   const headquarters = parentPartner?.id === partner.parent_id && !parentPartner?.parent_id ? parentPartner : null;
@@ -51,19 +55,19 @@ export default function PartnerDetail({ partner, onChanged, subPartners = [], pa
 
   const load = useCallback(async () => {
     const sequence=++loadSequence.current;
-    setLocations([]);setOrders([]);setSpoilage([]);setLoadError('');
+    setLocations([]);setActivity(null);setLoadError('');
+    const bounded=!!(period.from||period.to),bounds=dateRangeQuery(period);
     try {
     const [locs, ords, spls] = await Promise.all([
       erp.entities.CustomerLocation.filter({ customer_id: partner.id, is_active: true }),
-      erp.entities.SalesOrder.filter(customerActivityScope(partner.id,headquartersId), "-order_date", 200),
-      erp.entities.SpoilageRecord.filter({ customer_id: partner.id }, "-reported_date", 200),
+      erp.entities.SalesOrder.aggregate({query:{...customerActivityScope(partner.id,headquartersId),status:{$in:['invoiced','delivered','partially_delivered']},...(bounded&&{order_date:bounds})},groupBy:'status',sum:['total']}),
+      readAll(erp.entities.SpoilageRecord,{customer_id:partner.id,...(bounded&&{reported_date:bounds})},'-reported_date,-id'),
     ]);
     if(sequence!==loadSequence.current)return;
     setLocations(locs);
-    setOrders(ords);
-    setSpoilage(spls);
+    setActivity({period,orders:ords.rows,spoilage:spls});
     } catch(error) { if(sequence===loadSequence.current)setLoadError(error.message); }
-  }, [partner.id,headquartersId]);
+  }, [partner.id,headquartersId,period]);
 
   useEffect(() => { load();return()=>{loadSequence.current++;}; }, [load]);
 
@@ -71,16 +75,18 @@ export default function PartnerDetail({ partner, onChanged, subPartners = [], pa
     if(!phone)return;
     let active=true;
     setMobileSales({loading:true,invoices:[],total:null,error:''});
+    const query={...customerInvoiceQuery(partner.id,headquartersId),...(period.from||period.to?{invoice_date:dateRangeQuery(period)}:{})};
     Promise.all([
-      erp.entities.Invoice.aggregate({query:customerMonthInvoiceQuery(partner.id,new Date(),headquartersId),groupBy:'status',sum:['total']}),
-      erp.entities.Invoice.filter(customerInvoiceQuery(partner.id,headquartersId),{sort:'-invoice_date',limit:6,include_total:false}),
-    ]).then(([summary,recent])=>{if(active)setMobileSales({loading:false,invoices:recent.items,total:summary.rows.reduce((sum,row)=>sum+Number(row.sum_total||0),0),error:''});})
-      .catch(error=>{if(active)setMobileSales({loading:false,invoices:[],total:null,error:error.message});});
+      erp.entities.Invoice.aggregate({query,groupBy:'status',sum:['total']}),
+      erp.entities.Invoice.filter(query,{sort:'-invoice_date',limit:6,include_total:false}),
+    ]).then(([summary,recent])=>{if(active)setMobileSales({period,loading:false,invoices:recent.items,total:summary.rows.reduce((sum,row)=>sum+Number(row.sum_total||0),0),error:''});})
+      .catch(error=>{if(active)setMobileSales({period,loading:false,invoices:[],total:null,error:error.message});});
     return()=>{active=false;};
-  },[phone,partner.id,headquartersId,salesReload]);
+  },[phone,partner.id,headquartersId,salesReload,period]);
   const Tools=phone?'details':'div';
-  const deliveredOrders = orders.filter(o => ["invoiced", "delivered", "partially_delivered"].includes(o.status));
-  const deliveredValue = deliveredOrders.reduce((s, o) => s + (o.total || 0), 0);
+  const current=activity?.period===period?activity:null,spoilage=current?.spoilage||[];
+  const deliveredCount=current?.orders.reduce((sum,row)=>sum+Number(row.count||0),0);
+  const deliveredValue=current?.orders.reduce((sum,row)=>sum+Number(row.sum_total||0),0);
   const spoilageValue = spoilage.reduce((s, r) => s + (r.total_value || 0), 0);
   const deliveryBalances = useHeadquartersDeliveryBalances(headquarters || partner, headquarters ? [partner] : subPartners);
   const isGroup = !partner.parent_id && subPartners.length > 0;
@@ -122,22 +128,23 @@ export default function PartnerDetail({ partner, onChanged, subPartners = [], pa
         </TabsList>
 
         <TabsContent value="overview" className="mt-4 space-y-5">
-      {phone&&<MobileCustomerOverview partner={partner} balanceLabel={balanceLabel} balance={balance} deliveryBalances={deliveryBalances} billingSummary={billingSummary} sales={mobileSales.invoices} monthlySales={mobileSales.total} loading={mobileSales.loading} salesError={mobileSales.error} onRetrySales={()=>setSalesReload(n=>n+1)} subPartners={subPartners} locationsByCustomer={locationsByCustomer} onSelect={onSelect} onEditGps={onEditGps} onSale={onSale}/>}
+      <AccountingPeriodPicker {...period} allowOpen maxDate={today} onChange={setPeriod}/>
+      {phone&&<MobileCustomerOverview invoiceLabel={period.from===today.slice(0,7)+'-01'&&period.to===today?'Invoiced this month':'Invoiced'} partner={partner} balanceLabel={balanceLabel} balance={balance} deliveryBalances={deliveryBalances} billingSummary={billingSummary} sales={mobileSales.invoices} monthlySales={mobileSales.total} loading={mobileSales.loading||mobileSales.period!==period} salesError={mobileSales.error} onRetrySales={()=>setSalesReload(n=>n+1)} subPartners={subPartners} locationsByCustomer={locationsByCustomer} onSelect={onSelect} onEditGps={onEditGps} onSale={onSale}/>}
       {!partner.parent_id && subPartners.length>0 && (
-        <PartnerGroupPanel partner={partner} subPartners={subPartners} deliveryBalances={deliveryBalances} locationsByCustomer={locationsByCustomer} onSelect={onSelect} />
+        <PartnerGroupPanel partner={partner} subPartners={subPartners} period={period} deliveryBalances={deliveryBalances} locationsByCustomer={locationsByCustomer} onSelect={onSelect} />
       )}
 
       {/* KPIs */}
       <div className="hidden grid-cols-2 lg:grid-cols-3 gap-3 sm:grid">
         <div className="bg-white border border-slate-200 rounded-xl p-3">
           <p className="text-xs uppercase tracking-wide text-slate-500">{ui("Delivered Value")}</p>
-          <p className="text-lg font-bold text-green-700">{formatXAF(deliveredValue)}</p>
-          <p className="text-xs text-slate-400">{deliveredOrders.length}{ui(" deliveries")}</p>
+          <p className="text-lg font-bold text-green-700">{current?formatXAF(deliveredValue):'-'}</p>
+          <p className="text-xs text-slate-400">{deliveredCount??'-'}{ui(" deliveries")}</p>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-3">
           <p className="text-xs uppercase tracking-wide text-slate-500">{ui("Spoilage")}</p>
-          <p className="text-lg font-bold text-red-600">{formatXAF(spoilageValue)}</p>
-          <p className="text-xs text-slate-400">{spoilage.length}{ui(" incidents")}{deliveredValue > 0 ? ` · ${((spoilageValue / deliveredValue) * 100).toFixed(1)}%` : ""}</p>
+          <p className="text-lg font-bold text-red-600">{current?formatXAF(spoilageValue):'-'}</p>
+          <p className="text-xs text-slate-400">{current?spoilage.length:'-'}{ui(" incidents")}{deliveredValue > 0 ? ` · ${((spoilageValue / deliveredValue) * 100).toFixed(1)}%` : ""}</p>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-3">
           <p className="text-xs uppercase tracking-wide text-slate-500">{ui("Branches")}</p>

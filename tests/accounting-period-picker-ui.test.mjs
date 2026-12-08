@@ -114,3 +114,16 @@ test('all dates and single-ended ranges remain available for registers with open
   s.props.disabled=true;assert.equal(s.input('to').disabled,true);assert.equal(s.button('Month').disabled,true);
   const bounded=screen({from:'2026-11-01',to:'2026-11-30'});assert.equal(bounded.button('All dates'),undefined);
 });
+
+test('reports limited to completed days keep month/year selection and reject future custom dates',()=>{
+  const s=screen({from:'2026-12-01',to:'2026-12-04',maxDate:'2026-12-04'});
+  assert.equal(s.button('Month')['aria-pressed'],true);
+  assert.equal(s.button('Next month').disabled,true);
+  s.click('Previous month');assert.deepEqual(s.dates(),['2026-11-01','2026-11-30']);
+  s.click('Next month');assert.deepEqual(s.dates(),['2026-12-01','2026-12-04']);
+  s.click('Year');assert.deepEqual(s.dates(),['2026-01-01','2026-12-04']);
+  assert.equal(s.button('Next year').disabled,true);
+  s.click('Custom');s.enter('to','2026-12-05');
+  assert.equal(s.invalid(),true);
+  assert.deepEqual(s.dates(),['2026-01-01','2026-12-04']);
+});

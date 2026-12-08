@@ -238,3 +238,16 @@ test('disabled accounting cannot read or post recovery and legacy inspected pack
   await f.call({action:'release',balanceId:lot.id,reference:'LEGACY-QC',inspectionConfirmed:true,reuseApproved:true});
   assert.equal((await s.StockBalance.get(lot.id)).qc_status,'approved');
 });
+
+test('disposal history returns older entries in the selected Cameroon posting period',async()=>{
+  const f=await setup();
+  const event={module:'expiry_recovery',action:'dispose_expired_stock',audit_source:'server_verified',inventory_recovery_result:{reference:'older-disposal'}};
+  f.rows.AuditLog.push({id:'nov',...event,created_date:'2026-11-30T22:59:59.999Z'},
+    {id:'dec',...event,created_date:'2026-11-30T23:00:00.000Z'},
+    {id:'unverified',...event,created_date:'2026-11-15T11:00:00.000Z',audit_source:'client_reported'});
+  for(let i=0;i<35;i++)f.rows.AuditLog.push({...event,id:'later-'+i,created_date:'2026-12-15T11:00:00.000Z'});
+  const {history}=await f.call({action:'disposalHistory',from:'2026-11-01',to:'2026-11-30'});
+  assert.deepEqual(history.map(row=>row.id),['nov']);
+  assert.equal((await f.call({action:'disposalHistory'})).history.length,37);
+  await assert.rejects(f.call({action:'disposalHistory',from:'2026-11-31'}),/valid date range/);
+});

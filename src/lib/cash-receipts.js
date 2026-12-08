@@ -7,6 +7,7 @@
 //
 // The ledger entry is the deposit; the cash collection record is the proof of
 // operation that ties the money to a named commercial, a delivery and a receipt.
+import {readAll} from '@/lib/field-pos';
 import { erp } from "@/api/erpClient";
 import { confirmCustomerReceipt } from "@/lib/customer-receipts";
 
@@ -46,6 +47,7 @@ export async function loadOutstandingCommercials(rows = []) {
 }
 
 export async function loadCashReceipts(limit = 50) {
+  if (limit === null) return readAll(erp.entities.CashCollection, {status:"received"}, "-collection_date");
   const page = await erp.entities.CashCollection.filter({ status: "received" }, { sort: "-received_at", limit, include_total: false });
   return page.items;
 }

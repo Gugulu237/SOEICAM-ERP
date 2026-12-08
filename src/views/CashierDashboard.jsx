@@ -1,3 +1,4 @@
+import CashierHistory from '@/components/cashier/CashierHistory';
 
 /* localized-interface */
 import { ui } from '@/lib/i18n';
@@ -15,6 +16,8 @@ import DailyCashReceived from "@/components/cashier/DailyCashReceived";
 import DisbursementRequests from "@/components/cashier/DisbursementRequests";
 import PettyCashPanel from "@/components/cashier/PettyCashPanel";
 import { formatXAF, formatDate } from "@/lib/formatters";
+import {readAll} from '@/lib/field-pos';
+import {businessDate} from '@/lib/business-date';
 import PageHeader from "@/components/shared/PageHeader";
 import KPICard from "@/components/shared/KPICard";
 import StatusBadge from "@/components/shared/StatusBadge";
@@ -60,7 +63,7 @@ function ChequeDesk() {
     try {
       const [pos, pays, cheques, treasury, requested, approved] = await Promise.all([
         (principalRole||user?.role)==='admin'?erp.entities.PurchaseOrder.filter({ status: "approved" }, "-created_date", 50):[],
-        erp.entities.Payment.filter({ payment_type: "supplier_payment" }, "-created_date", 20),
+        readAll(erp.entities.Payment, {payment_type:'supplier_payment',status:{$ne:'draft'}}, '-payment_date'),
         erp.entities.Payment.filter({ payment_type: "supplier_payment", status: "draft" }, "-created_date", 50),
         canDisburse ? erp.entities.TreasuryAccount.filter({ is_active: true }) : Promise.resolve([]),
         erp.entities.Payment.filter({ payment_type: "supplier_payment", status: "pending_approval" }, "-created_date", 50),
@@ -85,7 +88,7 @@ function ChequeDesk() {
   const stats = useMemo(() => ({
     pending: approvedPOs.length,
     totalDue: approvedPOs.reduce((s, p) => s + (p.total || 0), 0),
-    paidToday: payments.filter(p => p.payment_date === new Date().toISOString().split("T")[0]).length,
+    paidToday: payments.filter(p => p.payment_date === businessDate()).length,
     paidAmount: payments.reduce((s, p) => s + (p.amount || 0), 0),
   }), [approvedPOs, payments]);
 
@@ -300,6 +303,7 @@ function ChequeDesk() {
       )}
 
       <h3 className="text-sm font-semibold text-slate-700 mb-3">{ui("Recent Payments")}</h3>
+      <CashierHistory rows={payments} dateField="payment_date">{visibleRows => (
       <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
         <table className="w-full text-sm">
           <thead>
@@ -313,9 +317,9 @@ function ChequeDesk() {
             </tr>
           </thead>
           <tbody>
-            {payments.length === 0 ? (
+            {visibleRows.length === 0 ? (
               <tr><td colSpan={6} className="px-4 py-12 text-center text-slate-400">{ui("No recent payments")}</td></tr>
-            ) : payments.map(p => (
+            ) : visibleRows.map(p => (
               <tr key={p.id} className="border-b border-slate-100 last:border-0">
                 <td className="px-4 py-3 font-medium">{p.payment_number || "—"}</td>
                 <td className="px-4 py-3">{p.party_name}</td>
@@ -328,6 +332,7 @@ function ChequeDesk() {
           </tbody>
         </table>
       </div>
+      )}</CashierHistory>
 
       <Dialog open={!!disbursePO} onOpenChange={open => !open && setDisbursePO(null)}>
         <DialogContent>

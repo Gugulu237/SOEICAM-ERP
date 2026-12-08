@@ -28,6 +28,7 @@ export default function ProductionHome({ data, loading, preview, roleLabel }) {
     <WorkspaceHero eyebrow={roleLabel || 'Operations / Production Manager workspace'} title={ui("Keep daily operations moving")} description={ui("Oversee inventory, manufacturing, quality, expiry and deliveries. Review company sales and Commercial performance. Coordinate the teams responsible for these operations.")} icon={Factory} color="violet">
       <WorkspaceButton path="/inventory?section=items&filter=materials&area=all&panel=stock" preview={preview} variant="outline">{ui("View warehouse materials")}</WorkspaceButton>
       <WorkspaceButton path="/manufacturing?section=build" preview={preview}><Plus size={17} className="mr-2" />{ui("Build assemblies")}</WorkspaceButton><WorkspaceButton path="/manufacturing?section=batches&quality=traceability" preview={preview} variant="outline">{ui("Batches & expiry")}</WorkspaceButton>
+      <WorkspaceButton path="/manufacturing?section=assembly-history" preview={preview} variant="outline">{ui("Assembly history")}</WorkspaceButton>
     </WorkspaceHero>
     <WorkspaceMetrics ready={ready} metrics={[
       can('manufacturing') && { label: 'Batches planned today', value: summary.plannedToday.length, note: 'Scheduled production orders' },

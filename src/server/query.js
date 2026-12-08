@@ -1,6 +1,8 @@
 export const identifier = name => '"' + String(name).replaceAll('"','""') + '"';
 export function fieldExpression(name, schema, params) {
   if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,99}$/.test(name)) throw new Error('Invalid field name');
+  if (schema.table === 'audit_log' && name === 'warehouse_adjustment_date')
+    return "(extra_data->'warehouse_adjustment_result'->>'date')";
   if (schema.table === 'production_order' && name === 'batch_number')
     return 'coalesce("batch_number",extra_data->>\'assembly_build_batch_number\')';
   if (schema.fields[name]) return identifier(name);

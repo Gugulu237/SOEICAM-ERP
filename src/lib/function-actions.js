@@ -3,7 +3,7 @@
 const fieldReads = new Set([
   'outletExpiryWorkspace','outletReplacementWorkspace','accountantStockRegister','promotionExchangeReport',
   'centralDegustationWorkspace','centralDegustationHistory','customerCommissions',
-  'previewSaleReversal','assemblyBuildWorkspace','previewAssemblyBuild',
+  'previewSaleReversal','assemblyBuildWorkspace','previewAssemblyBuild','assemblyBatchHistory','assemblyCorrectionWorkspace',
   'customerCollectionWorkspace','customerSpoilageWorkspace','customerAcquisitionOptions', 'warehouseAdjustmentWorkspace', 'warehouseAdjustmentHistory', 'existingStockWorkspace',
   'fieldStockInventory', 'driverReturnsWorkspace',
   'inventoryAuditWorkspace', 'inventoryAuditDetail', 'inventoryAuditMovements',

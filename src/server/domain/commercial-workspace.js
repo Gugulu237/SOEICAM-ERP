@@ -9,6 +9,7 @@ import { reportAgentCashDeposit } from './agent-cash-deposit.js';
 import { registrationFingerprint } from './commercial-request.js';
 import { commercialOrderSales } from './commercial-order-sales.js';
 import { stockStaff } from './employee-custody.js';
+import { isInDateRange } from '../../lib/accounting-period.js';
 
 // Positional pagination also works with the SDK version used by older functions.
 export async function readRecords(entity, query = {}) {
@@ -28,6 +29,17 @@ export async function readRecords(entity, query = {}) {
 const customerView = (c) => Object.fromEntries(['id', 'customer_number', 'parent_id', 'parent_name', 'business_name', 'phone', 'contact_person', 'address', 'town', 'neighbourhood',
   'gps_lat', 'gps_lng', 'gps_accuracy_m', 'gps_captured_at', 'delivery_instructions', 'acquired_by_id', 'acquired_by_name', 'acquisition_date',
   'acquisition_verified', 'acquisition_notes', 'acquisition_source', 'registered_by_id', 'registered_employee_id', 'registered_by_name', 'registered_at', 'is_active','delivery_zone_id','delivery_days','route_id','gps_capture_source','delivery_revision'].map((key) => [key, c[key]]));
+
+// Older attributed customers can have only a registration timestamp. Include
+// those candidates even when they had no sales in the reporting period.
+export async function customerAcquisitions(entity, period, agentId) {
+  const scope = agentId ? agentId : {$exists:true,$ne:''};
+  const rows = await readRecords(entity, {acquired_by_id:scope, $or:[
+    {acquisition_date:{$gte:period.from,$lte:period.to}},
+    {acquisition_date:{$in:[null,'']},registered_at:{$exists:true}},
+  ]});
+  return rows.filter(row => isInDateRange(row.acquisition_date || row.registered_at, period));
+}
 
 export async function rowsByIds(entity, field, ids, filters = {}) {
   const rows = [];
@@ -105,11 +117,12 @@ export async function commercialAction(base44, user, body) {
   const commercialId = reportScope(role, employee, body.commercialId);
   if (body.action === 'commercialDailySupplies') {
     if (!commercialId) throw new Error('Choose a Commercial agent');
-    const { from: date } = periodDates(body.date, body.date);
+    const {from,to}=body.from!=null||body.to!=null?periodDates(body.from,body.to):periodDates(body.date,body.date);
+    const singleDay=from===to, dates=singleDay?from:{$gte:from,$lte:to};
     const [fieldSales, inventory, orders] = await Promise.all([
-      readRecords(svc.entities.FieldSale, { commercial_id: commercialId, $or:[{transaction_date:date},{sale_reversal_date:date}] }),
-      commercialRunInventory(svc, commercialId, date, {includeCatalogue:body.includeCatalogue===true}),
-      commercialOrderSales(svc, {commercialId, from:date, to:date}),
+      readRecords(svc.entities.FieldSale, { commercial_id: commercialId, $or:[{transaction_date:dates},{sale_reversal_date:dates}] }),
+      singleDay?commercialRunInventory(svc, commercialId, from, {includeCatalogue:body.includeCatalogue===true}):{runs:[],balances:[],products:[]},
+      commercialOrderSales(svc, {commercialId,from,to}),
     ]);
     const sales = [...fieldSales.map(sale => ({...sale, source_type:'FieldSale', source_id:sale.id})), ...orders.sales];
     const fields = ['id', 'source_type', 'source_id', 'source_status', 'invoice_id', 'invoice_number', 'sale_number', 'customer_name', 'location_name', 'transaction_date', 'status', 'payment_type', 'total', 'amount_collected', 'amount_due', 'submitted_at', 'driver_name', 'dispatch_id', 'dispatch_number', 'vehicle_name', 'supply_kind', 'sale_reversal'];
@@ -117,7 +130,7 @@ export async function commercialAction(base44, user, body) {
     const products = await rowsByIds(svc.entities.Product, 'id', lines.map(line => line.product_id));
     const view = (row, keys) => Object.fromEntries(keys.map(key => [key, row[key]]));
     const manifest = await rowsByIds(svc.entities.DispatchLine, 'dispatch_id', inventory.runs.map(run => run.id));
-    return { date, runs: inventory.runs, runBalances: inventory.balances, runProducts: inventory.products,
+    return { date:singleDay?from:null, from,to, runs: inventory.runs, runBalances: inventory.balances, runProducts: inventory.products,
       runManifest: manifest.map(line => view(line, ['dispatch_id', 'product_id', 'product_name', 'unit', 'loaded_quantity', 'returned_quantity'])),
       sales: sales.map(sale => view(sale, fields)),
       lines: lines.map(line => view(line, ['id', 'sale_id', 'field_sale_id', 'source_type', 'source_id', 'product_id', 'product_name', 'unit', 'quantity'])),
@@ -140,8 +153,7 @@ export async function commercialAction(base44, user, body) {
       commercialOrderSales(svc, {commercialId, commercialIds:staff.map(agent => agent.id), allCommercial:!commercialId, from, to}),
     ]);
     const sales = [...fieldSales, ...orders.sales];
-    const registrations = await readRecords(svc.entities.Customer, { ...(commercialId ? { acquired_by_id: commercialId } : { acquired_by_id: { $exists: true, $ne: '' } }),
-      acquisition_date: { $gte: from, $lte: to } });
+    const registrations = await customerAcquisitions(svc.entities.Customer, {from,to}, commercialId);
     const supplied = await rowsByIds(svc.entities.Customer, 'id', sales.map((s) => s.customer_id));
     const customers = [...new Map([...registrations, ...supplied].map((c) => [c.id, customerView(c)])).values()];
     const agents = staff.map((s) => ({ id: s.id, full_name: s.full_name, bonus_plan: s.bonus_plan || '' }));

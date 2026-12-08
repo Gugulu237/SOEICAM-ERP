@@ -13,6 +13,7 @@ async function renderer() {
     b.onResolve({filter:/^react\/jsx-runtime$/},a=>/UnsoldStockReturns\.jsx$/.test(a.importer)?{path:'jsx',namespace:'capture'}:undefined);
     b.onLoad({filter:/.*/,namespace:'capture'},()=>({contents:`import {jsx as x,jsxs as xs,Fragment} from ${JSON.stringify(require.resolve('react/jsx-runtime'))};export {Fragment};export const jsx=(tag,p,key)=>{if(typeof tag==='string')globalThis.__unsoldUI.capture(tag,p,p?.children);return x(tag,p,key);};export const jsxs=(tag,p,key)=>{if(typeof tag==='string')globalThis.__unsoldUI.capture(tag,p,p?.children);return xs(tag,p,key);};`,resolveDir:process.cwd()}));
     const mocks={
+      '@/components/accounting/AccountingPeriodPicker':"export default p=>{globalThis.__unsoldUI.pickPeriod=p.onChange;return null;};",
       '@/lib/localization':'export const useLocaleRender=()=>{};',
       '@/lib/field-ops':'export const invokeFieldOps=async body=>({data:await globalThis.__unsoldUI.action(body)});',
       '@/components/ui/input':"import React from 'react';export const Input=p=>{globalThis.__unsoldUI.capture('input',p);return React.createElement('input',p);};",
@@ -79,4 +80,16 @@ test('warehouse rejection requires a reason and remains available when stock evi
     set(r,'Return note','Goods not physically received');draw();assert.equal(button(r,'Reject return').disabled,false);const posted=[];r.action=async body=>{if(body.action==='unsoldReturnWorkspace')return {mode:'receive',runs:[],requests:[]};posted.push(body);return {request:{...pending,status:'rejected'}};};
     await button(r,'Reject return').onClick();draw();assert.deepEqual(posted,[{action:'rejectUnsoldReturn',requestId:'request-1',note:'Goods not physically received'}]);
   } finally {f.close();}
+});
+
+test('holders can find past return requests by Cameroon date while their active loads stay visible',async()=>{
+  const oldRequest={...pending,id:'previous',dispatch_number:'RETURN-NOV',requested_at:'2026-11-30T22:59:59Z'};
+  const currentRequest={...pending,id:'current',dispatch_number:'RETURN-DEC',requested_at:'2026-11-30T23:00:00Z'};
+  const f=await fixture('own',{mode:'own',runs:[run],requests:[currentRequest,oldRequest]});
+  try{
+    f.r.pickPeriod({from:'2026-12-01',to:'2026-12-31'});
+    const screen=f.draw();
+    assert.match(screen,/RETURN-DEC/);assert.doesNotMatch(screen,/RETURN-NOV/);assert.match(screen,/LOAD-1/);
+    f.r.pickPeriod({from:'',to:''});assert.match(f.draw(),/RETURN-NOV/);
+  }finally{f.close();}
 });

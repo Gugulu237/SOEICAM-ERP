@@ -168,3 +168,16 @@ test('the dashboard snapshot performs no writes or monthly sales and giveaway-hi
   }
   const result=await f.read();assert.equal(total(issued(result)),10);assert.equal('sales' in result,false);assert.equal('degustations' in result,false);assert.deepEqual(f.tables,before);
 });
+
+test('historical employee sales and giveaways use the same inclusive period and preserve current stock',async()=>{
+  const f=setup(),from='2020-02-01',to='2020-02-29';
+  for(const day of ['2020-01-31',from,to,'2020-03-01']){
+    f.tables.SalesOrder.push({id:'sale-'+day,order_date:day,salesperson_id:'agent-a',sales_supply_recorded_by:user.id,dispatch_id:'old-run'});
+    f.tables.StockMovement.push({id:'sample-'+day,document_id:'sample-'+day,document_type:'Degustation',employee_id:'agent-a',movement_date:day,status:'approved',product_id:'product-a',quantity:1});
+  }
+  const data=await f.read({action:'employeeStockWorkspace',from,to});
+  assert.deepEqual(data.sales.map(s=>s.order_date).sort(),[from,to]);
+  assert.deepEqual(data.degustations.map(s=>s.date).sort(),[from,to]);
+  assert.equal(total(issued(data)),10);
+  await assert.rejects(f.read({action:'employeeStockWorkspace',from:to,to:from}),/valid start and end date/);
+});

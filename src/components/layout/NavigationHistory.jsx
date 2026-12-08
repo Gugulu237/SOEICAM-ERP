@@ -16,11 +16,12 @@ export default function NavigationHistory() {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const history = useNavigationHistory(), navigate = useNavigate();
-  const { role, allowedModules } = useCurrentUser();
+  const { role, principalRole, employee, allowedModules } = useCurrentUser();
   const current = history.entries[history.cursor]?.href;
   const recent = history.recent.filter(href => {
     const pathname = href.split('?')[0], module = moduleForPath(pathname);
-    return canOpenFieldPath(role, href, allowedModules) && (role === 'admin' || !module || !allowedModules || allowedModules.includes(module));
+    const navigationRole=module==='purchases'?(principalRole||role):role;
+    return canOpenFieldPath(navigationRole, href, allowedModules, employee) && (role === 'admin' || !module || !allowedModules || allowedModules.includes(module));
   });
   return <DropdownMenu>
       <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon" aria-label={ui("Page history")} title={ui("Page history")} className="h-11 w-11 shrink-0 rounded-xl"><History size={19} aria-hidden="true" /></Button></DropdownMenuTrigger>

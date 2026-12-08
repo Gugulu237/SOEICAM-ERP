@@ -4,6 +4,7 @@ import { requireStaff, effectiveRole } from './field-ops.js';
 import { readRecords } from './commercial-workspace.js';
 import { finishedProduct } from './commercial-rules.js';
 import { businessDate } from '../../lib/business-date.js';
+import { accountingPeriodRange, recordBusinessDate } from '../../lib/accounting-period.js';
 import { reconcileDailyCash } from '../../lib/cash-settlement.js';
 import { commercialRunInventory } from './commercial-runs.js';
 import { driverDeliveryPoints } from './driver-deliveries.js';
@@ -142,14 +143,18 @@ export async function employeeWorkspaceAction(base44, user, body) {
     }
     return { ...shared, runs: inventory.runs, products: inventory.products, balances: inventory.balances,
       sales: [...new Map([...sales, ...pending].map(sale => ({...sale, source_type:'FieldSale', source_id:sale.id})).concat(orders.sales).map((s) => [s.id, pick(s, ['id', 'source_type', 'source_id', 'source_status', 'invoice_id', 'invoice_number', 'sale_number', 'customer_id', 'customer_name', 'transaction_date', 'status', 'total', 'subtotal', 'amount_collected', 'amount_due', 'payment_type', 'dispatch_id', 'decision_reason', 'created_date', 'sale_reversal'])])).values()],
-      customers: customers.map((c) => pick(c, ['id', 'business_name', 'acquisition_date', 'acquisition_verified', 'is_active'])),
+      customers: customers.map(c => ({...pick(c, ['id', 'business_name', 'acquisition_verified', 'is_active']),
+        acquisition_date:recordBusinessDate(c.acquisition_date || c.registered_at)})),
       cash: cash.filter(c => c.status !== 'cancelled').map((c) => pick(c, ['id', 'outstanding_amount', 'status'])),
       cashDays: reconcileDailyCash([...completeCash.values()], handovers, [...completeSales.values()]) };
   }
 
   const since = businessDate(new Date(Date.now() - 30 * 86400000));
+  const history = body.historyPeriod && accountingPeriodRange({mode:'custom',from:body.historyPeriod.from,to:body.historyPeriod.to},{maxDate:date});
+  if (body.historyPeriod && !history) throw Error('Choose a valid date range.');
   const dispatches = await readRecords(svc.entities.Dispatch, { driver_id: id, $or: [
     { status: { $in: ['approved', 'loaded', 'in_transit', 'returned'] } }, { dispatch_date: { $gte: since, $lte: date }, status: { $in: ['completed', 'cancelled'] } },
+    ...(history ? [{dispatch_date:{$gte:history.from,$lte:history.to},status:{$in:['completed','cancelled']}}] : []),
   ] });
   const ids = dispatches.map((d) => d.id);
   const [manifest, orders, activities, fieldSales, replacementMovements, expiredCollections] = await Promise.all([

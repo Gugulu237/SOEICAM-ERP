@@ -55,6 +55,33 @@ test('count history returns posted references, actor, values and exact immutable
  await s.Employee.update('cashier',{role:'driver',allowed_modules:['inventory','inventory_adjustments']});await assert.rejects(f.call({action:'warehouseAdjustmentHistory'}));
 });
 
+test('adjustment history filters the saved count date before computing page totals',async()=>{
+  const {assetTestDatabase}=await import('./helpers/asset-test-database.mjs');
+  const database=await assetTestDatabase();
+  try {
+    const f=await setup();
+    f.entities.AuditLog=database.entities.AuditLog;
+    const dates=[...Array(21).fill('2024-02-29'),'2024-03-01'];
+    await f.entities.AuditLog.bulkCreate(dates.map((date,index)=>({
+      action:'warehouse_quantity_adjusted',module:'inventory_adjustment',description:'Count '+index,
+      warehouse_adjustment_result:{date,reference:'COUNT-'+index},
+    })));
+    const history=period=>f.call({action:'warehouseAdjustmentHistory',...period});
+    const first=await history({from:'2024-02-29',to:'2024-02-29'});
+    assert.equal(first.total,21);
+    assert.equal(first.adjustments.length,20);
+    assert.equal(first.has_more,true);
+    const second=await history({to:'2024-02-29',page:2});
+    assert.equal(second.adjustments.length,1);
+    assert.equal(second.adjustments[0].date,'2024-02-29');
+    assert.equal(second.has_more,false);
+    const later=await history({from:'2024-03-01'});
+    assert.equal(later.total,1);
+    assert.equal(later.adjustments[0].date,'2024-03-01');
+    await assert.rejects(history({from:'2024-03-01',to:'2024-02-29'}),/valid date range/);
+  } finally { await database.close(); }
+});
+
 test('physical counts cannot be backdated against current balances or saved with missing monetary values',async()=>{
  const f=await setup(),s=f.entities,body=await f.body();
  await assert.rejects(f.call({...body,date:date.slice(0,4)+'-01-01'}),/today/);
@@ -620,7 +647,7 @@ test('the exact existing inventory-loss account is a fallback and invalid overri
  assert.equal((await s.Account.get('expense')).balance,-10);
 });
 
-test('new counted items validate their account fingerprint and remain on quality hold',async()=>{
+test('new counted ingredients validate their account fingerprint before becoming available for production',async()=>{
  const f=await setup(),s=f.entities;
  for(const lot of f.lots)f.rows.StockBalance.splice(f.rows.StockBalance.findIndex(row=>row.id===lot.id),1);
  const data=await f.workspace(),item=data.items.find(p=>p.id===f.product.id);
@@ -629,7 +656,7 @@ test('new counted items validate their account fingerprint and remain on quality
  await assert.rejects(f.call(body),/accounts changed/);
  await s.Product.update(item.id,{inventory_account_id:f.inventory.id});
  const result=await f.call(body),row=await s.StockBalance.get(result.rows[0].balance_id);
- assert.equal(row.quantity,3);assert.equal(row.qc_status,'quarantine');assert.equal(row.total_value,30);assert.equal(result.item_counts[0].book_quantity,0);
+ assert.equal(row.quantity,3);assert.equal(row.qc_status,'approved');assert.equal(row.total_value,30);assert.equal(result.item_counts[0].book_quantity,0);
 });
 
 

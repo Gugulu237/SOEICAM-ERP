@@ -38,6 +38,7 @@ export default function ManagerHome({ data, loading, preview, onRefresh }) {
     {section === 'approvals' ? <Approvals embedded preview={preview} onDecision={onRefresh} /> : section === 'quick-reports' ? <ManagementQuickReports preview={preview}/> : <>
     <WorkspaceHero eyebrow="General Manager" title={ui("A clear view of SOEICAM")} description={ui("Full administration of every ERP dashboard and department. Review decisions, manage employee access and oversee cash, production and field teams.")} icon={BriefcaseBusiness}>
       <WorkspaceButton path="/sales/new" preview={preview}>{ui("Record sale")}<ArrowUpRight size={17} className="ml-3" /></WorkspaceButton><WorkspaceButton path="/reports" preview={preview} variant="outline">{ui("Open company reports")}</WorkspaceButton>
+      <WorkspaceButton path="/manufacturing?section=assembly-history" preview={preview} variant="outline">{ui("Assembly history")}</WorkspaceButton>
     </WorkspaceHero>
     <WorkspaceMetrics ready={ready} metrics={[
       { label: 'Invoiced sales today', value: formatXAF(summary.today), note: 'Posted sales including tax; drafts excluded' },

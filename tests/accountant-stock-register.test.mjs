@@ -23,6 +23,7 @@ test('verified company receipts only, in most-recent-entry order; a bad receipt 
   await f.entities.Employee.update('cashier',{role:'warehouse_manager',assigned_role:'accountant',allowed_modules:['accounting']});
   const add=(id,kind,source='server_verified')=>f.rows.AuditLog.push({
     id,entity_id:id,audit_source:source,user_id:'posted-by',created_date:id,
+    [kind==='return'?'outlet_expiry_date':'central_degustation_date']:id==='event-01'?'2026-10-31':id==='event-12'?'2026-12-01':'2026-11-15',
     ...(kind==='return'?{action:'record_outlet_expiry_receipt',entity_type:'OutletExpiryReceipt',module:'outlet_expiry',
       outlet_expiry_proof:{record:{expired_loss:900,journal_id:'unsafe-link'}}}:
       {action:'record_central_degustation',entity_type:'StockMovement',module:'inventory',central_degustation_record:{cost:500}}),
@@ -31,9 +32,9 @@ test('verified company receipts only, in most-recent-entry order; a bad receipt 
   add('event-99','return','client');
   f.rows.AuditLog.push({id:'event-98',created_date:'event-98',action:'other',module:'inventory',audit_source:'server_verified'});
   let queries=0;
-  f.entities.AuditLog.filter=async(query,order,limit)=>{
-    ++queries;assert.equal(order,'-created_date');assert.equal(limit,8);
-    return (await filter(query)).sort((a,b)=>b.created_date.localeCompare(a.created_date)).slice(0,limit);
+  f.entities.AuditLog.filter=async(query,order,limit,skip=0)=>{
+    ++queries;assert.equal(order,'-created_date');assert.equal(limit,9);
+    return (await filter(query)).sort((a,b)=>b.created_date.localeCompare(a.created_date)).slice(skip,skip+limit);
   };
   const {records}=await accountantStockRegister(f.client,user,{limit:10000});
   assert.equal(queries,1);
@@ -42,6 +43,15 @@ test('verified company receipts only, in most-recent-entry order; a bad receipt 
     assert.equal(row.needs_review,true);
     assert.deepEqual(Object.keys(row).sort(),['id','kind','needs_review']);
   }
+  const period={from:'2026-11-15',to:'2026-11-15'};
+  const first=await accountantStockRegister(f.client,user,period);
+  assert.deepEqual(first.records.map(row=>row.id),['event-11','event-10','event-09','event-08','event-07','event-06','event-05','event-04']);
+  assert.equal(first.hasMore,true);
+  const second=await accountantStockRegister(f.client,user,{...period,page:1});
+  assert.deepEqual(second.records.map(row=>row.id),['event-03','event-02']);
+  assert.equal(second.hasMore,false);
+  await assert.rejects(accountantStockRegister(f.client,user,{from:'2026-12-01',to:'2026-11-15'}));
+  await assert.rejects(accountantStockRegister(f.client,user,{page:-1}));
   f.entities.AuditLog.filter=()=>Promise.reject(Error('Connection refused'));
   await assert.rejects(accountantStockRegister(f.client,user),/Connection refused/);
 });

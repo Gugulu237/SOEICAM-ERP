@@ -16,6 +16,7 @@ import { businessDate } from '../../lib/business-date.js';
 import { stockUnit } from '../../lib/item-units.js';
 import { roundMoney, roundQuantity } from '../../lib/inventory-audit.js';
 import { MANAGED_WAREHOUSE_TYPES } from '../../lib/warehouse-workspace.js';
+import { accountingPeriodRange } from '../../lib/accounting-period.js';
 import { stockQuantityTotal } from '../../lib/stock-balance.js';
 
 export const WAREHOUSE_ADJUSTMENT_ACTIONS=['warehouseAdjustmentWorkspace','warehouseAdjustmentHistory','postWarehouseAdjustment',...EXISTING_STOCK_ACTIONS];
@@ -51,7 +52,13 @@ export async function warehouseAdjustmentAction(client,user,body) {
     }
     const page=Number(body.page||1);
     if(!Number.isSafeInteger(page)||page<1||page>100000)throw Error('Choose a valid adjustment history page.');
-    const result=await s.AuditLog.filter({module:'inventory_adjustment',action:'warehouse_quantity_adjusted'},{sort:'-created_date,-id',limit:20,skip:(page-1)*20});
+    const range=accountingPeriodRange({mode:'custom',from:body.from,to:body.to},{allowOpenEnded:true});
+    if(!range)throw Error('Choose a valid date range.');
+    const query={module:'inventory_adjustment',action:'warehouse_quantity_adjusted'};
+    if(range.from || range.to)query.warehouse_adjustment_date={
+      ...(range.from && {$gte:range.from}), ...(range.to && {$lte:range.to}),
+    };
+    const result=await s.AuditLog.filter(query,{sort:'-warehouse_adjustment_date,-created_date,-id',limit:20,skip:(page-1)*20});
     return {page,total:result.total,has_more:result.has_more,adjustments:result.items.map(event=>{
       const r=event.warehouse_adjustment_result;
       return {id:event.id,date:r.date,reference:r.reference,warehouse_name:r.warehouse_name||r.rows?.[0]?.warehouse_name||'',line_count:r.rows?.length||0,value_difference:r.value_difference,journal_number:r.journal_number||'',recorded_by:event.user_name||event.user_id};

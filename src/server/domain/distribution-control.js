@@ -1,7 +1,7 @@
 import {degustationQuantity} from './degustation-stock.js';
 import {stockStaff,eligibleStockRecipient} from './employee-custody.js';
 import {requireStaff,round2,round3,today,audit,stockTransfer} from './field-ops.js';
-import {readRecords} from './commercial-workspace.js';
+import {customerAcquisitions,readRecords} from './commercial-workspace.js';
 import {dispatchAction,dispatchReconciliationData,topUpDispatchStock} from './dispatch-operations.js';
 import {finishedProduct,periodDates,validateCustodyLines} from './commercial-rules.js';
 import {principalRole,normalizeRole} from './roles.js';
@@ -20,21 +20,29 @@ const keyOf=(user,body)=>{if(!/^[a-f\d-]{36}$/i.test(body.requestKey || ''))thro
 // read-only snapshot adapter avoids one set of database reads per agent/run.
 function snapshotStores(tables){return {entities:Object.fromEntries(Object.entries(tables).map(([name,rows])=>[name,{filter:async(query={},_sort,limit=200,offset=0)=>rows.filter(row=>Object.entries(query).every(([key,value])=>value&&typeof value==='object'&&'$in' in value?value.$in.includes(row[key]):row[key]===value)).slice(offset,offset+limit)}]))};}
 
-async function overview(svc,date){
+async function overview(svc,{from,to}){
+  const dateFilter=from===to?from:{$gte:from,$lte:to};
+  const inPeriod=date=>date && date>=from && date<=to;
   const s=svc.entities;
-  const [rawStaff,vehicles,warehouses,products,allOpen,daySales,acquisitions,dayOrders]=await Promise.all([
+  const [rawStaff,vehicles,warehouses,products,allOpen,periodSales,acquisitions,periodOrders]=await Promise.all([
     readRecords(s.Employee),readRecords(s.Vehicle),readRecords(s.Warehouse),readRecords(s.Product,{inventory_type:{$in:['assembly','finished_product']}}),
-    readRecords(s.Dispatch,{status:{$in:open}}),readRecords(s.FieldSale,{$or:[{transaction_date:date},{sale_reversal_date:date}],status:'approved_posted'}),readRecords(s.Customer,{acquisition_date:date}),readRecords(s.SalesOrder,{$or:[{order_date:date},{sale_reversal_date:date}],status:'invoiced',sales_supply_recorded_at:{$exists:true},dispatch_id:{$ne:''}}),
+    readRecords(s.Dispatch,{status:{$in:open}}),
+    readRecords(s.FieldSale,{$or:[{transaction_date:dateFilter},{sale_reversal_date:dateFilter}],status:'approved_posted'}),
+    customerAcquisitions(s.Customer,{from,to}),
+    readRecords(s.SalesOrder,{$or:[{order_date:dateFilter},{sale_reversal_date:dateFilter}],status:'invoiced',sales_supply_recorded_at:{$exists:true},dispatch_id:{$ne:''}}),
   ]);
-  const staff=await stockStaff(s,rawStaff);
-  const datedRuns=await readRecords(s.Dispatch,{$or:[{dispatch_date:date},{id:{$in:[...daySales,...dayOrders].map(v=>v.dispatch_id).filter(Boolean)}},...(date===today()?[{status:'returned'}]:[])]});
-  // The performance date must never hide goods still held from an earlier issue.
-  const runs=[...new Map([...datedRuns,...allOpen].map(run=>[run.id,run])).values()];
+  const [staff,datedRuns,supplyRuns]=await Promise.all([
+    stockStaff(s,rawStaff),
+    readRecords(s.Dispatch,{$or:[{dispatch_date:dateFilter},...(inPeriod(today())?[{status:'returned'}]:[])]}),
+    byIds(s.Dispatch,'id',[...periodSales,...periodOrders].map(record=>record.dispatch_id)),
+  ]);
+  // A performance period must never hide goods still held from an earlier issue.
+  const runs=[...new Map([...datedRuns,...supplyRuns,...allOpen].map(run=>[run.id,run])).values()];
   const ids=runs.map(r=>r.id),legacyLocations=warehouses.filter(w=>w.warehouse_type==='commercial_custody'&&!w.employee_delivery_custody),fieldReturnLocations=warehouses.filter(w=>w.warehouse_type==='quarantine'&&(w.field_return_bin||w.customer_supply_return_bin));
   const [lines,fieldSales,orders,balances,runMovements,extraMovements,journals]=await Promise.all([
     byIds(s.DispatchLine,'dispatch_id',ids),byIds(s.FieldSale,'dispatch_id',ids),byIds(s.SalesOrder,'dispatch_id',ids),
     byIds(s.StockBalance,'warehouse_id',[...warehouses.filter(w=>storage.includes(w.warehouse_type)).map(w=>w.id),...runs.filter(r=>open.includes(r.status)).map(r=>r.vehicle_warehouse_id),...legacyLocations.map(w=>w.id),...fieldReturnLocations.map(w=>w.id)]),
-    byIds(s.StockMovement,'document_id',ids),byIds(s.StockMovement,'dispatch_id',ids),byIds(s.JournalEntry,'id',[...daySales.map(v=>v.journal_id),...dayOrders.map(v=>v.sales_supply_journal_id)]),
+    byIds(s.StockMovement,'document_id',ids),byIds(s.StockMovement,'dispatch_id',ids),byIds(s.JournalEntry,'id',[...periodSales.map(v=>v.journal_id),...periodOrders.map(v=>v.sales_supply_journal_id)]),
   ]);
   const [fieldLines,orderLines,supplyMovements,expiredReturns]=await Promise.all([byIds(s.FieldSaleLine,'field_sale_id',fieldSales.map(v=>v.id)),byIds(s.SalesOrderLine,'order_id',orders.map(v=>v.id)),byIds(s.StockMovement,'document_id',[...fieldSales,...orders].map(v=>v.id)),byIds(s.SpoilageRecord,'dispatch_id',ids)]);
   const movements=[...new Map([...runMovements,...extraMovements,...supplyMovements].map(m=>[m.id,m])).values()];
@@ -54,15 +62,15 @@ async function overview(svc,date){
   const proven=new Set(views.flatMap(v=>v.reconciliation?.fieldSales.map(s=>s.id) || [])),posted=new Set(journals.filter(j=>j.status==='posted').map(j=>j.id));
   const provenOrders=new Set(views.flatMap(v=>v.reconciliation?.orders.map(o=>o.id)||[]));
   const journalById=new Map(journals.map(j=>[j.id,j]));
-  const suppliedOrders=dayOrders.filter(o=>{const j=journalById.get(o.sales_supply_journal_id);return provenOrders.has(o.id)&&j?.status==='posted'&&j.source_document_type==='Invoice'&&j.source_document_id===o.invoice_id;}).map(o=>({...o,commercial_id:o.salesperson_id}));
-  const sales=[...daySales.filter(v=>proven.has(v.id)&&posted.has(v.journal_id)),...suppliedOrders];
+  const suppliedOrders=periodOrders.filter(o=>{const j=journalById.get(o.sales_supply_journal_id);return provenOrders.has(o.id)&&j?.status==='posted'&&j.source_document_type==='Invoice'&&j.source_document_id===o.invoice_id;}).map(o=>({...o,commercial_id:o.salesperson_id}));
+  const sales=[...periodSales.filter(v=>proven.has(v.id)&&posted.has(v.journal_id)),...suppliedOrders];
   const agents=staff.filter(e=>eligibleStockRecipient(e)||currentHolders.has(e.id)||runs.some(r=>r.salesperson_id===e.id)).map(agent=>{
-    const matching=sales.filter(sale=>sale.commercial_id===agent.id),own=matching.filter(sale=>(sale.transaction_date||sale.order_date)===date),reversed=matching.filter(sale=>sale.sale_reversal?.date===date).reduce((sum,sale)=>sum+Number(sale.total||0),0),customers=acquisitions.filter(c=>c.acquired_by_id===agent.id);
+    const matching=sales.filter(sale=>sale.commercial_id===agent.id),own=matching.filter(sale=>inPeriod(sale.transaction_date||sale.order_date)),reversed=matching.filter(sale=>inPeriod(sale.sale_reversal?.date)).reduce((sum,sale)=>sum+Number(sale.total||0),0),customers=acquisitions.filter(c=>c.acquired_by_id===agent.id);
     return {...pick(agent,'id full_name status'),has_current_stock:currentHolders.has(agent.id),sales:round2(own.reduce((sum,v)=>sum+Number(v.total || 0),0)-reversed),cash_collected:round2(own.reduce((sum,v)=>sum+Number(v.amount_collected || 0),0)),credit:round2(own.reduce((sum,v)=>sum+Number(v.amount_due ?? Math.max(0,Number(v.total || 0)-Number(v.amount_collected || 0))),0)),supplies:own.length,customers_supplied:new Set(own.map(v=>v.customer_id)).size,new_customers:customers.length,verified_customers:customers.filter(c=>c.acquisition_verified==='verified_unique').length,open_runs:views.filter(r=>r.salesperson_id===agent.id&&r.has_current_stock).length};
   });
   const productMap=new Map(products.map(p=>[p.id,p]));
   const legacy=legacyLocations.map(w=>({...pick(w,'id name custodian_employee_id'),lots:balances.filter(b=>b.warehouse_id===w.id&&Number(b.quantity)>0).map(b=>({...pick(b,'id product_id product_name quantity lot_number expiry_date qc_status'),unit:stockUnit(productMap.get(b.product_id) || {})}))})).filter(w=>w.lots.length);
-  return {date,agents,runs:views,legacy,unverified_supplies:daySales.length+dayOrders.length-sales.length,
+  return {date:to,from,to,agents,runs:views,legacy,unverified_supplies:periodSales.length+periodOrders.length-sales.length,
     products:products.map(p=>({...pick(p,'id name image_url inventory_type is_active configuration_status'),unit:stockUnit(p)})),
     staff:staff.filter(eligibleStockRecipient).map(e=>({...pick(e,'id full_name status'),role:normalizeRole(e.access_template||e.role)})),
     vehicles:vehicles.map(v=>pick(v,'id name registration warehouse_id is_active')),
@@ -90,7 +98,12 @@ export async function distributionControlAction(client,user,body){
     return {products:products.map(p=>({...pick(p,'id name image_url inventory_type is_active configuration_status'),unit:stockUnit(p)})),staff:staff.filter(eligibleStockRecipient).map(e=>({...pick(e,'id full_name status'),role:normalizeRole(e.access_template||e.role)})),vehicles:vehicles.map(v=>pick(v,'id name registration warehouse_id is_active')),warehouses:locations.map(w=>pick(w,'id name warehouse_type')),warehouse_stock:balances.map(b=>pick(b,'warehouse_id product_id quantity qc_status expiry_date')),active_loads:activeLoads};
   }
   if(body.action==='distributionControl'&&principalRole(user,employee)!=='admin')throw Error('Only top administrators can view reports across distribution teams.');
-  if(body.action==='distributionControl'){const {from:date}=periodDates(body.date || today(),body.date || today());if(date>today())throw Error('Choose today or an earlier reporting date');return {...await overview(svc,date),centralized_inventory:central||{enabled:false}};}
+  if(body.action==='distributionControl'){
+    const day=body.date || today();
+    const period=body.from!==undefined || body.to!==undefined ? periodDates(body.from,body.to) : periodDates(day,day);
+    if(!body.from && day>today())throw Error('Choose today or an earlier reporting date');
+    return {...await overview(svc,period),centralized_inventory:central||{enabled:false}};
+  }
   if(body.action==='issueDistributionStock'){
     if(body.existingDispatchId!==undefined||body.topUpPolicy!==undefined){
       if(typeof body.existingDispatchId!=='string'||!body.existingDispatchId||body.topUpPolicy!=='add-to-current-stock-v1')throw Error('Refresh the issue form to review the existing load before adding goods.');

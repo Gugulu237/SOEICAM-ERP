@@ -1,3 +1,4 @@
+import CashierHistory from '@/components/cashier/CashierHistory';
 
 /* localized-interface */
 import { ui } from '@/lib/i18n';
@@ -6,6 +7,8 @@ import React, { useEffect, useState } from "react";
 import { loadCashToCollect, loadCashReceipts, loadOutstandingCommercials } from "@/lib/cash-receipts";
 import { receiptUrl } from "@/lib/field-ops";
 import { formatXAF, formatDate } from "@/lib/formatters";
+import {businessDate} from '@/lib/business-date';
+import {isInDateRange} from '@/lib/accounting-period';
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/use-toast";
 import ReceiveCashDialog from "./ReceiveCashDialog";
@@ -24,7 +27,7 @@ export default function CashCollections({ treasuryAccounts, canReceive, userId, 
   const [receiving, setReceiving] = useState(null);
 
   async function load() {
-    const [toCollect, record] = await Promise.all([loadCashToCollect(), loadCashReceipts()]);
+    const [toCollect, record] = await Promise.all([loadCashToCollect(), loadCashReceipts(null)]);
     setRows(toCollect);
     setReceipts(record);
     setCommercials(await loadOutstandingCommercials(toCollect));
@@ -32,8 +35,8 @@ export default function CashCollections({ treasuryAccounts, canReceive, userId, 
 
   useEffect(() => { load(); }, []);
 
-  const today = new Date().toISOString().slice(0, 10);
-  const receivedToday = receipts.filter(r => (r.received_at || "").slice(0, 10) === today);
+  const today = businessDate();
+  const receivedToday = receipts.filter(r => isInDateRange(r.received_at,{from:today,to:today}));
   const receivedTodayTotal = receivedToday.reduce((s, r) => s + (r.received_amount || 0), 0);
   const toCollectTotal = rows.reduce((s, r) => s + (r.invoice.balance || 0), 0);
 
@@ -106,6 +109,7 @@ export default function CashCollections({ treasuryAccounts, canReceive, userId, 
       </div>
 
       <h4 className="text-sm font-semibold text-slate-700 mb-2">{ui("Cash Receipts Record")}</h4>
+      <CashierHistory rows={receipts} dateField="collection_date">{visibleRows => (
       <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
         <table className="w-full text-sm">
           <thead>
@@ -121,9 +125,9 @@ export default function CashCollections({ treasuryAccounts, canReceive, userId, 
             </tr>
           </thead>
           <tbody>
-            {receipts.length === 0 ? (
+            {visibleRows.length === 0 ? (
               <tr><td colSpan={8} className="px-4 py-10 text-center text-slate-400">{ui("No cash received from commercials yet")}</td></tr>
-            ) : receipts.map(r => (
+            ) : visibleRows.map(r => (
               <tr key={r.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
                 <td className="px-4 py-3 font-medium">{r.acknowledgement_reference || r.collection_number}<div className="text-xs text-muted-foreground">{r.journal_id ? ui("Posted to ledger") : ui("Pending posting")}</div></td>
                 <td className="px-4 py-3">{formatDate(r.collection_date)}</td>
@@ -143,6 +147,7 @@ export default function CashCollections({ treasuryAccounts, canReceive, userId, 
           </tbody>
         </table>
       </div>
+      )}</CashierHistory>
 
       {receiving && (
         <ReceiveCashDialog

@@ -10,12 +10,15 @@ const require = createRequire(import.meta.url);
 async function ui() {
   const output = await build({ stdin: { contents: `import React from 'react'; import {renderToStaticMarkup} from 'react-dom/server'; import Workspace,{CashActionDialog} from './src/components/cashier/CashierWorkspace.jsx'; export const render=(props,form=false)=>renderToStaticMarkup(React.createElement(form?CashActionDialog:Workspace,props));`, resolveDir: process.cwd(), loader: 'jsx' }, bundle: true, platform: 'node', format: 'cjs', write: false,
     plugins: [{ name: 'cashier-ui', setup(b) {
-      b.onResolve({ filter: /^react$/ }, args => /(?:CashierWorkspace|CashHandoverPanel|CashDepositorPicker)\.jsx$/.test(args.importer) ? { path: args.importer.endsWith('CashHandoverPanel.jsx')?'panel':args.importer.endsWith('CashDepositorPicker.jsx')?'picker':'workspace', namespace: 'fixture' } : undefined);
+      b.onResolve({ filter: /^react$/ }, args => /(?:CashierWorkspace|CashHandoverPanel|CashDepositorPicker|CashierActivityHistory)\.jsx$/.test(args.importer) ? { path: args.importer.endsWith('CashierActivityHistory.jsx')?'activity':args.importer.endsWith('CashHandoverPanel.jsx')?'panel':args.importer.endsWith('CashDepositorPicker.jsx')?'picker':'workspace', namespace: 'fixture' } : undefined);
       b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({path}) => ({ contents: `import React from ${JSON.stringify(require.resolve('react'))};
-        const key=()=>['panel','picker'].includes(${JSON.stringify(path)})?${JSON.stringify(path)}:/(?:CashEntryDialog|ConfirmedReceiptDialog)/.test(new Error().stack)?'cashform':'workspace';
+        const key=()=>['panel','picker','activity'].includes(${JSON.stringify(path)})?${JSON.stringify(path)}:/(?:CashEntryDialog|ConfirmedReceiptDialog)/.test(new Error().stack)?'cashform':'workspace';
         export default {...React,createElement:(tag,props,...children)=>{globalThis.__cashierUI.capture(tag,props,children);return React.createElement(tag,props,...children);}};
         export const useState=v=>globalThis.__cashierUI.state(key(),v); export const useEffect=(fn,deps)=>globalThis.__cashierUI.effect(key(),fn,deps); export const useRef=v=>globalThis.__cashierUI.ref(key(),v);`, resolveDir: process.cwd() }));
+      b.onResolve({filter:/^@\/components\/accounting\/AccountingPeriodPicker$/},args=>args.importer.endsWith('CashierActivityHistory.jsx')?{path:'activity-period',namespace:'leaf'}:undefined);
       const mocks = {
+        '@/hooks/useCurrentUser':"export const useCurrentUser=()=>({user:{id:'cashier-login'},employee:{id:'cashier'},principalRole:'cashier'});",
+        'activity-period':"export default function Picker(props){globalThis.__cashierUI.historyPeriod=props;return null;}",
         '@/hooks/usePhoneLayout': `export const usePhoneLayout=()=>Boolean(globalThis.__cashierUI.phone);`,
         '@/api/erpClient': `export const invalidateERPReads=()=>{};export const erp={functions:{invoke:(...args)=>globalThis.__cashierUI.invoke(...args)}};`,
         '@/lib/router': `import React from 'react'; export const Link=({children,to,...props})=>React.createElement('a',{href:to,...props},children); export const useNavigate=()=>path=>globalThis.__cashierUI.navigation.push(path);export const useSearchParams=()=>[new URLSearchParams(globalThis.__cashierUI.query || ''),value=>{const r=globalThis.__cashierUI;r.query=(typeof value==='function'?value(new URLSearchParams(r.query || '')):value).toString();}];`,
@@ -257,5 +260,21 @@ test('the phone cash desk exposes inline handover confirmation and GM preview ca
  try{
   draw();await r.flush();let html=draw();assert.match(html,/data-inline-cash-receipt/);assert.match(html,/Receive into account|Transaction date|Confirm receipt/);assert.ok(r.buttons.some(b=>b.label==='Receive cash'));assert.ok(r.buttons.some(b=>b.label==='Petty cash'));assert.equal(calls.some(body=>body.action==='confirmHandover'),false);
   const source=await cashierAction(client,user,{action:'cashierWorkspace',date});html=draw({data:source,preview:true});assert.match(html,/<fieldset disabled/);const before=calls.length;await r.submit({preventDefault(){}});assert.equal(calls.length,before);assert.equal((await entities.TreasuryTransaction.list()).length,0);
+ }finally{r.cleanup();delete globalThis.__cashierUI;}
+});
+
+test('cash-account history can open a prior month without changing the cash desk day',async()=>{
+ const render=await ui(),r=runtime(),{client,entities}=await fixture(),calls=[];
+ await entities.TreasuryTransaction.create({treasury_account_id:'till',treasury_account_name:'Till',transaction_date:'2025-10-21',transaction_number:'OLD-TILL',transaction_type:'receipt',amount:100});
+ r.query='section=accounts';
+ r.invoke=async (name,body)=>{calls.push(body);return {data:await cashierAction(client,user,body)};};
+ globalThis.__cashierUI=r;
+ const draw=()=>{r.beforeRender();return render({});};
+ try{
+  draw();await r.flush();draw();await r.flush();assert.doesNotMatch(draw(),/OLD-TILL/);
+  r.historyPeriod.onChange({from:'2025-10-01',to:'2025-10-31'});
+  draw();await r.flush();assert.match(draw(),/OLD-TILL/);
+  assert.equal(calls.filter(body=>body.action==='cashierWorkspace'&&!body.view).length,1);
+  assert.deepEqual(calls.at(-1),{action:'cashierWorkspace',view:'activityHistory',register:'movements',from:'2025-10-01',to:'2025-10-31'});
  }finally{r.cleanup();delete globalThis.__cashierUI;}
 });

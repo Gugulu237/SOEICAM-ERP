@@ -4,6 +4,7 @@ import { ROLE_KEYS, normalizeRole, FEATURE_AUTHORITY, principalRole } from './ro
 import {ui} from '../../lib/i18n.js';
 import { activeStaffRole,deletedRoleKeys } from '../../lib/staff-role-assignments.js';
 import { businessDate } from '../../lib/business-date.js';
+import { canRecordPurchaseOrders, PURCHASE_ROLES } from '../../lib/purchase-workspace.js';
 
 export const MODULES = [
   ['purchases','Purchases & suppliers'], ['inventory','Inventory'], ['inventory_adjustments','Inventory quantity adjustments'],
@@ -28,6 +29,11 @@ export const TEMPLATE_MODULES = {
   hotesse:['outlets'],
 };
 
+export function defaultRoleModules(key, template) {
+  const modules = TEMPLATE_MODULES[template];
+  return key === 'warehouse_manager' ? [...modules, 'purchases'] : [...modules];
+}
+
 export const SUPPLY_CHAIN_MANAGER = {
   key:'supply_chain_manager', label:'Supply Chain Manager', category:'Management',
   summary:'Coordinates stock replenishment, inventory, quality and deliveries.',
@@ -38,8 +44,8 @@ const keyPattern = /^[a-z][a-z0-9_]{2,39}$/;
 const categories = ['Management','Finance','Operations','Commercial'];
 // Keep the historical warehouse_manager key so staff, approvals and journals
 // retain their identities as the position becomes Accountant.
-export const ACCOUNTANT_ROLE={key:'warehouse_manager',label:'Accountant',category:'Finance',template_role:'warehouse_manager',summary:'Manages centralized inventory and company accounting.',duties:['Controls company stock, receiving, counts and inventory adjustments','Follows goods taken for delivery manually outside the ERP','Records journals and maintains the chart of accounts','Reconciles receivables, payables, expenses and assets','Prepares financial statements and accounting reports'],modules:[...TEMPLATE_MODULES.warehouse_manager],module_permissions_version:5};
-const defaults = Object.fromEntries(ROLE_KEYS.map(key => [key,{ template_role:key, modules:[...TEMPLATE_MODULES[key]],...(key==='warehouse_manager'?{...ACCOUNTANT_ROLE,full_access_modules:[...ACCOUNTANT_ROLE.modules]}:{}) }]));
+export const ACCOUNTANT_ROLE={key:'warehouse_manager',label:'Accountant',category:'Finance',template_role:'warehouse_manager',summary:'Manages centralized inventory and company accounting.',duties:['Controls company stock, receiving, counts and inventory adjustments','Follows goods taken for delivery manually outside the ERP','Records journals and maintains the chart of accounts','Reconciles receivables, payables, expenses and assets','Prepares financial statements and accounting reports'],modules:defaultRoleModules('warehouse_manager','warehouse_manager'),module_permissions_version:6};
+const defaults = Object.fromEntries(ROLE_KEYS.map(key => [key,{ template_role:key, modules:[...TEMPLATE_MODULES[key]],...(key==='warehouse_manager'?{...ACCOUNTANT_ROLE,full_access_modules:[...TEMPLATE_MODULES.warehouse_manager]}:{}) }]));
 const baseLabels = { admin:'General Manager',procurement:'Procurement Officer',warehouse_manager:'Accountant',production_manager:'Operations / Production Manager',cashier:'Cashier',employee:'Employee',commercial:'Commercial Agent',driver:'Driver',hotesse:'Hotesse' };
 
 export function parseStoredRoleCatalogue(value) {
@@ -56,15 +62,16 @@ export function catalogueFromStored(stored) {
     if (['constructor','prototype','__proto__'].includes(key) || !keyPattern.test(key) || !profile || typeof profile !== 'object') continue;
     const template = ['admin','driver','commercial'].includes(key) ? key : profile.template_role || defaults[key]?.template_role || (key === 'supply_chain_manager' ? 'warehouse_manager' : '');
     if (!template || (template === 'admin' && key !== 'admin') || !Object.hasOwn(TEMPLATE_MODULES,template)) continue;
-    const max = MODULES.map(m=>m.key).filter(module=>key==='admin'||module!=='purchases');
+    const max = MODULES.map(m=>m.key).filter(module=>PURCHASE_ROLES.includes(key)||module!=='purchases');
     const managementDefaults=['admin','production_manager','supply_chain_manager'].includes(key) && Number(profile.module_permissions_version || 0)<3 ? ['sales','accounting','expenses'] : [];
     const adjustmentDefaults=key==='admin' && Number(profile.module_permissions_version || 0)<4 && (!Array.isArray(profile.modules) || profile.modules.includes('inventory'))?['inventory_adjustments']:[];
     const payrollDefaults=template==='cashier' && Number(profile.module_permissions_version || 0)<5 && (!Array.isArray(profile.modules) || profile.modules.includes('cashier'))?['payroll']:[];
+    const orderDefaults=key==='warehouse_manager' && Number(profile.module_permissions_version || 0)<6 ? ['purchases'] : [];
     roles[key] = {
       ...profile, key, template_role:template,
-      full_access_modules:Array.isArray(profile.modules)&&Number(profile.module_permissions_version||0)>=5?profile.modules.filter(m=>max.includes(m)):[],
+      full_access_modules:Array.isArray(profile.modules)&&Number(profile.module_permissions_version||0)>=5?profile.modules.filter(m=>max.includes(m)&&(m!=='purchases'||key==='admin')):[],
       ...(key === 'supply_chain_manager' ? { category:'Management' } : {}),
-      modules:Array.isArray(profile.modules) ? [...new Set([...profile.modules.filter(module => max.includes(module)),...managementDefaults,...adjustmentDefaults,...payrollDefaults,...(key==='supply_chain_manager'&&Number(profile.module_permissions_version||0)<2?['sales_reports']:[])])] : [...(key==='supply_chain_manager'?SUPPLY_CHAIN_MANAGER.modules:TEMPLATE_MODULES[template])],
+      modules:Array.isArray(profile.modules) ? [...new Set([...profile.modules.filter(module => max.includes(module)),...managementDefaults,...adjustmentDefaults,...payrollDefaults,...orderDefaults,...(key==='supply_chain_manager'&&Number(profile.module_permissions_version||0)<2?['sales_reports']:[])])] : key==='supply_chain_manager'?[...SUPPLY_CHAIN_MANAGER.modules]:defaultRoleModules(key,template),
     };
   }
   roles.admin={...roles.admin,key:'admin',template_role:'admin',category:'Management',modules:[...new Set([...(roles.admin.modules||[]),'admin','employees'])]};
@@ -89,7 +96,7 @@ export function validateRoleProfile(input, current) {
   if(key==='admin'&&(!input.modules.includes('admin')||!input.modules.includes('employees')))throw new Error('Super Admin must retain Administration and Employees & roles access.');
   const duties = Array.isArray(input.duties) ? input.duties.map(v => String(v).trim()).filter(Boolean) : [];
   if (duties.length > 8 || duties.some(v => v.length > 200)) throw new Error('Add up to eight concise responsibilities.');
-  return { key,label,category:input.category,summary,duties,template_role:template,modules:[...new Set(input.modules.filter(module=>key==='admin'||module!=='purchases'))],module_permissions_version:5 };
+  return { key,label,category:input.category,summary,duties,template_role:template,modules:[...new Set(input.modules.filter(module=>PURCHASE_ROLES.includes(key)||module!=='purchases'))],module_permissions_version:key==='warehouse_manager'?6:5 };
 }
 
 export function decorateEmployee(user, employee, catalogue) {
@@ -103,8 +110,11 @@ export function decorateEmployee(user, employee, catalogue) {
 export const approvalActionTargets={approveSupplierOrder:'purchases',rejectSupplierOrder:'purchases',approvePurchasePayment:'purchases',rejectPurchasePayment:'purchases',approveProductionOrder:'manufacturing',rejectProductionOrder:'manufacturing',approveYogurtRecipe:'manufacturing',rejectYogurtRecipe:'manufacturing',approveDispatch:'distribution',approveDispatchRequest:'distribution',approveSale:'commercial',rejectSale:'commercial',returnSale:'commercial'};
 export function assertModule(context, module) {
   if(!module)return;
-  if(module==='purchases'&&(context.user?principalRole(context.user,context.employee):context.role)!=='admin')throw Object.assign(Error('Purchases are reserved for administrators.'),{status:403});
   const scope=context.user?.[FEATURE_AUTHORITY];
+  if(module==='purchases'){
+    const role=context.user?principalRole(context.user,context.employee):context.role;
+    if(role!=='admin'&&(scope||!canRecordPurchaseOrders(role,context.employee)))throw Object.assign(Error('Your role does not allow Purchases.'),{status:403});
+  }
   if(scope?.module==='approvals'&&approvalActionTargets[scope.action]===module)return;
   if(context.role==='admin'&&!context.user?.[FEATURE_AUTHORITY]){const modules=context.roleCatalogue?.roles?.admin?.modules;if(!modules||['admin','employees'].includes(module)||modules.includes(module))return;throw Object.assign(new Error('This module is disabled in the Super Admin role configuration.'),{status:403});}
   if (!context.employee || !Array.isArray(context.employee.allowed_modules)) return;
@@ -166,7 +176,8 @@ export function assertEntityModule(context, entity, operation) {
   const choices = entityModules[entity] || [];
   const writes = ['create','bulkCreate','update','updateMany','delete','deleteMany'].includes(operation);
   const required = writes && entity === 'Product' ? ['inventory'] : writes && entity === 'Supplier' ? ['purchases'] : choices;
-  if (!required.some(module => context.employee?.allowed_modules?.includes(module))) throw Object.assign(new Error('Your role does not allow this module.'),{ status:403 });
+  // Accountant purchase entry goes through the checked order workflow.
+  if (!required.some(module => module!=='purchases' && context.employee.allowed_modules.includes(module))) throw Object.assign(new Error('Your role does not allow this module.'),{ status:403 });
 }
 
 export function moduleForPath(path) {

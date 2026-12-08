@@ -1,4 +1,7 @@
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
+import {isInDateRange} from '@/lib/accounting-period';
 import {usePhoneLayout} from '@/hooks/usePhoneLayout';
+import AssemblyHistory from '@/components/manufacturing/AssemblyHistory';
 import MobileAssemblyCatalogue from '@/components/manufacturing/MobileAssemblyCatalogue';
 import {manufacturingSection} from '@/lib/manufacturing-workspace';
 
@@ -32,7 +35,7 @@ export default function Manufacturing(){
   const {role,allowedModules,loading,user,employee}=useCurrentUser(),[params,setParams]=useSearchParams();
   const canProduce=['admin','production_manager','warehouse_manager'].includes(role)&&(!allowedModules||allowedModules.includes('manufacturing'));
   const permittedQuality=qualitySections(role),canQuality=permittedQuality.length>0&&(!allowedModules||allowedModules.includes('quality'));
-  const sections=[...(canProduce?[['assemblies','Assemblies'],['build','Build assemblies']]:[]),...(canQuality?[['batches','Batches & expiry']]:[])];
+  const sections=[...(canProduce?[['assemblies','Assemblies'],['build','Build assemblies'],['assembly-history','Assembly history']]:[]),...(canQuality?[['batches','Batches & expiry']]:[])];
   const requested=manufacturingSection(params.get('section'));
   const section=canProduce&&requested==='history'?'history':sections.some(([key])=>key===requested)?requested:sections[0]?.[0];
   useEffect(()=>{if(!['recipes','orders'].includes(params.get('section')))return;const next=new URLSearchParams(params);next.set('section',manufacturingSection(params.get('section')));setParams(next,{replace:true});},[params,setParams]);
@@ -41,15 +44,17 @@ export default function Manufacturing(){
   const choose=(key,quality)=>{const next=new URLSearchParams(params);next.set('section',key);next.delete('assembly');next.delete('product');next.delete('batch');if(quality)next.set('quality',quality);else next.delete('quality');setParams(next);};
   const tools=canProduce||canQuality&&permittedQuality.some(item=>['release','inspections'].includes(item.key));
   return <div className="space-y-4">
-    <nav aria-label={ui('Manufacturing sections')} className={phone?'grid gap-2 '+(sections.length===1?'grid-cols-1':sections.length===2?'grid-cols-2':'grid-cols-3'):'flex flex-wrap gap-2 border-b pb-3'}>{sections.map(([key,label])=><Button key={key} className="h-auto min-h-12 min-w-0 whitespace-normal px-2 text-xs sm:px-4 sm:text-sm" variant={section===key?'default':'outline'} aria-current={section===key?'page':undefined} onClick={()=>choose(key,key==='batches'?(permittedQuality.some(item=>item.key==='traceability')?'traceability':'expiry'):undefined)}>{ui(label)}</Button>)}</nav>
+    <nav aria-label={ui('Manufacturing sections')} className={phone?'grid gap-2 '+(sections.length===1?'grid-cols-1':sections.length===2?'grid-cols-2':sections.length>3?'grid-cols-2':'grid-cols-3'):'flex flex-wrap gap-2 border-b pb-3'}>{sections.map(([key,label])=><Button key={key} className="h-auto min-h-12 min-w-0 whitespace-normal px-2 text-xs sm:px-4 sm:text-sm" variant={section===key?'default':'outline'} aria-current={section===key?'page':undefined} onClick={()=>choose(key,key==='batches'?(permittedQuality.some(item=>item.key==='traceability')?'traceability':'expiry'):undefined)}>{ui(label)}</Button>)}</nav>
+    {section==='assemblies'&&!params.get('assembly')&&<AssemblyHistory latest/>}
     <div className="relative">{tools&&<details className="absolute right-0 top-0 z-10"><summary className="flex min-h-11 cursor-pointer list-none items-center rounded-full border bg-white px-4 text-xs font-semibold text-primary">{ui('Tools')}</summary><nav aria-label={ui('Manufacturing tools')} className="absolute right-0 mt-2 grid w-60 gap-2 rounded-[22px] border bg-white p-3 shadow-lg">{canProduce&&<Button variant="outline" onClick={()=>choose('history')}>{ui('Production history')}</Button>}{canQuality&&permittedQuality.some(item=>['release','inspections'].includes(item.key))&&<Button variant="outline" onClick={()=>choose('batches',permittedQuality.find(item=>['release','inspections'].includes(item.key)).key)}>{ui('Quality controls')}</Button>}</nav></details>}
-      {section==='build'?<AssemblyBuildPanel mobile={phone} initialProductId={params.get('product')||''} responsible={employee?.full_name||user?.full_name}/>:section==='batches'?<QualityControl embedded tracking defaultSection="traceability"/>:section==='assemblies'?<MobileAssemblyCatalogue canPlan={['admin','production_manager'].includes(role)}/>:<div className="pt-14"><ManufacturingProduction/></div>}
+      {section==='assembly-history'?<div className="pt-12"><AssemblyHistory/></div>:section==='build'?<AssemblyBuildPanel mobile={phone} initialProductId={params.get('product')||''} responsible={employee?.full_name||user?.full_name}/>:section==='batches'?<QualityControl embedded tracking defaultSection="traceability"/>:section==='assemblies'?<MobileAssemblyCatalogue canPlan={['admin','production_manager'].includes(role)}/>:<div className="pt-14"><ManufacturingProduction/></div>}
     </div>
   </div>;
 }
 function ManufacturingProduction() {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
+  const [period,setPeriod]=useState({from:'',to:''});
   const [orders, setOrders] = useState([]);
   const [products, setProducts] = useState([]);
   const [view, setView] = useState("board");
@@ -87,6 +92,7 @@ function ManufacturingProduction() {
     finally {setApprovingId(null);}
   }
 
+  const visibleOrders=orders.filter(order=>isInDateRange(order.production_date || order.created_date,period));
   const orderCols = [
     { key: "order_number", label: ui("Order #") },
     { key: "product_name", label: ui("Product") },
@@ -108,6 +114,7 @@ function ManufacturingProduction() {
   return (
     <div>
       <PageHeader title={ui('Production history')} actions={<Button disabled={!canPlan} onClick={()=>navigate('/manufacturing?section=build')}>{ui('Build assemblies')}</Button>}/>
+      <AccountingPeriodPicker {...period} allowOpen onChange={setPeriod}/>
       <ProductionApprovalNotice result={approvalCheck} reference={approvalCheck?.reference} onReview={()=>navigate(`/manufacturing/${approvalCheck.orderId}`)}/>
       {loadError&&<p role="alert" className="mb-4 text-sm text-red-700">{uiMessage(loadError)} <button className="underline" onClick={loadData}>{ui('Retry')}</button></p>}
       <div className="mt-4">
@@ -122,8 +129,8 @@ function ManufacturingProduction() {
             />
           </div>
           {view === "board"
-            ? <ProductionBoard orders={orders} products={products} />
-            : <DataTable columns={orderCols} data={orders} searchFields={["order_number", "product_name"]} onRowClick={row => navigate(`/manufacturing/${row.id}`)} />}
+            ? <ProductionBoard orders={visibleOrders} products={products} />
+            : <DataTable columns={orderCols} data={visibleOrders} searchFields={["order_number", "product_name"]} onRowClick={row => navigate(`/manufacturing/${row.id}`)} />}
       </div>
     </div>
   );

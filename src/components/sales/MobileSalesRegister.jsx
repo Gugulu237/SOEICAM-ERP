@@ -1,3 +1,4 @@
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
 import React,{useMemo,useState} from 'react';
 import {CalendarDays,Globe,Search,RotateCcw,ChevronRight,RefreshCw,Plus} from 'lucide-react';
 import {useNavigate} from '@/lib/router';
@@ -23,7 +24,7 @@ export default function MobileSalesRegister({data,exchanges=[],exchangeError,err
   <div className="flex items-center gap-2 rounded-lg border bg-secondary px-3 py-2 text-xs font-semibold text-primary"><Globe size={16}/>{ui('All sales · company overview')}</div>
   <label className="relative block"><Search size={18} className="absolute left-3 top-3.5 text-muted-foreground"/><Input aria-label={ui('Search sales')} placeholder={ui('Receipt, customer, employee')} value={search} onChange={e=>{setSearch(e.target.value);setShown(40);}} className="h-12 pl-10"/></label>
   <div className="flex gap-2">{quick.map(([label,from])=><button type="button" key={label} aria-pressed={period.from===from&&period.to===today} onClick={()=>setPeriod({from,to:today})} className={'min-h-11 rounded-xl border px-3 text-xs font-semibold '+(period.from===from&&period.to===today?'border-primary bg-primary text-white':'bg-white')}>{ui(label)}</button>)}</div>
-  {calendar&&<div className="grid grid-cols-2 gap-2 rounded-xl border p-3">{[['from','From'],['to','To']].map(([key,label])=><label key={key} className="text-xs">{ui(label)}<Input type="date" aria-label={ui(label)} className="mt-1" value={period[key]} max={key==='from'?period.to:today} min={key==='to'?period.from:undefined} onChange={e=>{if(e.target.value)setPeriod({...period,[key]:e.target.value});}}/></label>)}</div>}
+  {calendar&&<AccountingPeriodPicker {...period} maxDate={today} onChange={next=>{setPeriod(next);setShown(40);}} className="rounded-xl border p-3"/>}
   <button type="button" aria-label={ui('View details: {0}',ui('Total sales'))} disabled={!data||!!error} onClick={()=>onExplore?.({kind:'all',title:ui('All posted sales and reversals')})} className="w-full rounded-xl border border-primary/20 bg-secondary p-4 text-left disabled:opacity-60">
    <span className="block text-sm font-semibold text-primary">{ui('Total sales')}</span>
    <strong className="mt-2 block break-words text-2xl font-bold tabular-nums">{data&&!error?formatXAF(data.totals?.sales):'-'}</strong>

@@ -5,6 +5,7 @@ import {businessDate} from '@/lib/business-date';
 import {invokeFieldOps, errorMessage} from '@/lib/field-ops';
 import {useCurrentUser} from '@/hooks/useCurrentUser';
 import {formatAccountingXAF} from '@/lib/formatters';
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
 import DataTable from '@/components/shared/DataTable';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
@@ -17,7 +18,9 @@ const sum = (rows, key) => Math.round(rows.reduce((total, row) => total + (known
 export default function CustomerCommissionReport({selectedAgentId = '', embedded = false}) {
   useLocaleRender();
   const {user, employee, principalRole, loading:authLoading, error:authError} = useCurrentUser();
-  const [month, setMonth] = useState(() => businessDate().slice(0, 7));
+  const today = businessDate();
+  const [{from,to}, setPeriod] = useState(() => ({from:today.slice(0,8)+'01',to:today}));
+  const [validPeriod, setValidPeriod] = useState(true);
   const [selection, setSelection] = useState(null), [reload, setReload] = useState(0);
   const [result, setResult] = useState(null), [access, setAccess] = useState(null);
   const [loading, setLoading] = useState(true), [error, setError] = useState('');
@@ -29,26 +32,25 @@ export default function CustomerCommissionReport({selectedAgentId = '', embedded
   currentPrincipal.current = principal;
   const agentId = selection?.principal === principal ? selection.id : '';
   const filter = selectedAgentId || agentId;
-  const queryKey = [principal, month, filter].join('|');
-  const validMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && month <= businessDate().slice(0, 7);
+  const queryKey = [principal, from, to, filter].join('|');
   const data = result?.key === queryKey ? result.data : null;
   const canViewAll = !authLoading && !authError && access?.principal === principal && access.canViewAll;
   const options = access?.principal === principal ? access.agents : [];
 
   useEffect(() => {
-    if (authLoading || authError || !validMonth) return;
+    if (authLoading || authError || !validPeriod) return;
     let active = true;
     setLoading(true); setError(''); setResult(null); setCustomerId('');
-    invokeFieldOps({action:'customerCommissions', month, ...(filter ? {commercialId:filter} : {})}).then(response => {
+    invokeFieldOps({action:'customerCommissions', from, to, ...(filter ? {commercialId:filter} : {})}).then(response => {
       const value = response.data;
       if (value?.error) throw Error(value.error);
-      if (value?.month !== month || !Array.isArray(value.agents) || !Array.isArray(value.customers) || !Array.isArray(value.sales)) throw Error('Could not verify the monthly commission report. Refresh and retry.');
+      if (value?.from !== from || value.to !== to || !Array.isArray(value.agents) || !Array.isArray(value.customers) || !Array.isArray(value.sales)) throw Error('Could not verify the commission report. Refresh and retry.');
       if (!active) return;
       setResult({key:queryKey, data:value});
       setAccess(previous => ({principal, canViewAll:value.can_view_all === true || value.scope === 'all', agents:!filter || previous?.principal !== principal ? value.agents : [...new Map([...(previous?.agents || []), ...value.agents].map(agent => [agent.id, agent])).values()]}));
     }).catch(failure => { if (active) setError(errorMessage(failure)); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [authLoading, authError, principal, month, filter, queryKey, validMonth, reload]);
+  }, [authLoading, authError, principal, from, to, filter, queryKey, validPeriod, reload]);
 
   const busy = authLoading || loading;
   const agents = data?.agents || [], customers = data?.customers || [];
@@ -62,7 +64,7 @@ export default function CustomerCommissionReport({selectedAgentId = '', embedded
   const selectedCustomer = customers.find(customer => (customer.report_key || customer.id) === customerId);
   const customerRows = customers.map(customer => ({...customer, customer_id:customer.id, id:customer.report_key || customer.id}));
   const allConfigured = agents.length > 0 && agents.every(agent => knownAmount(agent.estimated_total) && !agent.configuration_error);
-  const heading = ui('Monthly customer commissions');
+  const heading = ui('Customer commissions');
   const editAcquisition = (key, value) => {
     if (assigning || unresolvedAssignment || !canAssign) return;
     setAcquisitionDraft({...acquisition, principal, [key]:value}); setAssignmentNotice(null);
@@ -83,16 +85,16 @@ export default function CustomerCommissionReport({selectedAgentId = '', embedded
   return <section aria-label={heading} className="min-w-0 space-y-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>{embedded ? <h2 className="text-base font-semibold">{heading}</h2> : <h1 className="text-xl font-semibold">{heading}</h1>}<p className="mt-1 text-xs text-slate-500">{ui('Sales follow the customer’s acquisition agent, even when another employee records the sale.')}</p></div>
-      <Button variant="outline" disabled={busy || !validMonth || !!authError} onClick={() => setReload(value => value + 1)}>{ui('Refresh report')}</Button>
+      <Button variant="outline" disabled={busy || !validPeriod || !!authError} onClick={() => setReload(value => value + 1)}>{ui('Refresh report')}</Button>
     </div>
     <div className="grid gap-3 rounded-xl border bg-white p-4 sm:grid-cols-2">
-      <label className="space-y-1 text-sm">{ui('Commission month')}<Input aria-label={ui('Commission month')} type="month" max={businessDate().slice(0, 7)} value={month} onChange={event => {setMonth(event.target.value); setCustomerId('');}} /></label>
+      <AccountingPeriodPicker from={from} to={to} maxDate={today} onChange={setPeriod} onValidityChange={setValidPeriod}/>
       {canViewAll && !selectedAgentId && <label className="space-y-1 text-sm">{ui('Commercial agent')}<select aria-label={ui('Commission agent')} className="h-11 w-full rounded-md border bg-white px-3" value={agentId} onChange={event => {setSelection({principal, id:event.target.value}); setCustomerId('');}}><option value="">{ui('All agents')}</option>{options.map(agent => <option key={agent.id} value={agent.id}>{agent.full_name}</option>)}</select></label>}
     </div>
-    {!validMonth ? <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{ui('Choose the current month or an earlier valid month.')}</p> : authError ? <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{uiMessage(authError)}</p> : busy ? <p role="status" className="p-6 text-sm text-slate-500">{ui('Loading monthly commissions...')}</p> : error ? <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{uiMessage(error)} <button className="underline" onClick={() => setReload(value => value + 1)}>{ui('Retry')}</button></p> : data && <>
+    {!validPeriod ? <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{ui('Choose a valid date range.')}</p> : authError ? <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{uiMessage(authError)}</p> : busy ? <p role="status" className="p-6 text-sm text-slate-500">{ui('Loading commissions...')}</p> : error ? <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{uiMessage(error)} <button className="underline" onClick={() => setReload(value => value + 1)}>{ui('Retry')}</button></p> : data && <>
       <p className="text-xs text-slate-500">{data.from} – {data.to} · {ui('Estimate only. Management review is required before payroll or payment.')}</p>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {[[ui('Customers registered this month'), sum(agents, 'registered_customers')], [ui('Linked customers'), sum(agents, 'total_customers')], [ui('Eligible net sales'), money(sum(agents, 'eligible_net_sales'))], [ui('Estimated commission and customer bonus'), allConfigured ? money(sum(agents, 'estimated_total')) : ui('Not configured')]].map(([label, value]) => <div key={label} className="min-w-0 rounded-xl border bg-white p-3"><p className="text-xs text-slate-500">{label}</p><p className="mt-2 break-words text-lg font-semibold">{value}</p></div>)}
+        {[[ui('Customers registered in this period'), sum(agents, 'registered_customers')], [ui('Linked customers'), sum(agents, 'total_customers')], [ui('Eligible net sales'), money(sum(agents, 'eligible_net_sales'))], [ui('Estimated commission and customer bonus'), allConfigured ? money(sum(agents, 'estimated_total')) : ui('Not configured')]].map(([label, value]) => <div key={label} className="min-w-0 rounded-xl border bg-white p-3"><p className="text-xs text-slate-500">{label}</p><p className="mt-2 break-words text-lg font-semibold">{value}</p></div>)}
       </div>
       <p className="text-xs text-slate-500">{ui('Commissions use eligible net sales after discounts, excluding tax. Reversals reduce totals on their correction date.')}</p>
       {!!data.unverified_sales && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{ui('{0} sales need accounting review and are excluded from this estimate.', data.unverified_sales)}</p>}
@@ -131,7 +133,7 @@ export default function CustomerCommissionReport({selectedAgentId = '', embedded
         <div className="flex items-center justify-between gap-3"><h3 className="min-w-0 break-words font-semibold">{selectedCustomer.business_name}</h3><Button variant="outline" onClick={() => setCustomerId('')}>{ui('Close details')}</Button></div>
         <DataTable stateKey={'customer-commission-sales:' + queryKey + ':' + customerId} data={(data.sales || []).filter(sale => sale.customer_id === selectedCustomer.id && sale.agent_id === selectedCustomer.agent_id)} columns={[
           {key:'date', label:ui('Date')}, {key:'id', label:ui('Reference'), render:(value, sale) => sale.document_number || sale.reference || sale.number || value}, {key:'salesperson_name', label:ui('Person making the sale')}, {key:'net', label:ui('Net sales'), render:money}, {key:'total', label:ui('With tax'), render:money}, {key:'is_reversal', label:ui('Type'), render:value => ui(value ? 'Reversal' : 'Sale')},
-        ]} emptyMessage={ui('No posted sales for this customer in the selected month.')} />
+        ]} emptyMessage={ui('No posted sales for this customer in the selected period.')} />
       </section>}
     </>}
   </section>;

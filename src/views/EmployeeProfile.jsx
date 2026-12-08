@@ -15,10 +15,12 @@ import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { formatDate, formatXAF, statusLabel } from '@/lib/formatters';
 import { ROLE_DEFINITIONS, roleLabel } from '@/lib/permissions';
 import { Button } from '@/components/ui/button';
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
 import StatusBadge from '@/components/shared/StatusBadge';
 import EmployeeFormDialog from '@/components/employees/EmployeeFormDialog';
 import EmployeeSignInAction from '@/components/employees/EmployeeSignInAction';
 
+const emptyRecords = {requests:[],sales:[],deliveries:[],driverReports:[],outletReports:[]};
 const pendingRequest = status => ['draft', 'pending_approval', 'approved'].includes(status);
 export default function EmployeeProfile() {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
@@ -28,7 +30,9 @@ export default function EmployeeProfile() {
   const { role } = useCurrentUser();
   const [employee, setEmployee] = useState(null);
   const [catalogue, setCatalogue] = useState(null);
-  const [records, setRecords] = useState({ requests: [], sales: [], deliveries: [], driverReports: [], outletReports: [] });
+  const [period,setPeriod]=useState({from:'',to:''});
+  const [report,setReport]=useState(null);
+  const records=report?.id===id && report.period===period ? report.records : emptyRecords;
   const [loading, setLoading] = useState(true), [error, setError] = useState(''), [reportError, setReportError] = useState('');
   const [editing, setEditing] = useState(false);
   const profileRequest=useRef(0);
@@ -36,28 +40,31 @@ export default function EmployeeProfile() {
   useEffect(()=>{if(role!=='admin'||!id||!usesClerk())return;let active=true;setAccountInfo(null);setAccountError('');staffInvitationStatuses().then(statuses=>{if(active)setAccountInfo({employeeId:id,...statuses[id]});}).catch(e=>{if(active)setAccountError(e.message);});return()=>{active=false;};},[role,id,employee?.employee_signin_revision]);
   const load = async () => {
     const version=++profileRequest.current;
-    setLoading(true);setEmployee(null); setError(''); setReportError('');
+    setLoading(true); setError(''); setReportError('');
     try {
+      const search=new URLSearchParams();
+      if (period.from) search.set('from',period.from);
+      if (period.to) search.set('to',period.to);
       const [response, rolesResponse] = await Promise.all([
-        fetch('/api/admin/employees/' + encodeURIComponent(id) + '/overview', { cache: 'no-store' }),
+        fetch('/api/admin/employees/' + encodeURIComponent(id) + '/overview' + (search.size ? '?' + search : ''), { cache: 'no-store' }),
         fetch('/api/admin/roles', { cache: 'no-store' }),
       ]);
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || ui("Could not load employee profile."));
       const nextCatalogue=rolesResponse.ok?await rolesResponse.json():null;
       if(version!==profileRequest.current)return;
-      setEmployee(data.employee); setRecords(data.records);
+      setEmployee(data.employee); setReport({id,period,records:data.records});
       if(nextCatalogue)setCatalogue(nextCatalogue);
       if (data.reportsIncomplete) setReportError(ui("Some reports could not be loaded. Refresh to retry."));
     } catch (cause) {if(version===profileRequest.current)setError(cause.message);}
     finally {if(version===profileRequest.current)setLoading(false);}
   };
-  useEffect(() => {if(role==='admin'&&id)load();return()=>{profileRequest.current++;};},[role,id]);
+  useEffect(() => {if(role==='admin'&&id)load();return()=>{profileRequest.current++;};},[role,id,period]);
 
   if (role !== 'admin') return <p role="alert">{ui("Only the General Manager can view employee profiles.")}</p>;
-  if (loading && !employee) return <p role="status" className="text-sm text-slate-500">{ui("Loading employee profile...")}</p>;
+  if ((!employee || employee.id!==id) && !error) return <p role="status" className="text-sm text-slate-500">{ui("Loading employee profile...")}</p>;
   if (error) return <p role="alert" className="text-red-700">{uiMessage(error)} <button className="underline" onClick={load}>{ui("Retry")}</button></p>;
-  if (!employee) return null;
+  if (!employee || employee.id!==id) return null;
   const definition = catalogue?.roles?.[employee.role];
   const pending = records.requests.filter(request => pendingRequest(request.status));
   const accountLabel=usesClerk()?(accountInfo?.employeeId===id?({linked:ui('Login linked'),invited:ui('Invitation sent'),ready:ui('Ready to invite'),unlinked:ui('Not invited')})[accountInfo.status]||ui('Not linked'):accountError?ui('Not available'):ui('Checking...')):employee.user_id?ui('Login linked'):ui('Login not linked');
@@ -66,6 +73,9 @@ export default function EmployeeProfile() {
     <details className={phone?'rounded-xl border bg-white p-4':'contents'} open={!phone}><summary className={phone?'cursor-pointer text-sm font-semibold':'hidden'}>{ui('All employment records')}</summary>
     <Link to="/team-workspaces?section=people" className="text-sm font-medium text-primary hover:underline">{ui("← All employees")}</Link>
     <header className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border bg-white p-5"><div><p className="text-xs font-semibold uppercase tracking-wider text-green-700">{ui("GM employee overview")}</p><h1 className="mt-1 text-2xl font-bold">{employee.full_name}</h1><p className="mt-1 text-sm text-slate-600">{employee.job_title || ui("No job title")} · {definition?.label || roleLabel(employee.role)} · {employee.employee_number || ui("No employee number")}</p><div className="mt-3"><StatusBadge status={employee.status || 'active'} /></div></div><Button onClick={() => setEditing(true)}>{ui("Edit employee")}</Button></header>
+    <AccountingPeriodPicker {...period} allowOpen onChange={setPeriod}/>
+    <p className="text-xs text-muted-foreground">{ui('Showing the latest 50 records per activity in this period.')}</p>
+    {loading && <p role="status">{ui("Loading...")}</p>}
     <div className="grid gap-3 sm:grid-cols-3">{[[ui("Pending requests"), pending.length], [ui("Field sales"), records.sales.length], [ui("Delivery / outlet reports"), records.driverReports.length + records.outletReports.length]].map(([label, value]) => <div key={label} className="rounded-xl border bg-white p-4"><p className="text-xs text-slate-500">{label}</p><p className="mt-1 text-2xl font-bold">{value}</p></div>)}</div>
     {reportError && <p role="alert" className="rounded-lg bg-slate-50 p-3 text-sm text-slate-800">{reportError}</p>}
     <section className="rounded-xl border bg-white p-5"><h2 className="font-semibold">{ui("Profile and assignment")}</h2><dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2"><div><dt className="text-slate-500">{ui("Role")}</dt><dd>{definition?.label || roleLabel(employee.role)}</dd></div><div><dt className="text-slate-500">{ui("Department")}</dt><dd>{employee.department_name || ui("Not assigned")}</dd></div><div><dt className="text-slate-500">{ui("Contact")}</dt><dd>{employee.email || ui("No email")}{employee.phone ? ` · ${employee.phone}` : ''}</dd></div><div><dt className="text-slate-500">{ui("Start date")}</dt><dd>{employee.start_date ? formatDate(employee.start_date) : ui("Not recorded")}</dd></div><div className="sm:col-span-2"><dt className="text-slate-500">{ui("Responsibilities")}</dt><dd>{employee.responsibilities || definition?.summary || ui("Not recorded")}</dd></div></dl></section>

@@ -5,7 +5,8 @@ import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
 import React from "react";
 import { useNavigate } from "@/lib/router";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
-import { hasRoleAccess } from "@/lib/permissions";
+import { canOpenFieldPath,hasRoleAccess } from "@/lib/permissions";
+import { PURCHASE_ROLES } from '@/lib/purchase-workspace';
 import { moduleForPath } from '@/server/domain/role-catalogue';
 import { Button } from "@/components/ui/button";
 import {
@@ -16,8 +17,8 @@ import { Plus, Receipt, PackageCheck, Factory, Banknote, UserPlus, Truck, Shoppi
 const ACTIONS = [
   { get label(){return ui("Field Sale");}, path: "/commercial?section=pos&new=1", icon: Receipt, roles: ["admin", "commercial"] },
   { get label(){return ui("New Sales Order");}, path: "/sales/new", icon: Receipt, roles: ["admin", "employee"] },
-  { get label(){return ui("New Purchase Order");}, path: "/purchases/new", icon: ShoppingCart, roles: ["admin", "procurement", "production_manager", "warehouse_manager", "employee"] },
-  { get label(){return ui("Receive Goods");}, path: "/purchases?section=receiving", icon: PackageCheck, roles: ["admin", "procurement", "warehouse_manager"] },
+  { get label(){return ui("New Purchase Order");}, path: "/purchases/new", icon: ShoppingCart, roles: PURCHASE_ROLES },
+  { get label(){return ui("Receive Goods");}, path: "/purchases?section=receiving", icon: PackageCheck, roles: ["admin"] },
   { get label(){return ui("Build assemblies");}, path: "/manufacturing?section=build", icon: Factory, roles: ["admin", "production_manager"] },
   { get label(){return ui("Record Payment");}, path: "/accounting/payments/new", icon: Banknote, roles: ["admin", "cashier"] },
   { get label(){return ui("New Customer");}, path: "/customers/new", icon: UserPlus, roles: ["admin", "employee", "commercial"] },
@@ -29,8 +30,11 @@ export default function QuickActions() {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const navigate = useNavigate();
-  const { user,role, allowedModules } = useCurrentUser();
-  const actions = ACTIONS.filter(a => (!user?.centralized_inventory?.enabled||a.path!=='/inventory?issue=1') && (role!=='admin'||a.path!=='/commercial?section=pos&new=1') && hasRoleAccess(role, a.roles) && (role === 'admin' || !allowedModules || (a.modules||[moduleForPath(a.path)]).every(module=>allowedModules.includes(module))));
+  const { user,role,principalRole,employee,allowedModules } = useCurrentUser();
+  const actions = ACTIONS.filter(a => {
+    if(moduleForPath(a.path)==='purchases')return canOpenFieldPath(principalRole||role,a.path,allowedModules,employee);
+    return (!user?.centralized_inventory?.enabled||a.path!=='/inventory?issue=1') && (role!=='admin'||a.path!=='/commercial?section=pos&new=1') && hasRoleAccess(role, a.roles) && (role === 'admin' || !allowedModules || (a.modules||[moduleForPath(a.path)]).every(module=>allowedModules.includes(module)));
+  });
 
   if (!actions.length) return null;
 

@@ -8,6 +8,14 @@ import { canOpenFieldPath } from '../src/lib/permissions.js';
 import { guardMutation } from '../src/server/access.js';
 import { catalogueFromStored } from '../src/server/domain/role-catalogue.js';
 const gm={user:{id:'gm',role:'admin',email:'gm@example.test'},role:'admin'};
+test('payroll review history includes earlier verified events beyond the latest forty',async()=>{
+  const f=await setup();
+  for(let i=0;i<44;i++) await f.s.AuditLog.create({module:'payroll',entity_id:f.run.id,description:'Review '+i,audit_source:'server_verified'});
+  await f.s.AuditLog.create({module:'payroll',entity_id:f.run.id,description:'Unverified',audit_source:'client_reported'});
+  const {history}=await payrollWorkspace(f.s,gm,f.run.id);
+  assert.equal(history.filter(event=>event.description?.startsWith('Review ')).length,44);
+  assert.ok(history.every(event=>event.description!=='Unverified'));
+});
 async function setup(db,{month=Number(date.slice(5,7)),year=Number(date.slice(0,4))}={}) {
   const f=await fixture(db),s=f.entities;
   await s.Employee.update('cashier',{base_salary:100000});

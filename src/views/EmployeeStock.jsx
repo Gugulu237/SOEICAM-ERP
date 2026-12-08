@@ -5,6 +5,8 @@ import {useNavigate} from '@/lib/router';
 import {useMyStock} from '@/hooks/useMyStock';
 import {formatDateTime, formatXAF} from '@/lib/formatters';
 import PageHeader from '@/components/shared/PageHeader';
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
+import {businessDate} from '@/lib/business-date';
 import DataTable from '@/components/shared/DataTable';
 import IssuedStockRows, {currentStockRows} from '@/components/field/IssuedStockRows';
 import DegustationForm from '@/components/distribution/DegustationForm';
@@ -16,9 +18,11 @@ import CentralStockWorkspace from '@/components/field/CentralStockWorkspace';
 
 export default function EmployeeStock({embedded = false,initialTab='stock'}) {
   useLocaleRender();
-  const navigate = useNavigate(), {data, error, busy, enabled, authLoading, role, refresh} = useMyStock({history:true});
+  const [selectedPeriod,setPeriod]=useState(null);
+  const navigate = useNavigate(), {data, historyReady, error, busy, enabled, authLoading, role, refresh} = useMyStock({history:true,period:selectedPeriod});
+  const day=data?.date || businessDate(),period=selectedPeriod || {from:day.slice(0,8)+'01',to:day};
   const [giveaway, setGiveaway] = useState(false), [search, setSearch] = useState('');
-  if(data?.centralized_inventory?.enabled)return <CentralStockWorkspace data={data} error={error} busy={busy} enabled={enabled} role={role} refresh={refresh} embedded={embedded} initialTab={initialTab}/>;
+  if(data?.centralized_inventory?.enabled)return <CentralStockWorkspace period={period} setPeriod={setPeriod} historyReady={historyReady} data={data} error={error} busy={busy} enabled={enabled} role={role} refresh={refresh} embedded={embedded} initialTab={initialTab}/>;
   const canRecord = enabled && role !== 'driver' && data?.runs.some(run => run.can_supply) && !error && !busy;
   const canGiveaway = canRecord && data.balances.some(balance => balance.degustation_quantity > 0 && data.runs.some(run => run.id === balance.dispatch_id && run.can_supply));
   const match = row => [row.product.name, row.product.sku, row.product.size].filter(Boolean).join(' ').toLowerCase().includes(search.trim().toLowerCase());
@@ -51,7 +55,7 @@ export default function EmployeeStock({embedded = false,initialTab='stock'}) {
       })}
       {data.legacy?.filter(location => location.stock_error).map(location => <p key={location.id} role="alert" className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">{location.name}: {uiMessage(location.stock_error)}</p>)}
       {!!otherRows.length && <section className="rounded-xl border bg-white p-4"><h2 className="text-sm font-semibold">{ui('Other goods in your possession')}</h2><p className="mt-1 text-xs text-slate-500">{ui('Ask warehouse management to reconcile these goods before sale or reissue.')}</p><IssuedStockRows rows={otherRows} details/></section>}
-      {role !== 'driver' && <details className="rounded-xl border bg-white px-4"><summary className="cursor-pointer py-4 text-sm font-semibold">{ui('My sales this month')}</summary><DataTable data={data.sales || []} columns={[{key:'order_date',label:ui('Date')},{key:'order_number',label:ui('Reference')},{key:'customer_name',label:ui('Customer')},{key:'payment_type',label:ui('Payment')},{key:'total',label:ui('Amount'),render:formatXAF},{key:'status',label:ui('Status')}]} emptyMessage={ui('No sales recorded this month')}/><p className="my-3 text-sm font-semibold">{ui('Dégustation recorded this month')}</p><DegustationHistory records={data.degustations || []}/></details>}
+      {role !== 'driver' && <details className="rounded-xl border bg-white px-4"><summary className="cursor-pointer py-4 text-sm font-semibold">{ui('My sales')}</summary><AccountingPeriodPicker {...period} onChange={setPeriod}/>{historyReady?<><DataTable data={data.sales || []} columns={[{key:'order_date',label:ui('Date')},{key:'order_number',label:ui('Reference')},{key:'customer_name',label:ui('Customer')},{key:'payment_type',label:ui('Payment')},{key:'total',label:ui('Amount'),render:formatXAF},{key:'status',label:ui('Status')}]} emptyMessage={ui('No records found')}/><DegustationHistory records={data.degustations || []}/></>:!error&&<p role="status">{ui('Loading...')}</p>}</details>}
     </>}
     {giveaway && enabled && role !== 'driver' && <DegustationForm onClose={() => setGiveaway(false)} onSaved={() => {setGiveaway(false); refresh();}}/>}
   </section>;

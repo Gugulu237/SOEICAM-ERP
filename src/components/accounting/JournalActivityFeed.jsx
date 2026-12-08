@@ -1,5 +1,6 @@
 
 /* localized-interface */
+import {dateRangeQuery} from '@/lib/record-period-query';
 import {Button} from "@/components/ui/button";
 import { ui,uiMessage } from '@/lib/i18n';
 import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
@@ -16,20 +17,30 @@ const ACTION_LABELS = {
   get reverse_journal(){return ui("Journal reversed");},
 };
 
-export default function JournalActivityFeed() {
+export default function JournalActivityFeed({from = "", to = ""}) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const [events, setEvents] = useState([]);
+  const [cursor, setCursor] = useState(null), [nextCursor, setNextCursor] = useState(null);
   const [loading, setLoading] = useState(true),[error,setError]=useState(""),[revision,setRevision]=useState(0);
 
   useEffect(() => {
     let active=true;setLoading(true);setError("");
-    erp.entities.AuditLog.filter({ module: "accounting" }, { sort: "-created_date", limit: 15, include_total: false })
-      .then(page=>{const rows=Array.isArray(page)?page:page?.items;if(!Array.isArray(rows))throw Error("Journal activity could not be loaded.");if(active)setEvents(rows);})
-      .catch(e=>{if(active)setError(e.message);}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};
-  }, [revision]);
+    const query = {module:"accounting"};
+    if (from || to) query.created_date = dateRangeQuery({from,to}, {timestamp:true});
+    erp.entities.AuditLog.filter(query, { sort:"-created_date", limit:15, include_total:false, ...(cursor && {cursor}) })
+      .then(page => {
+        const rows = Array.isArray(page) ? page : page?.items;
+        if (!Array.isArray(rows)) throw Error("Journal activity could not be loaded.");
+        if (!active) return;
+        setEvents(previous => cursor ? [...previous,...rows] : rows);
+        setNextCursor(page?.has_more===false ? null : page?.next_cursor);
+      })
+      .catch(e=>{if(active)setError(e.message);}).finally(()=>{if(active)setLoading(false);});
+    return ()=>{active=false;};
+  }, [revision,cursor,from,to]);
 
-  if (loading) return null;
+  if (loading && !events.length) return null;
 
   return (
     <div className="mt-6 rounded-lg border border-slate-200 bg-white">
@@ -62,6 +73,7 @@ export default function JournalActivityFeed() {
           ))}
         </ul>
       )}
+      {nextCursor && !error && <Button type="button" variant="outline" className="m-3" disabled={loading||cursor===nextCursor} onClick={()=>{setLoading(true);setCursor(nextCursor);}}>{ui('Load more')}</Button>}
     </div>
   );
 }

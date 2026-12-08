@@ -1,3 +1,5 @@
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
+import {isInDateRange} from '@/lib/accounting-period';
 import HelpNotice from '@/components/shared/HelpNotice';
 import {sourceMessage,uiMessage,ui} from '@/lib/i18n';
 import {useLocaleRender as useInterfaceLanguage} from '@/lib/localization';
@@ -58,12 +60,13 @@ function DistributionManagement(){
   useInterfaceLanguage();
   const {role}=useCurrentUser(),navigate=useNavigate(),[searchParams,setSearchParams]=useSearchParams(),backToMenu=useMenuBack('/distribution');
   const sections=distributionSections(role),canManageVehicles=canManageDeliveries(role);
-  const requested=searchParams.get('tab')||(searchParams.has('run')||searchParams.has('commercial')||searchParams.has('date')?'stock':'home');
+  const requested=searchParams.get('tab')||(searchParams.has('run')||searchParams.has('commercial')||searchParams.has('date')||searchParams.has('from')||searchParams.has('to')?'stock':'home');
   const requestedTab=requested==='field-requests'?'stock':requested;
   const selectedTab=sections.some(section=>section.key===requestedTab)?requestedTab:'home';
   const [dispatches,setDispatches]=useState([]),[requests,setRequests]=useState([]),[routes,setRoutes]=useState([]),[vehicles,setVehicles]=useState([]),[warehouses,setWarehouses]=useState([]),[branches,setBranches]=useState([]);
   const [vehicleDialog,setVehicleDialog]=useState({open:false,record:null});
   const [loading,setLoading]=useState(true),[loadedTab,setLoadedTab]=useState(''),[loadError,setLoadError]=useState('');
+  const [period,setPeriod]=useState({from:'',to:''});
   const sequence=useRef(0);
   const loadData=useCallback(async()=>{
     if(['home','stock','exchanges'].includes(selectedTab))return;
@@ -137,10 +140,11 @@ function DistributionManagement(){
     {selectedTab==='stock'&&<StockControl/>}
     {selectedTab==='exchanges'&&<ExpiredExchangeReview/>}
     {register&&(loadError?<div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-800">{uiMessage(loadError)}<Button className="mt-4 block" variant="outline" onClick={loadData}>{ui('Try again')}</Button></div>:loading||loadedTab!==selectedTab?<p role="status" className="py-12 text-center text-slate-500">{ui('Loading distribution...')}</p>:<>
+      {['dispatches','requests'].includes(selectedTab)&&<AccountingPeriodPicker {...period} allowOpen onChange={setPeriod}/>}
       {selectedTab==='deliveries'&&<DeliveriesBoard dispatches={dispatches}/>}
       {selectedTab==='fleet'&&<FleetBoard vehicles={vehicles} dispatches={dispatches}/>}
-      {selectedTab==='dispatches'&&<DataTable columns={dispatchCols} data={dispatches} searchFields={['dispatch_number','route_name','vehicle_name']} onRowClick={row=>navigate('/distribution/dispatches/'+row.id)}/>}
-      {selectedTab==='requests'&&<DataTable columns={requestCols} data={requests} searchFields={['request_number','driver_name','vehicle_name']} onRowClick={row=>navigate('/distribution/requests/'+row.id)} emptyMessage={ui('No issue records yet')}/>}
+      {selectedTab==='dispatches'&&<DataTable columns={dispatchCols} data={dispatches.filter(row=>isInDateRange(row.dispatch_date || row.created_date,period))} searchFields={['dispatch_number','route_name','vehicle_name']} onRowClick={row=>navigate('/distribution/dispatches/'+row.id)}/>}
+      {selectedTab==='requests'&&<DataTable columns={requestCols} data={requests.filter(row=>isInDateRange(row.request_date || row.created_date,period))} searchFields={['request_number','driver_name','vehicle_name']} onRowClick={row=>navigate('/distribution/requests/'+row.id)} emptyMessage={ui('No issue records yet')}/>}
       {selectedTab==='routes'&&<DataTable columns={routeCols} data={routes} searchFields={['name','code']}/>}
       {selectedTab==='vehicles'&&<>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4"><HelpNotice title={ui('Delivery vehicles')}><p>{ui('Each active vehicle needs its own stock location. New vehicles get an empty dedicated location automatically; goods move only when warehouse management confirms loading.')}</p></HelpNotice>{canManageVehicles&&<Button onClick={()=>setVehicleDialog({open:true,record:null})}><Plus size={16} className="mr-1"/>{ui('Add vehicle')}</Button>}</div>

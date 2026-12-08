@@ -35,7 +35,10 @@ test('company Sales is read-only and refuses field staff before any company tabl
     assert.equal(result.totals.count, 0);
   }
   assert.equal(reads.length, 6); assert.equal(reads[1][1].status, 'approved_posted');
-  await assert.rejects(companySalesAction(client('admin'), { id: 'gm', role: 'admin' }, { from: '2025-01-01', to }), /one year/);
+  const multiYear=await companySalesAction(client('admin'), { id:'gm', role:'admin' }, { from:'2025-01-01',to });
+  assert.deepEqual(multiYear.overview.daily,[]);
+  assert.equal(multiYear.from,'2025-01-01');
+  await assert.rejects(companySalesAction(client('admin'), { id:'gm', role:'admin' }, { from:to,to:from }),/valid start and end date/);
 });
 
 

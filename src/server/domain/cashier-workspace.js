@@ -1,3 +1,4 @@
+import {accountingPeriodRange,isInDateRange} from '../../lib/accounting-period.js';
 import {requestOpeningBillPayment,releaseOpeningBillPayment} from './opening-payments.js';
 import {canUseTreasury,assertTreasuryAccess,visibleTreasuryDocuments} from '../../lib/treasury-access.js';
 import { readRecords } from './commercial-workspace.js';
@@ -21,8 +22,9 @@ const amountOf = value => {
   if (!Number.isFinite(Number(value)) || round2(value) <= 0) throw Error('Enter an amount greater than zero');
   return round2(value);
 };
-function dateOf(value = today()) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value + 'T12:00:00Z').toISOString().slice(0, 10) !== value || value > today()) throw Error('Choose a valid date no later than today');
+function dateOf(value = today(), {allowFuture=false} = {}) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value + 'T12:00:00Z').toISOString().slice(0, 10) !== value) throw Error('Choose a valid date');
+  if (!allowFuture && value > today()) throw Error('Choose a valid date no later than today');
   return value;
 }
 function textOf(value, name) {
@@ -60,6 +62,39 @@ async function budgetUse(svc, departmentId, date, amount) {
   return budget.id;
 }
 
+const movementFields='id transaction_number treasury_account_id treasury_account_name transaction_type amount transaction_date description reference source source_document_number journal_id';
+const supplierPaymentFields='id payment_number party_name amount payment_date status payment_method treasury_account_id treasury_account_name po_id cheque_gm_signed_at cheque_pm_signed_at';
+const expenseFields='id request_number title amount status payee department_name department_id expense_account_id treasury_account_name receipt_url paid_date request_date';
+
+async function activityHistory(stores,role,body){
+  const period=accountingPeriodRange({mode:'custom',from:body.from,to:body.to});
+  if(!period)throw Error('Choose a valid date range.');
+  const dates={$gte:period.from,$lte:period.to};
+  const accounts=await readRecords(stores.TreasuryAccount);
+  let records,fields,dateOfRecord;
+  switch(body.register){
+    case 'movements': {
+      const visibleAccounts=accounts.filter(account=>canUseTreasury(role,account)).map(account=>account.id);
+      const query={transaction_date:dates,...(role==='admin'?{}:{treasury_account_id:{$in:visibleAccounts}})};
+      records=await readRecords(stores.TreasuryTransaction,query);
+      fields=movementFields;dateOfRecord=row=>row.transaction_date;
+      break;
+    }
+    case 'payments':
+      records=await readRecords(stores.Payment,{payment_type:'supplier_payment',payment_date:dates,...(role==='admin'?{}:{po_id:{$in:['',null]}})});
+      fields=supplierPaymentFields;dateOfRecord=row=>row.payment_date;
+      break;
+    case 'expenses':
+      records=await readRecords(stores.ExpenseRequest,{status:'paid',$or:[{paid_date:dates},{request_date:dates}]});
+      fields=expenseFields;dateOfRecord=row=>row.paid_date||row.request_date;
+      break;
+    default: throw Error('Choose an available cash register.');
+  }
+  const matching=visibleTreasuryDocuments(role,records,accounts).filter(row=>isInDateRange(dateOfRecord(row),period));
+  matching.sort((a,b)=>dateOfRecord(b).localeCompare(dateOfRecord(a))||String(b.id).localeCompare(String(a.id)));
+  return {...period,rows:rows(matching,fields)};
+}
+
 async function workspace(svc, date, role, purchasingAdmin) {
   const [accounts, movements, handovers, collections, invoices, receipts, payments, expenses, gl, departments, customers, orders, sales, employees] = await Promise.all([
     readRecords(svc.entities.TreasuryAccount),
@@ -88,7 +123,7 @@ async function workspace(svc, date, role, purchasingAdmin) {
   ];
   return { role, date, pettyCashLimit: PETTY_CASH_LIMIT,
     accounts: rows(accounts.filter(a=>a.is_active===true&&canUseTreasury(role,a)), 'id name account_type balance gl_account_id float_limit custodian'),
-    movements: rows(movements.filter(m=>role==='admin'||accounts.some(a=>a.id===m.treasury_account_id&&canUseTreasury(role,a))), 'id transaction_number treasury_account_id treasury_account_name transaction_type amount transaction_date description reference source source_document_number journal_id'),
+    movements: rows(movements.filter(m=>role==='admin'||accounts.some(a=>a.id===m.treasury_account_id&&canUseTreasury(role,a))), movementFields),
     handovers: rows(visibleTreasuryDocuments(role,handovers,accounts), 'id handover_number handover_date commercial_id commercial_name status expected_amount offered_amount received_amount variance variance_reason treasury_account_name acknowledgement_reference requested_by_cashier requested_at cashier_name agent_deposit_reported_at agent_deposit_reported_amount agent_deposit_cashier_name'),
     staffCollections: receipts.filter(p=>p.status==='awaiting_cashier'&&p.receipt_channel==='staff_collection').map(p=>pick(p,'id payment_number party_name amount collection_date collector_name collector_user_id invoice_numbers'.split(' '))),
     depositDays: dailyCashSettlements(collections.filter(c=>!linkedCollections.has(c.id)),handovers),
@@ -99,9 +134,9 @@ async function workspace(svc, date, role, purchasingAdmin) {
     invoices: invoices.filter(i => Number(i.balance) > 0).map(i => ({ ...pick(i, 'id invoice_number customer_id customer_name invoice_date due_date balance payment_type salesperson_name stock_holder_name'.split(' ')), pending_amount: reserved(i), available_amount: Math.max(0, round2(i.balance - reserved(i))) })),
     customerBalances: rows(customers, 'id business_name balance'),
     receipts: rows(visibleTreasuryDocuments(role,receipts.filter(isConfirmedPendingCustomerReceipt),accounts), 'id payment_number party_name amount payment_date invoice_numbers treasury_account_name'),
-    payments: rows(visibleTreasuryDocuments(role,payments,accounts), 'id payment_number party_name amount payment_date status payment_method treasury_account_id treasury_account_name po_id cheque_gm_signed_at cheque_pm_signed_at'),
+    payments: rows(visibleTreasuryDocuments(role,payments,accounts), supplierPaymentFields),
     orders: rows(orders.filter(po => !payments.some(p => p.po_id === po.id && ['draft', 'pending_approval', 'approved', 'confirmed'].includes(p.status))).map(po => ({ ...po, total: Math.max(0, round2(Number(po.total) - paidOrders.filter(p => p.po_id === po.id).reduce((sum, p) => sum + Number(p.amount || 0), 0))) })).filter(po => po.total > 0), 'id po_number supplier_name total'),
-    expenses: rows(visibleTreasuryDocuments(role,expenses,accounts), 'id request_number title amount status payee department_name department_id expense_account_id treasury_account_name receipt_url'),
+    expenses: rows(visibleTreasuryDocuments(role,expenses,accounts), expenseFields),
     expenseAccounts: rows(gl.filter(a => a.is_posting !== false), 'id account_number name'),
     departments: rows(departments, 'id name'),
   };
@@ -133,6 +168,7 @@ export async function cashierAction(base44, user, body) {
   const purchasingAdmin=principalRole(user,employee)==='admin',directPurchase=action==='recordPurchasePayment';
   if(directPurchase&&!purchasingAdmin)throw forbidden('Purchases are reserved for administrators.');
   if(directPurchase)base44.auth.assertModule?.('purchases');
+  if (action === 'cashierWorkspace' && body.view==='activityHistory')return activityHistory(svc.entities,purchasingAdmin?'admin':'cashier',body);
   if (action === 'cashierWorkspace') return body.view==='confirmations'?confirmationQueue(svc,date,role):workspace(svc, date, role, purchasingAdmin);
   for(const id of [body.accountId,body.treasuryAccountId,body.toAccountId].filter(Boolean))assertTreasuryAccess(role,await svc.entities.TreasuryAccount.get(id));
   if(action==='cashierReceiveDailyCash'){
@@ -147,7 +183,8 @@ export async function cashierAction(base44, user, body) {
     if(!Number.isSafeInteger(offset) || offset<0 || offset>1000000)throw Error('Choose a valid handover history page');
     const query={status:'received'};
     if(body.commercialId){if(typeof body.commercialId!=='string' || body.commercialId.length>100)throw Error('Choose a valid Commercial');query.commercial_id=body.commercialId;}
-    const from=body.from?dateOf(body.from):'',to=body.to?dateOf(body.to):'';
+    const from=body.from ? dateOf(body.from,{allowFuture:true}) : '';
+    const to=body.to ? dateOf(body.to,{allowFuture:true}) : '';
     if(from && to && from>to)throw Error('Handover history end date must be on or after its start date');
     if(from || to)query.handover_date={...(from?{$gte:from}:{}),...(to?{$lte:to}:{})};
     const records=await svc.entities.CashHandover.filter(query,'-confirmed_at',51,offset),hasMore=records.length>50;

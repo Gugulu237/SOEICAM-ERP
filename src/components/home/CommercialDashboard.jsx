@@ -36,7 +36,7 @@ export default function CommercialDashboard({ data, actorEmployee, preview = fal
   const auth = useCurrentUser();
   const phone=usePhoneLayout();
   const navigate=useNavigate(),central=data?.centralized_inventory?.enabled===true||auth.user?.centralized_inventory?.enabled===true;
-  const menuTabs=central?[...tabs.map(([key,label,icon])=>[key,key==='stock'?'Company stock':key==='performance'?'Monthly customer commissions':label,icon]),['degustation','Record Dégustation',Package]]:tabs;
+  const menuTabs=central?[...tabs.map(([key,label,icon])=>[key,key==='stock'?'Company stock':key==='performance'?'Customer commissions':label,icon]),['degustation','Record Dégustation',Package]]:tabs;
   const ownStock = !preview && !managing && data?.readOnly !== true && !auth.loading && !auth.error && !!auth.user?.id
     && STOCK_RECIPIENT_ROLES.includes(auth.principalRole) && eligibleStockRecipient(auth.employee)
     && (!data?.employee?.id || data.employee.id === auth.employee.id) && (!actorEmployee?.id || actorEmployee.id === auth.employee.id);

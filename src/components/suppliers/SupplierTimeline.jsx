@@ -1,10 +1,11 @@
 import React from 'react';
+import {isInDateRange} from '@/lib/accounting-period';
 import {ui} from '@/lib/i18n';
 import {formatXAF,formatDate,statusLabel} from '@/lib/formatters';
 import {supplierTimelineEntries} from './supplier-timeline';
 
-export default function SupplierTimeline({bills,payments,orders,renderBillActions,renderPaymentActions}) {
-  const entries=supplierTimelineEntries({bills,payments,orders});
+export default function SupplierTimeline({bills,payments,orders,period,renderBillActions,renderPaymentActions}) {
+  const entries=supplierTimelineEntries({bills,payments,orders}).filter(entry=>isInDateRange(entry.date || entry.record.created_date,period));
   return <section aria-label={ui('Bills, advances & payments')}>
     <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-primary">{ui('Bills, advances & payments')}</h3>
     <div className="divide-y rounded-xl border bg-white">

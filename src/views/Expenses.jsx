@@ -5,6 +5,8 @@ import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
 import React, { useState, useEffect } from "react";
 import { erp } from "@/api/erpClient";
 import { readAll } from "@/lib/field-pos";
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
+import {isInDateRange} from '@/lib/accounting-period';
 import PageHeader from "@/components/shared/PageHeader";
 import DataTable from "@/components/shared/DataTable";
 import StatusBadge from "@/components/shared/StatusBadge";
@@ -29,6 +31,7 @@ export default function Expenses() {
   const { toast } = useToast();
   const [params]=useSearchParams();
   const { user, employee, role, departmentId } = useCurrentUser();
+  const [requestPeriod,setRequestPeriod]=useState({from:'',to:''});
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error,setError]=useState('');
@@ -127,7 +130,8 @@ export default function Expenses() {
           />
         </TabsContent>
         <TabsContent value="list" className="mt-4">
-          <DataTable columns={cols} data={requests} searchFields={["request_number", "title", "requester_name", "department_name"]} />
+          <AccountingPeriodPicker {...requestPeriod} allowOpen onChange={setRequestPeriod} className="mb-4"/>
+          <DataTable columns={cols} data={requests.filter(row=>isInDateRange(row.request_date || row.created_date,requestPeriod))} searchFields={["request_number", "title", "requester_name", "department_name"]} />
         </TabsContent>
         {payer&&<TabsContent value="reports" className="mt-4">
           <ExpenseReport />

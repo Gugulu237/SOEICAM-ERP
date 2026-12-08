@@ -1,3 +1,5 @@
+import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
+import {isInDateRange} from '@/lib/accounting-period';
 import MobileInfo from '@/components/shared/MobileInfo';
 import React, { useEffect, useState } from 'react';
 import {ClipboardList,Package,Users,RotateCcw,Wallet,BarChart3} from 'lucide-react';
@@ -15,6 +17,7 @@ import FieldInventoryCards from '@/components/field/FieldInventoryCards';
 
 function ReturnsReport({ employeeId }) {
   const [result,setResult] = useState(null), [error,setError] = useState('');
+  const [period, setPeriod] = useState({from:'', to:''});
   useEffect(() => {
     if (!employeeId) return;
     let active=true;
@@ -25,7 +28,22 @@ function ReturnsReport({ employeeId }) {
     }).catch(error => {if(active)setError(errorMessage(error));});
     return () => {active=false;};
   },[employeeId]);
-  return <section className="space-y-3"><h2 className="font-semibold">{ui('Exchanges')}</h2>{error && <p role="alert" className="text-sm text-red-700">{error}</p>}{!result && !error ? <p role="status">{ui('Loading recorded returns...')}</p> : !result?.length ? <p className="text-sm text-slate-500">{ui('No returns recorded by this employee.')}</p> : result.map(row => <article key={row.id} className="rounded-xl border bg-slate-50 p-4 text-sm"><p className="font-semibold">{row.customer_name} / {row.product_name}</p><p className="mt-1">{row.quantity} {row.unit} / {row.reason === 'damaged_at_store' ? ui('Damaged') : ui('Expired')} / {row.reported_date} / {String(row.status || '').replaceAll('_',' ')}</p>{row.source_sale_number && <p className="mt-1 text-xs text-slate-500">{row.source_sale_number}</p>}</article>)}</section>;
+  const rows = (result || []).filter(row => isInDateRange(row.reported_date, period))
+    .sort((a,b) => (b.reported_date || '').localeCompare(a.reported_date || ''));
+  return <section className="space-y-3">
+    <h2 className="font-semibold">{ui('Exchanges')}</h2>
+    <AccountingPeriodPicker {...period} allowOpen onChange={setPeriod}/>
+    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    {!result && !error && <p role="status">{ui('Loading recorded returns...')}</p>}
+    {result && !rows.length && <p className="text-sm text-slate-500">
+      {ui(result.length ? 'No reports match these dates and filters.' : 'No returns recorded by this employee.')}
+    </p>}
+    {rows.map(row => <article key={row.id} className="rounded-xl border bg-slate-50 p-4 text-sm">
+      <p className="font-semibold">{row.customer_name} / {row.product_name}</p>
+      <p className="mt-1">{row.quantity} {row.unit} / {row.reason === 'damaged_at_store' ? ui('Damaged') : ui('Expired')} / {row.reported_date} / {String(row.status || '').replaceAll('_',' ')}</p>
+      {row.source_sale_number && <p className="mt-1 text-xs text-slate-500">{row.source_sale_number}</p>}
+    </article>)}
+  </section>;
 }
 
 export default function CommercialActivityReport({ data, loading=false, showReadOnlyNotice=true, hideMobileHero=false, activeTab, onTabChange, onBackToMenu }) {
@@ -44,7 +62,7 @@ export default function CommercialActivityReport({ data, loading=false, showRead
       ['Recorded sales today',formatXAF(summary.today)],['Recorded sales this month',formatXAF(summary.month)],['Cash awaiting clearance',formatXAF(summary.cash)],['Customers this month',summary.registered],
     ].map(([label,value]) => <div key={label} className="rounded-xl border bg-white p-4"><p className="text-xs text-slate-500">{ui(label)}</p><p className="mt-2 break-words text-lg font-bold sm:text-xl">{ready ? value : '-'}</p></div>)}</div>}
 
-    {['supplies','stock','customers','returns'].includes(tab)&&<section className={tab==='stock'?'':'rounded-2xl border bg-white p-4 sm:p-5'}>{tab==='supplies' ? <CommercialDailySupplies employeeId={data?.employee?.id} today={data?.date} readOnly managing/> : tab==='stock' ? <FieldInventoryCards employeeId={data?.employee?.id} enabled={ready}/> : tab==='returns' ? <ReturnsReport employeeId={data?.employee?.id}/> : <CommercialCustomerList customers={data?.customers}/>}</section>}
+    {['supplies','stock','customers','returns'].includes(tab)&&<section className={tab==='stock'?'':'rounded-2xl border bg-white p-4 sm:p-5'}>{tab==='supplies' ? <CommercialDailySupplies employeeId={data?.employee?.id} today={data?.date} readOnly managing/> : tab==='stock' ? <FieldInventoryCards employeeId={data?.employee?.id} enabled={ready}/> : tab==='returns' ? <ReturnsReport key={data?.employee?.id} employeeId={data?.employee?.id}/> : <CommercialCustomerList customers={data?.customers}/>}</section>}
     {tab==='cash'&&<CommercialCashSettlement days={data?.cashDays || []} ready={ready} commercialId={data?.employee?.id} commercialName={data?.employee?.full_name} managing/>}
   </div>;
 }

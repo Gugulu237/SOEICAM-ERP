@@ -1,6 +1,7 @@
 import {requireAccountantStock} from './accountant-stock-access.js';
 import {verifyCentralDegustationEvent} from './central-degustation.js';
 import {verifyOutletExpiryEvent} from './outlet-expiry-receipts.js';
+import {dateRangeQuery} from '../../lib/record-period-query.js';
 
 const expiry='record_outlet_expiry_receipt', tasting='record_central_degustation', limit=8;
 const summary=line=>({name:line.product_name,quantity:line.quantity,...(line.unit?{unit:line.unit}:{})});
@@ -32,12 +33,15 @@ async function recentRecord(stores,event){
   }
 }
 
-export async function accountantStockRegister(client,user){
+export async function accountantStockRegister(client,user,{from='',to='',page=0}={}){
   await requireAccountantStock(client,user);
   const stores=client.asServiceRole.entities;
+  if(!Number.isSafeInteger(page)||page<0||!Number.isSafeInteger(page*limit))throw Error('Invalid register page.');
+  const range=dateRangeQuery({from,to});
+  const filtered=Boolean(from||to);
   const events=await stores.AuditLog.filter({audit_source:'server_verified',$or:[
-    {action:expiry,module:'outlet_expiry',entity_type:'OutletExpiryReceipt'},
-    {action:tasting,module:'inventory',entity_type:'StockMovement'},
-  ]},'-created_date',limit);
-  return {records:await Promise.all(events.map(event=>recentRecord(stores,event)))};
+    {action:expiry,module:'outlet_expiry',entity_type:'OutletExpiryReceipt',...(filtered&&{outlet_expiry_date:range})},
+    {action:tasting,module:'inventory',entity_type:'StockMovement',...(filtered&&{central_degustation_date:range})},
+  ]},'-created_date',limit+1,page*limit);
+  return {records:await Promise.all(events.slice(0,limit).map(event=>recentRecord(stores,event))),hasMore:events.length>limit};
 }

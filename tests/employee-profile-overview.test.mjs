@@ -39,6 +39,14 @@ test('employee profile reports are restricted to the GM and scoped to the select
     assert.ok(globalThis.__profileRoute.reads.slice(1).every(read => read.limit === 50));
 
     globalThis.__profileRoute.reads.length = 0;
+    const february = new Request(request.url + '?from=2024-02-01&to=2024-02-29');
+    assert.equal((await GET(february, params)).status, 200);
+    const scoped = key => globalThis.__profileRoute.reads.find(read => read.name === key).query;
+    assert.deepEqual(scoped('FieldSale'), {commercial_id:'agent', transaction_date:{$gte:'2024-02-01', $lte:'2024-02-29'}});
+    assert.deepEqual(scoped('DriverActivity'), {driver_id:'agent', recorded_at:{$gte:'2024-01-31T23:00:00.000Z', $lt:'2024-02-29T23:00:00.000Z'}});
+    assert.equal((await GET(new Request(request.url + '?from=2024-03-01&to=2024-02-29'), params)).status, 400);
+
+    globalThis.__profileRoute.reads.length = 0;
     globalThis.__profileRoute.employee = null;
     const missing = await GET(request, params);
     assert.equal(missing.status, 404);

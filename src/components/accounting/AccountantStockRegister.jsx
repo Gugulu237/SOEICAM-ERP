@@ -5,6 +5,7 @@ import {invokeFieldOps} from '@/lib/field-ops';
 import {formatAccountingXAF,formatDate,formatQuantity} from '@/lib/formatters';
 import {useLocaleRender} from '@/lib/localization';
 import {Link} from '@/lib/router';
+import AccountingPeriodPicker from './AccountingPeriodPicker';
 
 function RegisterRow({row,t}){
   const isReturn=row.kind==='return';
@@ -45,26 +46,36 @@ export default function AccountantStockRegister({refreshKey=0}){
   const fr=useLocaleRender()==='fr',t=(en,french)=>fr?french:en;
   const {user}=useAuth(),userId=user?.id;
   const [retry,setRetry]=useState(0),[result,setResult]=useState(null);
+  const [view,setView]=useState({from:'',to:'',page:0});
   useEffect(()=>{
     if(!userId)return;
     let current=true;
     (async()=>{
       try{
-        const {data}=await invokeFieldOps({action:'accountantStockRegister'});
+        const {from,to,page}=view;
+        const {data}=await invokeFieldOps({action:'accountantStockRegister',...(from&&{from}),...(to&&{to}),...(page&&{page})});
         if(!Array.isArray(data?.records))throw Error('Unavailable');
-        if(current)setResult({userId,refreshKey,retry,records:data.records});
+        if(current)setResult({userId,refreshKey,retry,view,records:data.records,hasMore:data.hasMore===true});
       }catch{
-        if(current)setResult({userId,refreshKey,retry,error:true});
+        if(current)setResult({userId,refreshKey,retry,view,error:true});
       }
     })();
     return ()=>{current=false;};
-  },[userId,refreshKey,retry]);
-  const state=userId&&result?.userId===userId&&result.refreshKey===refreshKey&&result.retry===retry?result:null;
-  return <section className="rounded-xl border bg-white" aria-label={t('Recent stock entries','Dernières écritures de stock')}>
-    <header className="border-b px-4 py-3"><h3 className="font-semibold">{t('Recent stock entries','Dernières écritures de stock')}</h3><p className="text-xs text-muted-foreground">{t('The last eight receipts and giveaways. Select an entry to see its products and journal.','Les huit derniers retours et dégustations. Sélectionnez une ligne pour voir les produits et l’écriture.')}</p></header>
+  },[userId,refreshKey,retry,view]);
+  const state=userId&&result?.userId===userId&&result.refreshKey===refreshKey&&result.retry===retry&&result.view===view?result:null;
+  return <section className="rounded-xl border bg-white" aria-label={t('Returns and dégustations register','Registre des retours et dégustations')}>
+    <header className="space-y-3 border-b px-4 py-3">
+      <h3 className="font-semibold">{t('Returns and dégustations register','Registre des retours et dégustations')}</h3>
+      <AccountingPeriodPicker from={view.from} to={view.to} allowOpen onChange={range=>setView({...range,page:0})}/>
+    </header>
     {!state?<p className="p-4 text-sm" role="status">{t('Loading entries…','Chargement des écritures…')}</p>
       :state.error?<div role="alert" className="flex flex-wrap items-center gap-3 p-4 text-sm"><span>{t('Could not load recent entries.','Impossible de charger les dernières écritures.')}</span><button type="button" className="rounded font-semibold text-primary underline" onClick={()=>setRetry(n=>n+1)}>{t('Retry','Réessayer')}</button></div>
       :state.records.length?<ul className="divide-y">{state.records.map(row=><RegisterRow key={row.id} row={row} t={t}/>)}</ul>
-      :<p className="p-4 text-sm text-muted-foreground">{t('No returns or dégustations recorded yet.','Aucun retour ni aucune dégustation enregistré pour le moment.')}</p>}
+      :<p className="p-4 text-sm text-muted-foreground">{t('No returns or dégustations in this period.','Aucun retour ni aucune dégustation sur cette période.')}</p>}
+    {state&&!state.error&&(view.page>0||state.hasMore)&&<nav aria-label={t('Register pages','Pages du registre')} className="flex items-center justify-between gap-2 border-t px-4 py-2 text-sm">
+      <button type="button" className="min-h-11 text-primary disabled:opacity-40" disabled={view.page===0} onClick={()=>setView({...view,page:view.page-1})}>{t('Previous','Précédente')}</button>
+      <span>Page {view.page+1}</span>
+      <button type="button" className="min-h-11 text-primary disabled:opacity-40" disabled={!state.hasMore} onClick={()=>setView({...view,page:view.page+1})}>{t('Next','Suivante')}</button>
+    </nav>}
   </section>;
 }
