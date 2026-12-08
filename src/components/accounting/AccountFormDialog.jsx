@@ -213,7 +213,7 @@ export default function AccountFormDialog({ account, accounts, balances, default
             </Select>
             <p className="mt-1 text-xs text-slate-500">{ui("Used when this account is the counterpart of a cash receipt or payment. Changes apply when reports are rerun. Use separate payable accounts for operating suppliers and fixed asset purchases.")}</p>
           </div>
-          {form.account_type === 'asset' && form.normal_balance === 'debit' && form.is_posting && <ToggleRow label={ui("Cash account in cash-flow reports")} hint="For cash, bank or mobile money GL accounts. Treasury-linked accounts and commercial cash in transit (1050) are included automatically." checked={form.is_treasury} onChange={v => set('is_treasury', v)} />}
+          {form.account_type === 'asset' && form.normal_balance === 'debit' && form.is_posting && form.account_number !== '1050' && <ToggleRow label={ui("Cash account in cash-flow reports")} hint={ui('Treasury-linked accounts are included automatically. Account 1050 holds amounts awaiting collection.')} checked={form.is_treasury} onChange={v => set('is_treasury', v)} />}
           <ToggleRow
             label={ui("Posting account")}
             hint="Posting accounts receive journal lines. Turn this off for a header that only groups sub-accounts."

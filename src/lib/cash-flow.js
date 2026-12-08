@@ -28,6 +28,15 @@ export function cashFlowOperations(rows) {
   }));
 }
 
+export function cashSpending(report) {
+  return (report.activities || []).flatMap(activity =>
+    (activity.rows || []).filter(row => row.outflow > 0).map(row => ({
+      ...row, activity:activity.key,
+      purpose:row.account_id ? row.account_name : ui(row.label === 'Cash received at sale' ? 'Customer refunds and sales corrections' : row.label),
+    }))
+  ).sort((a,b) => b.outflow - a.outflow || a.purpose.localeCompare(b.purpose));
+}
+
 export function cashFlowAllocationText(entry) {
   return (entry.allocations || []).map(part => {
     const activity = CASH_FLOW_ACTIVITIES[part.activity] || part.activity;
@@ -43,7 +52,9 @@ export function cashFlowDates(from, to) {
 }
 export function cashPool(accounts, treasury) {
   const linked = new Set(treasury.map(row => row.gl_account_id).filter(Boolean));
-  const pool = accounts.filter(a => linked.has(a.id) || a.is_treasury === true || a.account_number === '1050');
+  // Cash invoices can debit 1050 before anyone has paid. The later receipt
+  // moves the collected amount from this clearing account into treasury.
+  const pool = accounts.filter(a => a.account_number !== '1050' && (linked.has(a.id) || a.is_treasury === true));
   for (const id of linked) if (!accounts.some(a => a.id === id)) throw Error('A treasury account has no matching GL account. Correct its link before running cash flow');
   for (const a of pool) {
     if (a.account_type !== 'asset' || a.normal_balance !== 'debit' || a.is_posting === false) throw Error(`Cash account ${a.account_number} must be a debit-normal posting asset account`);
@@ -61,8 +72,8 @@ function cashDocumentClass(source) {
     if (source.source_document_type === 'FixedAsset') return fixedAssetClass(purchaseLabel);
     if (source.source_document_type === 'AssetDisposal') return fixedAssetClass(disposalLabel);
   }
-  if (['FieldSale', 'Invoice'].includes(source.source_document_type) && ['field_sales', 'sales'].includes(source.source_module)) {
-    return {activity: 'operating', label: 'Sales and customer collections / refunds'};
+  if (['FieldSale', 'Invoice', 'PostedSaleEditReversal'].includes(source.source_document_type) && ['field_sales', 'sales'].includes(source.source_module)) {
+    return {activity: 'operating', label: 'Cash received at sale'};
   }
   return null;
 }
@@ -96,7 +107,8 @@ export function classifyCashAccount(account, {fixedAsset = false, originalAmount
   else if (/investment|loan receivable|placement/.test(name) && account.account_type === 'asset') { activity = 'investing'; label = 'Investments and loans advanced'; }
   // Supplier advances are debit assets too; their refunds are not customer collections.
   else if (account.account_type === 'asset' && /supplier|fournisseur|prepaid purchas|purchase prepay|advance.*purchas/.test(name)) { activity = 'operating'; label = 'Suppliers, raw materials and packaging'; }
-  else if (account.account_type === 'revenue' || (/receivable|customer|client/.test(name) && account.account_type === 'asset')) { activity = 'operating'; label = 'Sales and customer collections / refunds'; }
+  else if (account.account_type === 'asset' && (account.account_number === '1050' || /receivable|customer|client/.test(name))) { activity = 'operating'; label = 'Collections on customer balances'; }
+  else if (account.account_type === 'revenue') { activity = 'operating'; label = 'Cash received at sale'; }
   else if (/payroll|salary|salaries|wage|personnel|social security|cnps/.test(name)) { activity = 'operating'; label = 'Staff wages and statutory contributions'; }
   else if (/tax|vat|imp[oô]t|tva/.test(name)) { activity = 'operating'; label = 'Taxes and duties'; }
   else if (/supplier|trade payable|accounts payable|fournisseur|inventory|raw.material|packaging|stock/.test(name) || account.account_type === 'cogs') { activity = 'operating'; label = 'Suppliers, raw materials and packaging'; }
@@ -231,7 +243,9 @@ export function cashFlowCsv(report) {
   for (const a of report.components) rows.push([`${a.number} ${a.name}`, a.opening, a.opening_adjustments || 0, a.inflow, a.outflow, a.closing]);
   rows.push([], [ui('Date'), ui('Journal'), ui('Description'), ui('Reference'), ui('Cash accounts'), ui('Counterpart accounts'), ui('Activity / classification'), ui('Cash debits'), ui('Cash credits'), ui('External receipts'), ui('External payments'), ui('Internal transfer'), ui('Review')]);
   for (const h of report.history) rows.push([h.date, h.journal_number, h.description, h.reference, h.cash_accounts.join('; '), h.counterpart_accounts.join('; '), cashFlowAllocationText(h) || ui('Internal transfer'), h.inflow, h.outflow, h.allocations.reduce((n, a) => n + cents(a.inflow), 0) / 100, h.allocations.reduce((n, a) => n + cents(a.outflow), 0) / 100, h.internal_transfer, h.review]);
-  rows.push([], [ui('Basis: posted ledger entries only; includes commercial cash held in account 1050; excludes non-cash journals. Interest defaults to operating unless account classification is configured.')], [ui('Review issues')]);
+  rows.push([], [ui('Cash spent by purpose'), ui('Operation'), ui('Payments')]);
+  for (const item of cashSpending(report)) rows.push([item.purpose, ui(item.label), item.outflow]);
+  rows.push([], [ui('Receipts are dated when funds reach a cash, bank or mobile-money account. Unpaid invoices stay outside cash flow.')], [ui('Review issues')]);
   for (const issue of report.issues) rows.push([issue]);
   return '\uFEFF' + rows.map(row => row.map(cell).join(',')).join('\r\n');
 }

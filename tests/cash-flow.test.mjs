@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCashFlow, cashFlowDates, cashFlowCsv, cashPool, classifyCashAccount } from '../src/lib/cash-flow.js';
+import { buildCashFlow, cashFlowDates, cashFlowCsv, cashPool, cashSpending, classifyCashAccount } from '../src/lib/cash-flow.js';
 import { functionRoute, request, fixture } from './helpers/cashier.mjs';
 import { isReadOnlyFunction } from '../src/lib/function-actions.js';
 
@@ -11,7 +11,7 @@ function ledger() {
     ['payable', 'Trade payables', 'liability'], ['capital', 'Share capital', 'equity'], ['machine', 'Production machinery', 'asset'], ['accum', 'Accumulated depreciation', 'asset'],
     ['depreciation', 'Depreciation', 'expense'], ['loan', 'Bank loan', 'liability'], ['interest', 'Loan interest expense', 'expense'], ['salary', 'Salaries', 'expense'],
     ['fuel', 'Distribution fuel', 'expense'], ['tax', 'VAT payable', 'liability'], ['fees', 'Bank fees', 'expense'], ['gain', 'Asset disposal gain', 'other_income'], ['unknown', 'Suspense', 'liability'],
-  ].map(([id, name, account_type]) => ({ id, name, account_number: id === 'transit' ? '1050' : id, account_type, normal_balance: ['liability', 'equity', 'revenue'].includes(account_type) || id === 'accum' ? 'credit' : 'debit', is_treasury: ['cash', 'bank', 'reserve'].includes(id), balance: 0 }));
+  ].map(([id, name, account_type]) => ({ id, name, account_number: id === 'transit' ? '1030' : id, account_type, normal_balance: ['liability', 'equity', 'revenue'].includes(account_type) || id === 'accum' ? 'credit' : 'debit', is_treasury: ['cash', 'bank', 'reserve','transit'].includes(id), balance: 0 }));
   const journals = [], lines = [];
   const add = (id, date, rows, extra = {}) => {
     const j = { id, journal_number: 'JV-' + id, entry_date: date, status: 'posted', ...extra }; journals.push(j);
@@ -21,7 +21,7 @@ function ledger() {
     }
     return j;
   };
-  const run = (from = '2026-10-01', to = '2026-10-31', evidence = {}) => buildCashFlow({ accounts, journals, cashLines: lines.filter(l => ['cash', 'bank', 'reserve', 'transit'].includes(l.account_id)), periodLines: lines, from, to, ...evidence });
+  const run = (from = '2026-10-01', to = '2026-10-31', evidence = {}) => buildCashFlow({ accounts, journals, cashLines: lines.filter(l => cashPool(accounts, []).some(a=>a.id===l.account_id)), periodLines: lines, from, to, ...evidence });
   return { accounts, journals, lines, add, run };
 }
 
@@ -98,7 +98,7 @@ test('supplier advances and their refunds stay in supplier cash flows instead of
   assert.equal(supplier.inflow, 50); assert.equal(supplier.outflow, 300);
   assert.equal(r.closing, 750); assert.equal(r.reconciliation_difference, 0);
   assert.equal(classifyCashAccount({account_type:'asset',name:'Avances et créances fournisseurs'}).label, supplier.label);
-  assert.equal(classifyCashAccount({account_type:'asset',name:'Customer receivables'}).label, 'Sales and customer collections / refunds');
+  assert.equal(classifyCashAccount({account_type:'asset',name:'Customer receivables'}).label, 'Collections on customer balances');
 });
 
 test('a part-cash asset acquisition and its later reversal follow the paid amount and reporting dates', () => {
@@ -221,4 +221,26 @@ test('HTTP report authorizes management, rejects cashier bank access, reads ever
     env.rows.Employee[0].role = 'cashier'; env.client.auth.me=async()=>({id:'cashier-login',role:'admin'}); env.client.auth.assertModule = () => { throw Error('Accounting module denied'); }; assert.match((await call()).error, /module denied/);
     env.client.auth.me = async () => null; assert.equal((await call()).status, 401);
   } finally { delete globalThis.__cashierClient; delete globalThis.__cashierTransaction; }
+});
+
+test('invoices in receivables or collection clearing become cash only for the amount and date received', () => {
+  const l=ledger();
+  l.accounts.push({id:'pending',account_number:'1050',name:'Undeposited Funds',account_type:'asset',normal_balance:'debit',balance:0});
+  const sale={source_module:'sales',source_document_type:'Invoice'};
+  l.add('pending-sale','2026-10-01',[['pending',1000,0],['sales',0,1000]],sale);
+  l.add('credit-sale','2026-10-01',[['ar',500,0],['sales',0,500]],sale);
+  l.add('paid-sale','2026-10-01',[['cash',125,0],['sales',0,125]],sale);
+  l.add('payment','2026-11-02',[['bank',450,0],['pending',0,250],['ar',0,200]]);
+  l.add('transfer','2026-11-03',[['cash',75,0],['bank',0,75]]);
+  l.add('delivery','2026-11-04',[['fuel',50,0],['cash',0,50]]);
+  const october=l.run(),november=l.run('2026-11-01','2026-11-30');
+  assert.equal(october.inflow,125);
+  assert.equal(october.history.length,1);
+  assert.equal(november.inflow,450);
+  assert.equal(november.internal_transfers,75);
+  assert.equal(november.activities[0].operations.find(a=>a.label==='Collections on customer balances').inflow,450);
+  assert.deepEqual(cashSpending(november).map(row=>[row.purpose,row.outflow]),[['Distribution fuel',50]]);
+  assert.equal(november.opening,125);
+  assert.equal(november.closing,525);
+  assert.equal(november.reconciliation_difference,0);
 });

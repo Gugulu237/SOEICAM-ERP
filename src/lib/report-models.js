@@ -1,6 +1,6 @@
 import {COUNT_ITEM_GROUPS} from './stock-count-scope.js';
 import {STOCK_COUNT_OFFSET_LABEL} from './inventory-adjustment-treatment.js';
-import {cashFlowAllocationText, cashFlowOperations} from './cash-flow.js';
+import {cashFlowAllocationText, cashFlowOperations, cashSpending} from './cash-flow.js';
 import {ui} from './i18n.js';
 // Small data-only builders: exporters never scrape formatted DOM text or change records.
 export const money = label => ({label,type:'money'});
@@ -15,6 +15,7 @@ export function cashFlowDocument(r) {
       ...(a.operations ?? cashFlowOperations(a.rows||[])).map(op=>[ui(a.label),ui(op.label),op.inflow,op.outflow,op.net]),
       [ui(a.label),ui('Total'),a.inflow,a.outflow,a.net],
     ])},
+    {title:ui('Cash spent by purpose'),columns:[ui('Purpose'),ui('Operation'),money(ui('Payments'))],rows:cashSpending(r).map(item=>[item.purpose,ui(item.label),item.outflow])},
     {title:'Cash accounts',columns:['Account','Name',money('Opening'),money('Opening balance imports'),money('Inflow'),money('Outflow'),money('Closing')],rows:(r.components||[]).map(c=>[c.number,c.name,c.opening,c.opening_adjustments||0,c.inflow,c.outflow,c.closing])},
     {title:'Complete cash history',columns:['Date','Journal','Description','Reference','Source','Cash accounts','Counterpart accounts',money('Inflow'),money('Outflow'),money('Internal transfer'),'Review',ui('Activity / classification')],rows:(r.history||[]).map(h=>[h.date,h.journal_number,h.description,h.reference,h.source,(h.cash_accounts||[]).join(', '),(h.counterpart_accounts||[]).join(', '),h.inflow,h.outflow,h.internal_transfer??0,typeof h.review==='string'?h.review:JSON.stringify(h.review??''),cashFlowAllocationText(h)])},
   ]};

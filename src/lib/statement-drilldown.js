@@ -34,16 +34,16 @@ export function buildStatementAccountDrilldown({accounts,journalsById,lines,acco
 
 // Cash-flow category rows represent classified cash legs, not the counterpart
 // account's GL balance. Use the same report snapshot and exact allocation key.
-export function buildCashAllocationDrilldown(report,{activity,operationKey,label,accountId,expectedInflow,expectedOutflow,title}){
+export function buildCashAllocationDrilldown(report,{activity,operationKey,label,accountId,paymentsOnly=false,expectedInflow,expectedOutflow,title}){
  if(!validStatementRange(report?.from,report?.to))throw Error('Choose a valid date range.');
  const rows=[];let debit=0,credit=0,running=0;
  for(const entry of report.history||[]){
   const allocations=(entry.allocations||[]).filter(a=>a.activity===activity && (
    operationKey != null ? a.label===operationKey : a.label===label && (a.account_id||'')===(accountId||'')
   ));
-  if(!allocations.length)continue;
+  if(!allocations.length || paymentsOnly && !allocations.some(a=>a.outflow>0))continue;
   if(entry.date<report.from||entry.date>report.to)throw Error(mismatch);
-  const d=allocations.reduce((n,a)=>add(n,journalCents(a.inflow)),0),c=allocations.reduce((n,a)=>add(n,journalCents(a.outflow)),0);
+  const d=paymentsOnly?0:allocations.reduce((n,a)=>add(n,journalCents(a.inflow)),0),c=allocations.reduce((n,a)=>add(n,journalCents(a.outflow)),0);
   debit=add(debit,d);credit=add(credit,c);
   const counterparts=allocations.filter(a=>a.account_id).map(a=>[a.account_number,a.account_name].filter(Boolean).join(' · '));
   rows.push({journalId:String(entry.id),journalNumber:entry.journal_number||entry.id,date:entry.date,description:entry.description||'',reference:entry.reference||'',accounts:[...(entry.cash_accounts||[])],lineDescriptions:[...new Set(counterparts)],debit:d/100,credit:c/100,effect:(d-c)/100});

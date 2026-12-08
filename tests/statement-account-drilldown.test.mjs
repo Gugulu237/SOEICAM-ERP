@@ -82,3 +82,17 @@ test('cash-flow detail uses the loaded classification and captured dates rather 
  assert.throws(()=>m.buildCashAllocationDrilldown(report,{activity:activity.key,label:row.label,accountId:'fuel',expectedInflow:0,expectedOutflow:160}),/does not reconcile/);
  const source=report.activities.flatMap(a=>a.rows.map(r=>({...r,activity:a.key}))).find(r=>r.account_id==='');assert.ok(source);const sale=m.buildCashAllocationDrilldown(report,{activity:source.activity,label:source.label,accountId:'',expectedInflow:source.inflow,expectedOutflow:source.outflow});assert.equal(sale.rows[0].journalId,'sales');assert.equal(sale.periodTotal,200);
 });
+
+test('spending detail shows only payments against the selected account even when it also received refunds', async () => {
+ const m=await model();
+ const report={from:'2026-10-01',to:'2026-10-31',history:[]};
+ for(const [id,received,paid] of [['supplier-payment',0,75],['supplier-refund',10,0]]){
+   report.history.push({id,date:'2026-10-03',cash_accounts:['Bank'],allocations:[
+     {activity:'operating',label:'Suppliers',account_id:'payable',account_name:'Supplier payables',inflow:received,outflow:paid},
+   ]});
+ }
+ const result=m.buildCashAllocationDrilldown(report,{activity:'operating',label:'Suppliers',accountId:'payable',paymentsOnly:true,expectedInflow:0,expectedOutflow:75,title:'Supplier payables'});
+ assert.deepEqual(result.rows.map(r=>r.journalId),['supplier-payment']);
+ assert.equal(result.outflow,75);
+ assert.equal(result.inflow,0);
+});

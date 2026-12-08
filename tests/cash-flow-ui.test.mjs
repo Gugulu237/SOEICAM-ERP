@@ -45,10 +45,10 @@ test('report screen runs dates, filters history without changing totals, paginat
   try {
     paint(); await r.flush(); let html = paint(); assert.equal(calls, 1); assert.match(html, /Operating activities/);
     assert.doesNotMatch(html, /JV-000|\/accounting\/journals\/j0|Page 1 of 2/);
-    assert.equal(r.elements.filter(e => e.props['aria-label'] === 'View journal entries for Sales and customer collections / refunds').length, 1);
+    assert.equal(r.elements.filter(e => e.props['aria-label'] === 'View journal entries for Cash received at sale').length, 1);
     assert.equal(prop('Search cash history'), undefined);
     const french = paint('fr');
-    assert.doesNotMatch(french, /Cash movement history|View journal entries for|Sales and customer collections \/ refunds/);
+    assert.doesNotMatch(french, /Cash movement history|View journal entries for|Cash received at sale/);
     assert.match(french, /tr.sorerie/i);
     paint();
     const history = () => r.elements.find(e => e.props.onClick && e.props['aria-expanded'] !== undefined && e.children.flat().includes('Cash movement history'))?.props;

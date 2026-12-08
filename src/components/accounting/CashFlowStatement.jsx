@@ -15,7 +15,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { erp } from '@/api/erpClient';
 import { Link } from '@/lib/router';
 import { businessDate } from '@/lib/business-date';
-import { cashFlowCsv, cashFlowDates, CASH_FLOW_ACTIVITIES } from '@/lib/cash-flow';
+import { cashFlowCsv, cashFlowDates, cashSpending, CASH_FLOW_ACTIVITIES } from '@/lib/cash-flow';
 import {buildCashAllocationDrilldown} from '@/lib/statement-drilldown';
 import StatementAccountDrilldown from './StatementAccountDrilldown';
 import { formatDate } from '@/lib/formatters';
@@ -70,12 +70,14 @@ export default function CashFlowStatement({period,comparisonPeriod,periodValid=t
     const url = URL.createObjectURL(new Blob([cashFlowCsv(report)], { type: 'text/csv;charset=utf-8;' }));
     const link = document.createElement('a'); link.href = url; link.download = `SOEICAM-Cash-Flow-${report.from}-to-${report.to}.csv`; document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
-  const openOperation = (activityKey, operation) => {
-    const title = ui(operation.label);
+  const spending = report ? cashSpending(report) : [];
+  const openOperation = (activityKey, operation, paymentsOnly = false) => {
+    const title = paymentsOnly ? operation.purpose : ui(operation.label);
     try {
       const detail = buildCashAllocationDrilldown(report, {
-        title, activity: activityKey, operationKey: operation.key,
-        expectedInflow: operation.inflow, expectedOutflow: operation.outflow,
+        title, activity: activityKey, paymentsOnly,
+        ...(paymentsOnly ? {label:operation.label,accountId:operation.account_id} : {operationKey:operation.key}),
+        expectedInflow: paymentsOnly ? 0 : operation.inflow, expectedOutflow: operation.outflow,
       });
       setDrilldown({title,detail});
     } catch (cause) {
@@ -98,13 +100,24 @@ export default function CashFlowStatement({period,comparisonPeriod,periodValid=t
     {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">{uiMessage(error)} <span>{ui("Correct the issue and choose Run cash flow to retry.")}</span></div>}
     {loading && <p role="status" className="text-sm text-slate-500">{ui("Reading the posted cash ledger and checking balances...")}</p>}
     {report && !loading && <>
-      <div><h2 className="text-xl font-semibold text-slate-900">{ui("Cash-flow statement")}</h2><p className="text-sm text-slate-600">{formatDate(report.from)} – {formatDate(report.to)}{ui(" · Direct method · XAF")}</p><p className="mt-1 text-xs text-slate-500">{ui("Generated ")}{new Date(report.generated_at).toLocaleString()}{ui(" · All company cash, bank, mobile money and commercial cash in transit")}</p></div>
+      <div><h2 className="text-xl font-semibold text-slate-900">{ui("Cash-flow statement")}</h2><p className="text-sm text-slate-600">{formatDate(report.from)} – {formatDate(report.to)}{ui(" · Direct method · XAF")}</p><p className="mt-1 text-xs text-slate-500">{ui("Generated ")}{new Date(report.generated_at).toLocaleString()}</p></div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
-        {[[ui('Opening cash'),report.opening], ...report.activities.filter(a=>a.key!=='unclassified').map(a=>[ui(a.label),a.net]), [ui('Closing cash'),report.closing]].map(([label,value],index,array) => <div key={label} className={'rounded-xl border p-3 sm:p-4 ' + (index===array.length-1?'border-emerald-200 bg-emerald-50 text-emerald-950':'bg-white')}>
+        {[[ui('Opening cash'),report.opening], [ui('Cash received'),report.inflow], [ui('Cash spent'),report.outflow], [ui('Net change in cash'),report.net], [ui('Closing cash'),report.closing]].map(([label,value],index,array) => <div key={label} className={'rounded-xl border p-3 sm:p-4 ' + (index===array.length-1?'border-emerald-200 bg-emerald-50 text-emerald-950':'bg-white')}>
           <p className="text-xs font-medium sm:text-sm">{label}</p>
           <p className="mt-1 break-words text-lg font-semibold tabular-nums">{amount(value)}</p>
         </div>)}
       </div>
+      <p className="text-xs text-muted-foreground">{ui('Receipts are dated when funds reach a cash, bank or mobile-money account. Unpaid invoices stay outside cash flow.')}</p>
+      <section className="rounded-lg border bg-white p-4">
+        <h3 className="mb-2 font-semibold">{ui('Cash spent by purpose')}</h3>
+        {spending.map(item=><button type="button" key={JSON.stringify([item.activity,item.label,item.account_id])}
+          className="flex min-h-11 w-full items-center justify-between gap-3 border-t py-2 text-left text-sm hover:bg-slate-50"
+          aria-haspopup="dialog" onClick={()=>openOperation(item.activity,item,true)}>
+          <span><span className="block font-medium">{item.purpose}</span>{item.account_id&&<span className="text-xs text-muted-foreground">{ui(item.label)}</span>}</span>
+          {amount(item.outflow)}
+        </button>)}
+        {!report.outflow&&<p className="text-sm text-muted-foreground">{ui('No cash payments in this period.')}</p>}
+      </section>
       {!!report.opening_adjustments&&<p className="rounded-lg border bg-white p-3 text-sm">{ui('Opening balance imports')}: {amount(report.opening_adjustments)}. {ui('These migration balances are excluded from operating cash receipts and payments.')}</p>}
       {!!report.issues.length && <details className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
         <summary className="cursor-pointer font-semibold">{ui('Review required - ')}{report.issues.length}{ui(' issue')}{report.issues.length===1?'':'s'}</summary>

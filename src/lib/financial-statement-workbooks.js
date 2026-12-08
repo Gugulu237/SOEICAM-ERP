@@ -1,6 +1,6 @@
 import {statementLines,PL_TYPES} from './statements.js';
 import {financialPosition} from './financial-position.js';
-import {cashFlowAllocationText,cashFlowOperations} from './cash-flow.js';
+import {cashFlowAllocationText,cashFlowOperations,cashSpending} from './cash-flow.js';
 import {ui} from './i18n.js';
 
 const money=label=>({label:ui(label),type:'money'});
@@ -130,7 +130,7 @@ function fixedAssetWorkbook(current, previous, prior) {
 export function balanceWorkbook(document,period,position,snapshot,prior=null,previous=null,currentAssets=null,priorAssets=null){
   const nums=compareColumns(period,prior,true);
   const measures=p=>[p.totalAssets,p.totalLiabilities,p.recordedEquity,p.earnings,p.totalEquity,p.funding,p.difference];
-  const labels=['Total assets','Total liabilities','Recorded equity','Current earnings / unclosed profit','Total equity','Total liabilities & equity','Reconciliation difference'];
+  const labels=['Total assets','Total liabilities','Recorded equity','Profit or loss awaiting transfer to retained earnings','Total equity','Total liabilities & equity','Reconciliation difference'];
   const amounts=measures(position),comparative=previous?measures(previous):[];
   const sections=[
     {title:ui('Balance sheet'),columns:[ui('Measure'),...nums],rows:labels.map((l,i)=>[ui(l),...compareValues(amounts[i],comparative[i],!!prior)]),
@@ -202,7 +202,9 @@ export function cashFlowWorkbook(document,report,comparison=null){
   const allocations={title:ui('Cash allocation detail'),columns:[dateColumn('Date'),...textColumns('Journal','Activity','Operation','Account number','Account name'),money('Receipts'),money('Payments')],
     rows:report.history.flatMap(h=>(h.allocations||[]).map(a=>[h.date,h.journal_number,ui(report.activities.find(group=>group.key===a.activity)?.label||a.activity),
       ui(a.label),a.account_number||'',a.account_name||'',a.inflow,a.outflow])),filter:true};
-  const sections=[summary,operations,cash,history,allocations];
+  const spending={title:ui('Cash spent by purpose'),filter:true,columns:[...textColumns('Purpose','Operation'),money('Payments')],
+    rows:cashSpending(report).map(item=>[item.purpose,ui(item.label),item.outflow])};
+  const sections=[summary,operations,cash,history,allocations,spending];
   if(report.issues?.length)sections.push({title:ui('Items to review'),columns:[ui('Review')],rows:report.issues.map(i=>[typeof i==='string'?i:i.message||JSON.stringify(i)]),filter:true});
   const book=withWorkbook(document,period,prior,sections);
   if(report.issues?.length)book.workbookNotice=ui('Items to review')+' · '+report.issues.length;

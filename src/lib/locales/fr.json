@@ -8825,5 +8825,17 @@
   "Unallocated depreciation": "Amortissements non affectés",
   "Other assets": "Autres actifs",
   "Total fixed assets": "Total des immobilisations",
-  "Fixed asset detail is unavailable. Asset account balances are shown.": "Le détail des immobilisations est indisponible. Les soldes des comptes d’actif sont affichés."
+  "Fixed asset detail is unavailable. Asset account balances are shown.": "Le détail des immobilisations est indisponible. Les soldes des comptes d’actif sont affichés.",
+  "Cash received at sale": "Encaissements au moment de la vente",
+  "Collections on customer balances": "Règlements des créances clients",
+  "Cash spent by purpose": "Décaissements par objet",
+  "Cash spent": "Décaissements",
+  "No cash payments in this period.": "Aucun décaissement sur cette période.",
+  "Receipts are dated when funds reach a cash, bank or mobile-money account. Unpaid invoices stay outside cash flow.": "Les encaissements sont datés à la réception des fonds en caisse, en banque ou par mobile money. Les factures impayées sont exclues.",
+  "VAT posted on sales invoices, less payments and adjustments recorded in this account.": "TVA comptabilisée sur les factures de vente, déduction faite des règlements et ajustements enregistrés dans ce compte.",
+  "Profit or loss awaiting transfer to retained earnings": "Résultat en attente d’affectation au report à nouveau",
+  "Income less expenses through the balance sheet date, after any transfers to retained earnings.": "Produits moins charges jusqu’à la date du bilan, après les éventuels transferts au report à nouveau.",
+  "Treasury-linked accounts are included automatically. Account 1050 holds amounts awaiting collection.": "Les comptes liés à la trésorerie sont inclus automatiquement. Le compte 1050 regroupe les montants en attente d’encaissement.",
+  "Capital contributed by shareholders in exchange for shares.": "Capital apporté par les actionnaires en contrepartie d’actions.",
+  "Customer refunds and sales corrections": "Remboursements aux clients et corrections de ventes"
 }
