@@ -16,7 +16,7 @@
   "Part of this batch has already moved. A quantity correction must preserve its posted unit cost.": "Une partie de ce lot a déjà fait l’objet d’un mouvement. La correction de quantité doit conserver le coût unitaire comptabilisé.",
   "An open accounting period is required for the correction date.": "La période comptable correspondant à la date de correction doit être ouverte.",
   "Each finished product must have a positive carrying value.": "Chaque produit fini doit avoir une valeur comptable positive.",
-  "Only the General Manager can correct a posted assembly.": "Seul le directeur général peut corriger un assemblage comptabilisé.",
+  "Only the General Manager or Accountant can edit a posted assembly.": "Seul le directeur général ou le comptable peut modifier un assemblage comptabilisé.",
   "Enter a correction reason of up to 1000 characters.": "Saisissez un motif de correction de 1 000 caractères maximum.",
   "Keep assembly notes within 2000 characters.": "Limitez les notes de l’assemblage à 2 000 caractères.",
   "This correction reference was already used for different details.": "Cette référence de correction a déjà été utilisée pour des données différentes.",

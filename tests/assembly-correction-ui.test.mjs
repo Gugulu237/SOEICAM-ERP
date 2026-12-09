@@ -10,7 +10,6 @@ async function renderDetails(){
   if(renderer)return renderer;
   const mocks={
     '@/hooks/usePhoneLayout':'export const usePhoneLayout=()=>globalThis.batchView.phone;',
-    '@/hooks/useCurrentUser':'export const useCurrentUser=()=>({role:"admin",user:{role:globalThis.batchView.userRole}});',
     '@/lib/router':'import React from "react";export const Link=({to,children})=>React.createElement("a",{href:to},children);',
     '@/lib/field-ops':'export const invokeFieldOps=body=>globalThis.batchView.request(body);',
     '@/lib/traceability':'export const traceBatch=()=>{};',
@@ -31,16 +30,16 @@ async function renderDetails(){
   const module={exports:{}};new Function('require','module','exports',result.outputFiles[0].text)(require,module,module.exports);renderer=module.exports.draw;return renderer;
 }
 
-test('the full posted batch is visible to manufacturing staff, and only the signed-in GM can save a correction',async()=>{
+test('the posted batch details allow corrections on desktop and mobile when the server grants editing',async()=>{
   const render=await renderDetails();
-  for(const phone of [true,false])for(const userRole of ['user','admin']){
+  for(const phone of [true,false])for(const canCorrect of [false,true]){
     const r=hookRuntime(),calls=[];
-    globalThis.batchView=Object.assign(r,{phone,userRole});
+    globalThis.batchView=Object.assign(r,{phone});
     let quantity=12,number='B12';
     const output={id:'order-1',product_id:'yogurt',product_name:'Yogurt',unit:'ea',total_cost:100};
     r.request=async body=>{
       calls.push(body);
-      if(body.action==='assemblyBatchHistory')return {data:{batch:{batch_number:number,outputs:[{...output,quantity},{...output,id:'order-2',product_name:'Chocolate',quantity:3}],materials:[]}}};
+      if(body.action==='assemblyBatchHistory')return {data:{batch:{batch_number:number,can_correct:canCorrect,outputs:[{...output,quantity},{...output,id:'order-2',product_name:'Chocolate',quantity:3}],materials:[]}}};
       if(body.action==='assemblyCorrectionWorkspace')return {data:{revision:'current',batch_number:number,production_date:'2026-12-07',rows:[{...output,quantity}],actualMaterials:[],materialOptions:[],notes:''}};
       if(body.action==='correctAssemblyBuild'){quantity=body.rows[0].quantity;number=body.batchNumber;return {data:{}};}
       throw Error('Unexpected operation');
@@ -49,7 +48,7 @@ test('the full posted batch is visible to manufacturing staff, and only the sign
     try{
       draw();await r.flush();const html=draw();assert.match(html,/B12/);assert.match(html,/Chocolate/);
       const edit=r.buttons.find(b=>b.label==='Edit Batch');
-      if(userRole==='user'){assert.equal(edit,undefined);continue;}
+      if(!canCorrect){assert.equal(edit,undefined);continue;}
       edit.onClick();draw();await r.flush();draw();
       const printed=r.controls.find(c=>c.type==='text');
       assert.equal(printed.value,'B12');

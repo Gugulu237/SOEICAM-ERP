@@ -28,7 +28,7 @@ function siblings(stores, order) {
   return order.assembly_build_id ? readRecords(stores.ProductionOrder, {...posted,assembly_build_id:order.assembly_build_id}) : [order];
 }
 
-export async function assemblyBatchHistory(stores, body) {
+export async function assemblyBatchHistory(stores, body, canCorrect=false) {
   if (body.orderId) {
     const order=await stores.ProductionOrder.get(body.orderId);
     if (!order || order.production_method!==posted.production_method || order.status!==posted.status) throw Error('Posted assembly not found.');
@@ -39,7 +39,7 @@ export async function assemblyBatchHistory(stores, body) {
       order.assembly_build_id ? stores.AuditLog.get(order.assembly_build_id) : null,
     ]);
     const originalOutputs = original?.assembly_build_result?.orders || [];
-    return {batch:{...batch,outputs:batch.outputs.map(output=>({...output,unit:output.unit || originalOutputs.find(o=>o.id===output.id)?.unit || ''})),
+    return {batch:{...batch,can_correct:canCorrect,outputs:batch.outputs.map(output=>({...output,unit:output.unit || originalOutputs.find(o=>o.id===output.id)?.unit || ''})),
       posted_by:original?.user_name || '', notes:order.notes || '', warehouse_name:order.output_warehouse_name || '',
       correction_revision:order.assembly_build_correction_revision || 0, corrected_at:order.assembly_build_corrected_at,
       corrected_by:order.assembly_build_corrected_by_name || '', correction_reason:order.assembly_build_correction_reason || '',

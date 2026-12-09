@@ -13,7 +13,7 @@ import {stockOnHandGroups} from '../../lib/stock-on-hand.js';
 import {isAssemblyPackaging,isActualAssemblyMaterial} from '../../lib/assembly-materials.js';
 import {productComponentType} from '../../lib/assembly-components.js';
 
-import {assemblyCorrectionAction} from './assembly-correction.js';
+import {assemblyCorrectionAction,canCorrectPostedAssembly} from './assembly-correction.js';
 import {assemblyBatchHistory} from './assembly-history.js';
 
 export const ASSEMBLY_BUILD_ACTIONS=['assemblyBuildWorkspace','previewAssemblyBuild','postAssemblyBuild','assemblyBatchHistory','assemblyCorrectionWorkspace','correctAssemblyBuild'];
@@ -190,7 +190,7 @@ export async function assemblyBuildAction(client,user,body){
   if(employee?.status&&employee.status!=='active'||role!=='admin'&&employee?.status!=='active')throw Error('An active manufacturing account is required.');
   client.auth.assertModule?.('manufacturing');
   const stores=client.asServiceRole.entities,canBuild=['admin','production_manager'].includes(role);
-  if(body.action==='assemblyBatchHistory')return assemblyBatchHistory(stores,body);
+  if(body.action==='assemblyBatchHistory')return assemblyBatchHistory(stores,body,canCorrectPostedAssembly(user,employee));
   if(body.action==='assemblyCorrectionWorkspace'||body.action==='correctAssemblyBuild')return assemblyCorrectionAction(stores,user,employee,body);
   let eventId,payload;
   if(body.action==='postAssemblyBuild'){

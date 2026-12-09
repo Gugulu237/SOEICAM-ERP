@@ -1,7 +1,6 @@
 'use client';
 import React,{useEffect,useState} from 'react';
 import {usePhoneLayout} from '@/hooks/usePhoneLayout';
-import {useCurrentUser} from '@/hooks/useCurrentUser';
 import {Link} from '@/lib/router';
 import {traceBatch} from '@/lib/traceability';
 import {invokeFieldOps} from '@/lib/field-ops';
@@ -12,8 +11,7 @@ import {ui,uiMessage} from '@/lib/i18n';
 import {formatQuantity,formatAccountingXAF,formatDate,formatDateTime} from '@/lib/formatters';
 
 export default function AssemblyBuildDetails({order}) {
-  const phone=usePhoneLayout(),{user}=useCurrentUser();
-  const canCorrect=String(user?.role || '').toLowerCase()==='admin';
+  const phone=usePhoneLayout();
   const [batch,setBatch]=useState(null),[error,setError]=useState(''),[reload,setReload]=useState(0);
   const [editing,setEditing]=useState(false),[saved,setSaved]=useState(false);
   const [traceOpen,setTraceOpen]=useState(false),[trace,setTrace]=useState(null),[traceError,setTraceError]=useState(''),[traceReload,setTraceReload]=useState(0);
@@ -25,7 +23,7 @@ export default function AssemblyBuildDetails({order}) {
     }).catch(failure=>{if(active)setError(failure.message);});
     return ()=>{active=false;};
   },[order.id,reload]);
-  const printedNumber=batch?.batch_number;
+  const printedNumber=batch?.batch_number,canCorrect=batch?.can_correct===true;
   useEffect(()=>{
     if(!phone||!traceOpen||!printedNumber||!order.product_id)return;
     let active=true;

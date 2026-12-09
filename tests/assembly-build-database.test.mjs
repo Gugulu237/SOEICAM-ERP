@@ -364,7 +364,51 @@ test('the printed number is required and can be corrected across outputs after s
   }finally{delete globalThis.__assemblyDatabase;await f.db.close();}
 });
 
-test('posted assembly correction uses a genuine GM, preserves original evidence and posts stock and accounting exactly once', async () => {
+test('the assigned accountant can edit a previously posted batch and is recorded as its editor',async()=>{
+  const f=await fixture();
+  try {
+    const build=await postedBuildForCorrection(f);
+    const orderId=build.orders[0].id;
+    const history={action:'assemblyBatchHistory',orderId},open={action:'assemblyCorrectionWorkspace',orderId};
+    const production=f.state.context;
+    const user={id:'accounts-login',role:'user',full_name:'Receiving accountant'};
+    const employee=await f.s.Employee.create({id:'accounts',user_id:user.id,role:'warehouse_manager',status:'active',job_title:'Accountant',full_name:user.full_name});
+    f.state.context={...production,user,employee:decorateEmployee(user,employee,production.roleCatalogue),role:'warehouse_manager'};
+    const app=await runtime();
+    assert.equal((await app.entityOperation(f.state.context,'ProductionOrder','get',[orderId])).id,orderId);
+    assert.equal((await f.invoke(history)).data.batch.can_correct,true);
+    const {status,data}=await f.invoke(open);
+    assert.equal(status,200,JSON.stringify(data));
+    const change={action:'correctAssemblyBuild',orderId,revision:data.revision,requestKey:crypto.randomUUID(),reason:'Count on the signed batch sheet',notes:data.notes,
+      batchNumber:'001/B',rows:[{product_id:'nature',quantity:90}],actualMaterials:[{product_id:'milk',quantity:45,unit:'kg'}]};
+    const saved=await f.invoke(change);
+    assert.equal(saved.status,200,JSON.stringify(saved.data));
+    assert.equal((await f.invoke(change)).data.reused,true);
+    const detail=(await f.invoke(history)).data.batch;
+    assert.equal(detail.batch_number,'001/B');
+    assert.equal(detail.outputs[0].quantity,90);
+    assert.equal(detail.corrected_by,user.full_name);
+    assert.equal(detail.posted_by,production.user.full_name);
+    assert.equal(detail.correction_reason,change.reason);
+    const [lot]=await f.s.StockBalance.filter({production_order_id:orderId});
+    assert.equal(lot.quantity,90);
+    const audits=await f.s.AuditLog.filter({action:'correct_assembly_build',entity_id:build.id});
+    assert.equal(audits.length,1);
+    assert.equal(audits[0].user_id,user.id);
+    assert.equal((await f.s.JournalEntry.filter({source_document_type:'AssemblyBuildCorrection'})).length,1);
+    const supplyEmployee=await f.s.Employee.create({id:'supply',user_id:'supply-login',role:'supply_chain_manager',status:'active',job_title:'Supply Chain Manager',full_name:'Supply manager'});
+    const supplyUser={id:supplyEmployee.user_id,role:'user'};
+    const supply={...production,user:supplyUser,employee:decorateEmployee(supplyUser,supplyEmployee,production.roleCatalogue),role:'warehouse_manager'};
+    for(const other of [production,supply]){
+      f.state.context=other;
+      assert.equal((await f.invoke(history)).data.batch.can_correct,false);
+      assert.equal((await f.invoke(open)).status,403);
+      assert.equal((await f.invoke(change)).status,403);
+    }
+  }finally{delete globalThis.__assemblyDatabase;await f.db.close();}
+});
+
+test('GM corrections preserve original evidence and post stock and accounting exactly once', async () => {
   const f = await fixture('checked_operator');
   const {s, state, invoke} = f;
   const tables = ['Product','ProductionOrder','ProductionMaterial','Recipe','RecipeLine','StockBalance','StockMovement','JournalEntry','JournalLine','Account','CompanySettings','AuditLog'];

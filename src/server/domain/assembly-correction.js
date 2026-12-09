@@ -1,6 +1,8 @@
 import {assertAvailablePrintedNumber,assertUnusedProductionLots,requiredPrintedBatchNumber} from './production-batch-identity.js';
 import {createHash} from 'node:crypto';
 import {readRecords} from './commercial-workspace.js';
+import {principalRole} from './roles.js';
+import {isActiveAccountant} from '../../lib/accountant-stock-access.js';
 import {postJournal} from './field-ops.js';
 import {batchExpiryDate} from '../../lib/production-batch.js';
 import {businessDate} from '../../lib/business-date.js';
@@ -175,8 +177,14 @@ async function postChanges(stores,user,state,desired,actual,eventId,reason){
   return {orderChanges,journalId};
 }
 
+export function canCorrectPostedAssembly(user,employee){
+  if(!user?.id)return false;
+  if(String(user.role).toLowerCase()==='admin')return true;
+  return employee?.user_id===user.id && isActiveAccountant(principalRole(user,employee),employee);
+}
+
 export async function assemblyCorrectionAction(stores,user,employee,body){
-  if(!user?.id||String(user.role).toLowerCase()!=='admin')throw Object.assign(Error('Only the General Manager can correct a posted assembly.'),{status:403});
+  if(!canCorrectPostedAssembly(user,employee))throw Object.assign(Error('Only the General Manager or Accountant can edit a posted assembly.'),{status:403});
   if(body.action==='assemblyCorrectionWorkspace')return (await loadBatch(stores,body.orderId)).workspace;
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.requestKey||''))throw Error('Use a valid correction reference.');
   const reason=typeof body.reason==='string'?body.reason.trim():'';
