@@ -2,6 +2,7 @@ import {assertAvailablePrintedNumber,assertUnusedProductionLots,requiredPrintedB
 import {createHash} from 'node:crypto';
 import {readRecords} from './commercial-workspace.js';
 import {postJournal} from './field-ops.js';
+import {batchExpiryDate} from '../../lib/production-batch.js';
 import {businessDate} from '../../lib/business-date.js';
 import {isActualAssemblyMaterial} from '../../lib/assembly-materials.js';
 import {stockUnit} from '../../lib/item-units.js';
@@ -183,7 +184,9 @@ export async function assemblyCorrectionAction(stores,user,employee,body){
   if(typeof body.notes!=='string'||body.notes.length>2000)throw Error('Keep assembly notes within 2000 characters.');
   const eventId='AC-'+hash([user.id,body.requestKey]).slice(0,40);
   const printed=body.batchNumber===undefined?undefined:requiredPrintedBatchNumber(body.batchNumber);
-  const payload=hash([body.orderId,body.revision,reason,body.notes,body.rows,body.actualMaterials,...(printed===undefined?[]:[printed])]);
+  const productionDate=body.productionDate;
+  if(productionDate!==undefined&&(!batchExpiryDate(productionDate)||productionDate>businessDate()))throw Error('Enter a valid production date through today.');
+  const payload=hash([body.orderId,body.revision,reason,body.notes,body.rows,body.actualMaterials,...(printed===undefined?[]:[printed]),...(productionDate===undefined?[]:[{productionDate}])]);
   const prior=await stores.AuditLog.get(eventId);
   if(prior){
     if(prior.action!=='correct_assembly_build'||prior.assembly_build_correction_payload!==payload)throw conflict('This correction reference was already used for different details.');
@@ -196,22 +199,32 @@ export async function assemblyCorrectionAction(stores,user,employee,body){
   const actual=quantities(body.actualMaterials,state.options,'actual material');
   const numeric=before.rows.some(r=>desired.get(r.product_id)!==r.quantity)||actual.size!==before.actualMaterials.length||before.actualMaterials.some(r=>actual.get(r.product_id)!==r.quantity);
   if(numeric&&state.actualMode&&!actual.size)throw Error('Enter the actual raw materials used in this batch.');
+  const dated=productionDate!==undefined&&productionDate!==before.production_date;
   const renamed=printed!==undefined && printed!==before.batch_number;
   if(renamed){
     await assertAvailablePrintedNumber(stores,printed,before.buildId);
     if(printed.toLowerCase()!==stockNumber(state.orders[0])?.toLowerCase())
       await assertUnusedProductionLots(stores,printed,state.orders.map(o=>o.product_id));
   }
-  if(!renamed&&!numeric&&state.orders.every(o=>(o.notes||'')===body.notes))throw Error('Change the printed batch number, a quantity or the notes before saving.');
+  if(!dated&&!renamed&&!numeric&&state.orders.every(o=>(o.notes||'')===body.notes))throw Error('Change the batch date, number, quantities or notes before saving.');
   const {orderChanges,journalId}=numeric?await postChanges(stores,user,state,desired,actual,eventId,reason):{orderChanges:new Map(),journalId:''};
   const now=new Date().toISOString(),revision=before.revision+1,name=employee?.full_name||user.full_name||user.email||user.id;
+  const dateChange=dated?{production_date:productionDate,expiry_date:batchExpiryDate(productionDate)}:{};
+  if(dated){
+    for(const order of state.orders){
+      // Transferred lots can retain the product and label without a production-order link.
+      const lot=stockNumber(order);
+      const matches=await readRecords(stores.StockBalance,{product_id:order.product_id,$or:[{production_order_id:order.id},...(lot?[{lot_number:lot},{batch_number:lot}]:[])]});
+      for(const balance of matches)await stores.StockBalance.update(balance.id,{expiry_date:dateChange.expiry_date});
+    }
+  }
   const orders=[];
   for(const o of state.orders){
     const labelChange=renamed ? {
       assembly_build_stock_batch_number:stockNumber(o),
       ...(o.assembly_build_batch_owner_id ? {assembly_build_batch_number:printed} : {batch_number:printed}),
     } : {};
-    const saved=await stores.ProductionOrder.update(o.id,{...orderChanges.get(o.id),...labelChange,notes:body.notes,assembly_build_correction_revision:revision,
+    const saved=await stores.ProductionOrder.update(o.id,{...orderChanges.get(o.id),...labelChange,...dateChange,notes:body.notes,assembly_build_correction_revision:revision,
       assembly_build_corrected_at:now,assembly_build_corrected_by:user.id,assembly_build_corrected_by_name:name,assembly_build_correction_reason:reason,assembly_build_correction_journal_id:journalId});
     orders.push({id:o.id,order_number:o.order_number,product_id:o.product_id,product_name:o.product_name,quantity:saved.actual_output,total_cost:saved.total_material_cost});
   }
@@ -219,8 +232,8 @@ export async function assemblyCorrectionAction(stores,user,employee,body){
   await stores.AuditLog.create({id:eventId,action:'correct_assembly_build',module:'manufacturing',entity_type:'AssemblyBuild',entity_id:before.buildId,user_id:user.id,user_name:name,
     description:'Corrected assembly '+before.batch_number+': '+reason,assembly_build_correction_payload:payload,assembly_build_correction_reason:reason,
     ...(renamed?{assembly_build_previous_batch_number:before.batch_number}:{}),
-    assembly_build_correction_before:{batch_number:before.batch_number,notes:before.notes,rows:before.rows,actualMaterials:before.actualMaterials,orders:state.orders.map(o=>({id:o.id,notes:o.notes||'',quantity:o.actual_output,total_cost:o.total_material_cost}))},
-    assembly_build_correction_after:{batch_number:result.batch_number,notes:body.notes,rows:orders,actualMaterials:[...actual].map(([id,quantity])=>({...state.options.get(id),quantity}))},
+    assembly_build_correction_before:{production_date:before.production_date,batch_number:before.batch_number,notes:before.notes,rows:before.rows,actualMaterials:before.actualMaterials,orders:state.orders.map(o=>({id:o.id,notes:o.notes||'',quantity:o.actual_output,total_cost:o.total_material_cost}))},
+    assembly_build_correction_after:{production_date:productionDate??before.production_date,batch_number:result.batch_number,notes:body.notes,rows:orders,actualMaterials:[...actual].map(([id,quantity])=>({...state.options.get(id),quantity}))},
     assembly_build_correction_result:result});
   return result;
 }

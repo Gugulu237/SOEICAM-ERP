@@ -5,6 +5,7 @@ import { readRecords } from './commercial-workspace.js';
 import { requireStaff, round2, audit } from './field-ops.js';
 import { businessDate } from '../../lib/business-date.js';
 import { canRecordPurchaseOrders, purchasePermissions } from '../../lib/purchase-workspace.js';
+import {purchaseSettlementLimit} from './supplier-payables.js';
 import { forbidden } from '../access.js';
 import { principalRole } from './roles.js';
 
@@ -59,6 +60,22 @@ export async function requirePurchasingAdmin(client, user) {
   return (await requirePurchaseActor(client, user)).employee;
 }
 
+async function purchaseReceipts(stores,order,lines){
+  const receipts=await readRecords(stores.GoodsReceipt,{po_id:order.id});
+  const oldIds=receipts.filter(r=>!Array.isArray(r.receipt_counts)).map(r=>r.id);
+  const historical=new Map(),byId=new Map(lines.map(l=>[l.id,l]));
+  for(let i=0;i<oldIds.length;i+=200){
+    for(const line of await readRecords(stores.GoodsReceiptLine,{receipt_id:{$in:oldIds.slice(i,i+200)}})){
+      const rows=historical.get(line.receipt_id)||[];
+      rows.push({po_line_id:line.po_line_id,product_name:line.product_name,unit:byId.get(line.po_line_id)?.unit,
+        ordered:line.ordered_quantity,received:line.received_quantity});
+      historical.set(line.receipt_id,rows);
+    }
+  }
+  return receipts.sort((a,b)=>String(b.receipt_date).localeCompare(String(a.receipt_date))||String(b.receipt_number).localeCompare(String(a.receipt_number)))
+    .map(r=>({...pick(r,'receipt_number receipt_date id receipt_memo received_by_name status'),receipt_counts:r.receipt_counts||historical.get(r.id)||[]}));
+}
+
 export async function purchaseWorkspace(client, user, body) {
   const { role, employee } = await requirePurchaseActor(client, user, true);
   const s = client.asServiceRole.entities, permissions = purchasePermissions(role, employee);
@@ -69,7 +86,7 @@ export async function purchaseWorkspace(client, user, body) {
     if (!availableSupplier(supplier)) return { supplier: null, products: [] };
     return { supplier: pick(supplier, visibleSupplierFields), products: await supplierProducts(s, supplier) };
   }
-  const orders = (await readRecords(s.PurchaseOrder, role === 'admin' ? {} : { requested_by_id: employee.id })).sort((a,b) =>
+  const orders = (await readRecords(s.PurchaseOrder, role === 'admin' ? {} : {$or:[{requested_by_id:employee.id},{status:{$in:['approved','partially_received','received','billed']}}]})).sort((a,b) =>
     String(b.order_date || '').localeCompare(String(a.order_date || '')) ||
     String(b.created_date || '').localeCompare(String(a.created_date || '')) ||
     String(b.po_number || b.id).localeCompare(String(a.po_number || a.id),undefined,{numeric:true}));
@@ -97,6 +114,7 @@ export async function purchaseWorkspace(client, user, body) {
       orderBills: orderBills.map(b => pick(b, 'id bill_number bill_date due_date total balance status supplier_id supplier_name po_id '+billVatFields)),
       orderPayments: orderPayments.map(p => pick(p, 'id bill_id status amount')),
       accounts: accounts.map(a=>pick(a,'id name balance account_type')),
+      receipts:order&&permissions.receive?await purchaseReceipts(s,order,lines):[],
       orderLines: lines, requires_supplier_split: !!order && lines.some(l => l.supplier_id && l.supplier_id !== order.supplier_id),
     };
   }
@@ -126,7 +144,7 @@ export async function purchasePaymentDecision(client,user,body) {
     const po=await s.PurchaseOrder.get(payment.po_id),supplier=await s.Supplier.get(payment.party_id),account=await s.TreasuryAccount.get(payment.treasury_account_id);
     if(!po || !['approved','partially_received','received','billed'].includes(po.status) || po.supplier_id!==payment.party_id || supplier?.is_active===false || !supplier || !account?.is_active)throw Error('Review the approved order, active supplier and treasury account before authorizing payment');
     const paid=await readRecords(s.Payment,{po_id:po.id,payment_type:'supplier_payment',status:'posted'}),amount=Number(payment.amount);
-    if(!Number.isFinite(amount) || amount<=0 || round2(amount+paid.reduce((sum,p)=>sum+Number(p.amount || 0),0))>round2(po.total))throw Error('This request exceeds the unpaid purchase order balance');
+    if(!Number.isFinite(amount) || amount<=0 || round2(amount+paid.reduce((sum,p)=>sum+Number(p.amount || 0),0))>await purchaseSettlementLimit(s,po,payment.bill_id))throw Error('This request exceeds the unpaid purchase order balance');
     if(payment.bill_id){const bill=await s.Bill.get(payment.bill_id);if(!bill || !['open','partially_paid','overdue'].includes(bill.status) || bill.po_id!==po.id || bill.supplier_id!==payment.party_id || round2(amount)>round2(bill.balance) || round2(Number(bill.total)-Number(bill.amount_paid || 0))!==round2(bill.balance))throw Error('Review the current supplier bill balance before authorizing payment');}
   }
   const now=new Date().toISOString(),reason=String(body.reason || '').trim().slice(0,2000);

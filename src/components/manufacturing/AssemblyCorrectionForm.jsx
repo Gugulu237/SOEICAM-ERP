@@ -1,6 +1,7 @@
 'use client';
 import React,{useEffect,useRef,useState} from 'react';
 import {Button} from '@/components/ui/button';
+import {businessDate} from '@/lib/business-date';
 import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
 import {invokeFieldOps} from '@/lib/field-ops';
@@ -28,7 +29,7 @@ export default function AssemblyCorrectionForm({orderId,onCancel,onSaved}) {
     setDraft(current=>({...current,[group]:current[group].map(row=>row.product_id===id?{...row,quantity:value}:row)}));
   }
   const changedQuantities=draft&&(quantitiesChanged(draft.rows,original.current.rows)||quantitiesChanged(draft.actualMaterials,original.current.actualMaterials));
-  const changed=draft&&(draft.batch_number!==original.current.batch_number||draft.notes!==original.current.notes||changedQuantities);
+  const changed=draft&&(draft.production_date!==original.current.production_date||draft.batch_number!==original.current.batch_number||draft.notes!==original.current.notes||changedQuantities);
   const canSubmit=changed&&draft.batch_number?.trim()&&reason.trim()&&(!changedQuantities||!draft.actual_material_mode||draft.actualMaterials.length>0);
   async function submit(event) {
     event.preventDefault();
@@ -37,7 +38,7 @@ export default function AssemblyCorrectionForm({orderId,onCancel,onSaved}) {
     key.current??=crypto.randomUUID();
     try {
       await invokeFieldOps({action:'correctAssemblyBuild',orderId,revision:draft.revision,requestKey:key.current,
-        batchNumber:draft.batch_number,reason:reason.trim(),notes:draft.notes||'',
+        batchNumber:draft.batch_number,productionDate:draft.production_date,reason:reason.trim(),notes:draft.notes||'',
         rows:draft.rows.map(({product_id,quantity})=>({product_id,quantity:Number(quantity)})),
         actualMaterials:draft.actualMaterials.map(({product_id,quantity,unit})=>({product_id,quantity:Number(quantity),unit})),
       });
@@ -54,6 +55,10 @@ export default function AssemblyCorrectionForm({orderId,onCancel,onSaved}) {
       <label className="block text-sm font-medium">{ui('Printed batch number')}
         <Input type="text" required maxLength={80} autoComplete="off" autoCapitalize="none" spellCheck={false}
           className="mt-1" value={draft.batch_number || ''} onChange={event=>{key.current=null;setDraft({...draft,batch_number:event.target.value});}}/>
+      </label>
+      <label className="block text-sm font-medium">{ui('Production date')}
+        <Input type="date" required max={businessDate()} className="mt-1" value={draft.production_date || ''}
+          onChange={event=>{key.current=null;setDraft({...draft,production_date:event.target.value});}}/>
       </label>
       {[['rows','Finished products'],['actualMaterials','Actual materials used']].map(([group,label])=><fieldset key={group} className="space-y-2"><legend className="mb-1 text-sm font-semibold">{ui(label)}</legend>
         {draft[group].map(row=><div key={row.product_id} className="flex flex-wrap items-center gap-2">

@@ -105,9 +105,9 @@ test('Cashier receives accounting links and cannot open purchases from a stale g
 test('the active Accountant can open purchase order entry and its register from the dashboard',async()=>{
  const render=await renderer(),r=hookRuntime(),role='warehouse_manager',modules=['purchases'];
  const accountant={id:'accountant',role,status:'active',allowed_modules:modules};
- const routes=['/purchases','/purchases/new','/purchases?section=orders&compose=order','/purchases?section=orders&order=po1'];
+ const routes=['/purchases','/purchases/new','/purchases?section=orders&compose=order','/purchases?section=orders&order=po1','/purchases?section=receiving','/purchases/receive','/purchases/po1/receive'];
  for(const path of routes)assert.equal(canOpenFieldPath(role,path,modules,accountant),true,path);
- for(const path of ['/suppliers','/purchases?section=suppliers','/purchases?section=bills','/purchases?section=payments','/purchases?section=receiving','/purchases/receive','/purchases/po1/receive','/purchases?section=orders&compose=receipt']){
+ for(const path of ['/suppliers','/purchases?section=suppliers','/purchases?section=bills','/purchases?section=payments','/purchases?section=orders&compose=receipt']){
    assert.equal(canOpenFieldPath(role,path,modules,accountant),false,path);
  }
  assert.equal(canViewAllPOs(role),false);

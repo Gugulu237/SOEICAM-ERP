@@ -63,10 +63,12 @@ test('receiving keeps an entered quantity and retry key after a failed submissio
   try{
     r.beforeRender();const html=render(props);assert.match(html,/Remaining: 6 kg/);
     r.inputs.find(p=>p['aria-label']==='Quantity received for Milk').onChange({target:{value:'3'}});
+    r.beforeRender();render(props);assert.equal(r.buttons.find(b=>b.label==='Confirm receipt').disabled,true);
+    r.inputs.find(p=>p['aria-label']==='Receipt memo').onChange({target:{value:'Three bags delayed'}});
     r.beforeRender();render(props);await r.buttons.find(b=>b.label==='Confirm receipt').onClick();
     assert.equal(closed,0);assert.equal(saved,0);assert.match(r.notifications.at(-1).description,/Connection interrupted/);
     r.beforeRender();render(props);assert.equal(r.inputs.find(p=>p['aria-label']==='Quantity received for Milk').value,'3');fail=false;await r.buttons.find(b=>b.label==='Confirm receipt').onClick();
-    assert.equal(calls[0].requestKey,calls[1].requestKey);assert.equal(calls[1].action,'receiveSupplierOrder');assert.deepEqual(calls[1].lines,[{po_line_id:'line',quantity:'3'}]);assert.equal(saved,1);assert.equal(closed,1);assert.equal(r.navigation.length,0);
+    assert.equal(calls[0].requestKey,calls[1].requestKey);assert.equal(calls[1].action,'receiveSupplierOrder');assert.equal(calls[1].memo,'Three bags delayed');assert.deepEqual(calls[1].lines,[{po_line_id:'line',quantity:'3',expected_remaining:6}]);assert.equal(saved,1);assert.equal(closed,1);assert.equal(r.navigation.length,0);
   }finally{r.cleanup();delete globalThis.__supplierUI;}
 });
 test('purchase bill payment records directly and requires a treasury account and reference',async()=>{
@@ -105,7 +107,7 @@ test('finished goods receipt ignores the old materials destination and uses only
   const render=await ui(),r=runtime(),calls=[];r.invoke=async(name,body)=>{calls.push(body);return {data:{receipt:{id:'receipt'}}};};globalThis.__supplierUI=r;
   const props={data:{products:[{id:'yola',name:'YOLA',inventory_type:'assembly'}],warehouses:[{id:'materials',name:'Materials store',warehouse_type:'raw_material',is_active:true},{id:'cold',name:'Cold Room',warehouse_type:'cold_room',is_active:true},{id:'closed',name:'Closed cold store',warehouse_type:'cold_room',is_active:false}],orderLines:[{id:'line',po_id:'po',product_id:'yola',product_name:'YOLA',quantity:10,received_quantity:0,unit:'ea'}]},order:{id:'po',po_number:'PO-02',warehouse_id:'materials'},onClose:()=>{},onSaved:()=>{}};
   try{
-    r.beforeRender();const html=render(props);assert.match(html,/Cold Room/);assert.doesNotMatch(html,/>Materials store<|>Closed cold store</);assert.equal(r.buttons.find(b=>b.label==='Confirm receipt').disabled,false);
+    r.beforeRender();render(props);r.inputs.find(i=>i['aria-label']==='Quantity received for YOLA').onChange({target:{value:'10'}});r.beforeRender();const html=render(props);assert.match(html,/Cold Room/);assert.doesNotMatch(html,/>Materials store<|>Closed cold store</);assert.equal(r.buttons.find(b=>b.label==='Confirm receipt').disabled,false);
     await r.buttons.find(b=>b.label==='Confirm receipt').onClick();assert.equal(calls[0].warehouseId,'cold');
   }finally{r.cleanup();delete globalThis.__supplierUI;}
 });
@@ -133,11 +135,11 @@ test('tracked finished goods, ingredients and packaging receipts have quantity i
   try {
     r.beforeRender();const html=render(props);
     assert.doesNotMatch(html,/batch|expiry|shelf life|printed lot/i);
-    for(const {id} of products)assert.ok(r.inputs.find(input=>input['aria-label']==='Quantity received for '+id));
+    for(const {id} of products){r.inputs.find(input=>input['aria-label']==='Quantity received for '+id).onChange({target:{value:'10'}});r.beforeRender();render(props);}
     assert.equal(r.inputs.filter(input=>input.type==='date').length,1);
     const submit=r.buttons.find(b=>b.label==='Confirm receipt');
     assert.equal(submit.disabled,false);await submit.onClick();
     assert.equal(calls.length,1);
-    assert.deepEqual(calls[0].lines,products.map(({id})=>({po_line_id:id,quantity:10})));
+    assert.deepEqual(calls[0].lines,products.map(({id})=>({po_line_id:id,quantity:'10',expected_remaining:10})));
   }finally{r.cleanup();delete globalThis.__supplierUI;}
 });

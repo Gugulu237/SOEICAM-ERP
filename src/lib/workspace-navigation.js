@@ -12,8 +12,8 @@ export function canOpenPurchasePath(role,employee,path){
  if(role==='admin')return true;
  if(!canRecordPurchaseOrders(role,employee))return false;
  const [rawPath,query]=path.split('?'),pathname=rawPath.replace(/\/+$/,''),params=new URLSearchParams(query);
- if(pathname!=='/purchases')return /^\/purchases\/[^/]+$/.test(pathname)&&pathname!=='/purchases/receive';
- return (!params.has('section')||params.get('section')==='orders')&&(!params.has('compose')||params.get('compose')==='order')&&!params.has('supplier')&&!params.has('supplier_tab');
+ if(pathname!=='/purchases')return /^\/purchases\/[^/]+(?:\/receive)?$/.test(pathname);
+ return (!params.has('section')||['orders','receiving'].includes(params.get('section')))&&(!params.has('compose')||['order','receive'].includes(params.get('compose')))&&!params.has('supplier')&&!params.has('supplier_tab');
 }
 
 // Saved module selections control visibility; the server authorizes operations.

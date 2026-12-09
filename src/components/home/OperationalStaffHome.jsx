@@ -26,6 +26,9 @@ export default function OperationalStaffHome({ data, loading, mode = 'employee',
   const orders = source.purchaseOrders || [], batches = source.orders || [], runs = source.dispatches || [], risks = source.riskLots || [], expenses = source.expenses || [];
   const ready = !!data && !loading;
   const cards = modulesForRole(template,modules,employee).filter(module => module.key !== 'finance_pulse').map(module => ({ title:module.label, detail:module.description, path:module.path, icon:module.icon, color:module.color }));
+  if(template==='warehouse_manager' && cards.some(card=>card.path==='/purchases/new')){
+    cards.push({title:ui('Receive goods'),path:'/purchases/receive',icon:Package,color:'emerald'});
+  }
   const queue = (rows,kind) => rows.slice(0,8).map(row => ({ id:row.id, title:row.po_number || row.order_number || row.dispatch_number || row.title || row.product_name,
     detail:row.supplier_name || row.product_name || row.driver_name || row.batch_number, value:row.status?.replaceAll('_',' ') || row.expiry_date,
     path:kind === 'purchases' ? '/purchases/' + row.id : kind === 'manufacturing' ? '/manufacturing/' + row.id : kind === 'distribution' ? '/distribution/dispatches/' + row.id : kind === 'quality' ? '/manufacturing?section=quality&quality=expiry' : '/expenses' }));

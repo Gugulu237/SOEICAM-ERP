@@ -8,7 +8,7 @@ import { reconcileDailyCash, dailyCashSettlements } from '../../lib/cash-settlem
 import { effectiveRole, principalRole } from './roles.js';
 import { forbidden } from '../access.js';
 import { requestDailyCash } from './daily-cash-handover.js';
-import {billSupplierPayable,supplierPrepaymentAccount} from './supplier-payables.js';
+import {purchaseSettlementLimit,billSupplierPayable,supplierPrepaymentAccount} from './supplier-payables.js';
 import {cashDepositors} from '../../lib/cashier-receipts.js';
 import {isConfirmedPendingCustomerReceipt} from '../../lib/customer-receipt-status.js';
 
@@ -244,7 +244,7 @@ export async function cashierAction(base44, user, body) {
     const pending = await readRecords(svc.entities.Payment, { po_id: po.id, status: { $in: ['draft', 'pending_approval', 'approved', 'confirmed', 'posted'] } });
     if (pending.some(p => p.status !== 'posted')) throw Error('This purchase order already has a payment awaiting processing');
     const paid = pending.reduce((sum, p) => sum + Number(p.amount || 0), 0);
-    if (amount > round2(Number(po.total) - paid)) throw Error('The amount exceeds the unpaid purchase order balance');
+    if (amount > round2(await purchaseSettlementLimit(svc.entities,po,bill?.id) - paid)) throw Error('The amount exceeds the unpaid purchase order balance');
     purchasePayment = { payment_number: number('PAY'), payment_type: 'supplier_payment', party_type: 'supplier', party_id: po.supplier_id, party_name: po.supplier_name, po_id: po.id, ...(bill ? {bill_id:bill.id,bill_number:bill.bill_number} : {}), payment_date: date, amount, status: 'confirmed', payment_method: account.account_type === 'bank' ? 'bank_transfer' : account.account_type === 'mobile_money' ? 'mobile_money' : 'cash', account_id: account.gl_account_id, treasury_account_id: account.id, treasury_account_name: account.name, reference: textOf(body.reference, 'a reference'), notes: body.description || '', prepared_by: user.id, prepared_at: now, cashier_request_key: key, direct_purchase_intent:purchaseIntent };
   }
 
@@ -331,14 +331,15 @@ export async function cashierAction(base44, user, body) {
     if (document.treasury_account_id !== account.id) throw Error('Release cash from the account approved for this payment');
     po = await svc.entities.PurchaseOrder.get(document.po_id);
     if(po?.historical_settlement_id)throw Error('This purchase was paid before ERP start. No further payment can be released.');
-    if (!po || !['approved', 'partially_received', 'received', 'billed'].includes(po.status) || po.cash_disbursed || po.supplier_id !== document.party_id) throw Error('This purchase order is already paid, not approved or does not match the supplier');
+    if (!po || !['approved', 'partially_received', 'received', 'billed'].includes(po.status) || po.cash_disbursed && !(document.bill_id && po.supplier_has_overdelivery) || po.supplier_id !== document.party_id) throw Error('This purchase order is already paid, not approved or does not match the supplier');
     if (!directPurchase&&(document.journal_id || (await readRecords(svc.entities.JournalEntry, { source_document_id: document.id, status: 'posted' })).length)) throw Error('This payment has an earlier ledger entry; reconcile it before releasing cash again');
     amount = amountOf(document.amount); description = `${document.payment_number}: ${document.party_name}`;
     if(document.bill_id){const bill=await svc.entities.Bill.get(document.bill_id);if(!bill || bill.po_id!==po.id || bill.supplier_id!==document.party_id || !['open','partially_paid','overdue'].includes(bill.status) || amount>round2(bill.balance) || round2(Number(bill.total)-Number(bill.amount_paid || 0))!==round2(bill.balance))throw Error('The approved payment does not match the current bill balance; reconcile it before releasing cash');debit=await billSupplierPayable(svc.entities,bill,date);}
     const paid = await readRecords(svc.entities.Payment, { po_id: po.id, status: 'posted' });
     const settled = round2(paid.reduce((sum, p) => sum + Number(p.amount || 0), 0) + amount);
-    if (settled > round2(po.total)) throw Error('This payment exceeds the unpaid purchase order balance');
-    po = { ...po, fullyPaid: settled >= round2(po.total) };
+    const limit=await purchaseSettlementLimit(svc.entities,po,document.bill_id);
+    if (settled > limit) throw Error('This payment exceeds the unpaid purchase order balance');
+    po = { ...po, fullyPaid: settled >= limit };
     if(!debit){
       if(po.status!=='approved'||(await readRecords(svc.entities.GoodsReceipt,{po_id:po.id})).some(r=>r.status==='confirmed'))throw Error('This purchase order has received goods. Request payment against its recorded supplier bill.');
       debit=await supplierPrepaymentAccount(svc.entities);prepaymentAccountId=debit.id;

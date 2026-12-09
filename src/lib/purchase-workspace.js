@@ -18,12 +18,12 @@ export function canRecordPurchaseOrders(role, employee) {
 
 export function purchasePermissions(role, employee) {
   const admin = role === 'admin';
-  return { suppliers:admin, purchase:canRecordPurchaseOrders(role, employee), receive:admin, finance:admin, pay:admin, approve:admin };
+  return { suppliers:admin, purchase:canRecordPurchaseOrders(role, employee), receive:canRecordPurchaseOrders(role, employee), finance:admin, pay:admin, approve:admin };
 }
 
 export function purchaseSections(role, employee) {
   if (role === 'admin') return PURCHASE_SECTIONS;
-  return canRecordPurchaseOrders(role, employee) ? PURCHASE_SECTIONS.filter(section => section.key === 'orders') : [];
+  return canRecordPurchaseOrders(role, employee) ? PURCHASE_SECTIONS.filter(section => ['orders','receiving'].includes(section.key)) : [];
 }
 
 export function purchasePath({ section = 'orders', supplier, supplierTab, order, compose } = {}) {

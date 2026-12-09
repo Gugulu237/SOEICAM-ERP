@@ -29,7 +29,7 @@ async function setup(db){
   return {...f,run,product,warehouse,body,inv,prepayment};
 }
 async function approved(f){return (await f.run(f.body)).order;}
-const receipt=(f,order,quantity=4)=>({action:'receiveSupplierOrder',orderId:order.id,date,warehouseId:f.warehouse.id,requestKey:crypto.randomUUID(),lines:[{po_line_id:f.rows.PurchaseOrderLine[0]?.id,quantity,lot_number:'MILK-100',expiry_date:'2029-12-31'}]});
+const receipt=(f,order,quantity=4)=>({action:'receiveSupplierOrder',orderId:order.id,date,warehouseId:f.warehouse.id,memo:'Supplier delivery count checked',requestKey:crypto.randomUUID(),lines:[{po_line_id:f.rows.PurchaseOrderLine[0]?.id,quantity,lot_number:'MILK-100',expiry_date:'2029-12-31'}]});
 async function inclusiveOrder(f,{quantity=10,unit_price=119.25,tax_rate=STANDARD_VAT_RATE}={}){
   return (await f.run({...f.body,requestKey:crypto.randomUUID(),order:{...f.body.order,price_includes_vat:true,lines:[{product_id:f.product.id,quantity,unit_price,tax_rate}]}})).order;
 }
@@ -207,7 +207,7 @@ test('an explicitly purchasable finished product posts to finished inventory and
   assert.equal(postings.some(entry=>entry.account_id===f.inv.id),false);
 });
 
-test('partial receipts create exactly one inventory/AP journal and bill, reject overreceipt, and finish cumulatively',async()=>{
+test('partial receipts create exactly one inventory/AP journal and bill, require an explanation for overreceipt, and finish cumulatively',async()=>{
   const f=await setup(),s=f.entities,order=await approved(f),body=receipt(f,order);
   assert.equal((await s.Account.get('payable')).balance,0);
   assert.equal((await s.TreasuryTransaction.list()).length,0);
@@ -225,12 +225,40 @@ test('partial receipts create exactly one inventory/AP journal and bill, reject 
   assert.equal(lot.quantity,4);assert.equal(lot.total_value,440);assert.equal(lot.expiry_date,'2029-12-31');assert.equal(lot.warehouse_name,'Raw materials');
   assert.equal((await s.PurchaseOrder.get(order.id)).status,'partially_received');
   await assert.rejects(f.run({...body,lines:[{...body.lines[0],quantity:5}]}),/already recorded/);
-  await assert.rejects(f.run({...body,requestKey:crypto.randomUUID(),lines:[{...body.lines[0],quantity:7}]}),/remaining order/);
+  await assert.rejects(f.run({...body,requestKey:crypto.randomUUID(),memo:'',lines:[{...body.lines[0],quantity:7}]}),/Explain the difference/);
   const linked=await f.run({action:'registerSupplierBill',orderId:order.id});assert.equal(linked.bills[0].id,first.bill.id);assert.equal((await s.JournalEntry.list()).length,1);
   await f.run({...body,requestKey:crypto.randomUUID(),lines:[{...body.lines[0],quantity:6}]});
   assert.equal((await s.PurchaseOrder.get(order.id)).status,'received');assert.equal((await s.Supplier.get('supplier')).balance,1100);
   assert.equal((await s.StockBalance.list()).find(b=>b.product_id===f.product.id).quantity,10);
   const view=await f.run({action:'supplierWorkspace',supplierId:'supplier'});assert.equal(view.supplier.unpaid_bills,1100);assert.equal(view.receipts.length,2);
+});
+
+test('accountant records a supplier shortage, a zero delivery and an overdelivery against a GM order',async()=>{
+  const f=await setup(),s=f.entities,order=await approved(f);
+  await s.PurchaseOrder.update(order.id,{requested_by_id:'general-manager'});
+  await s.Employee.update('cashier',{role:'warehouse_manager',assigned_role:'warehouse_manager',status:'active',full_name:'Receiving Accountant'});
+  const [line]=await s.PurchaseOrderLine.filter({po_id:order.id});
+  const body=(quantity,expected_remaining,memo)=>({...receipt(f,order),memo,lines:[{po_line_id:line.id,quantity,expected_remaining}]});
+  await assert.rejects(f.run(body(3,10,'  ')),/Explain the difference/);
+  const zero=await f.run(body(0,10,'Supplier truck arrived without the milk'));
+  assert.equal(zero.receipt.status,'not_received');assert.equal((await s.Bill.list()).length,0);assert.equal((await s.JournalEntry.list()).length,0);
+  const first=await f.run(body(4,10,'Six bags are backordered'));
+  assert.equal(first.receipt.received_by_name,'Receiving Accountant');assert.equal(first.bill,undefined);
+  await assert.rejects(f.run(body(7,10,'Extra bag supplied')),/order changed/);
+  await assert.rejects(f.run(body(7,6,'')),/Explain the difference/);
+  const more=body(7,6,'One extra bag accepted at the PO price'),last=await f.run(more);
+  assert.equal((await f.run(more)).reused,true);
+  const details=await purchaseWorkspace(f.client,user,{orderId:order.id});
+  assert.equal(details.order.total,order.total);assert.equal(details.order.status,'received');
+  assert.deepEqual([details.orderLines[0].quantity,details.orderLines[0].received_quantity],[10,11]);
+  const row=details.receipts.find(r=>r.id===last.receipt.id);
+  assert.deepEqual([row.receipt_counts[0].expected,row.receipt_counts[0].received,row.receipt_memo],[6,7,more.memo]);
+  assert.equal((await s.StockMovement.list()).filter(m=>m.product_id===f.product.id).reduce((sum,m)=>sum+m.quantity,0),11);
+  const bills=await s.Bill.filter({po_id:order.id});
+  assert.equal(bills.reduce((sum,b)=>sum+b.total,0),1210);
+  await s.Employee.update('cashier',{role:'admin',assigned_role:'admin'});
+  for(const bill of bills)await cashierAction(f.client,user,{action:'recordPurchasePayment',billId:bill.id,accountId:'till',amount:bill.total,date,reference:'Supplier settlement',requestKey:crypto.randomUUID()});
+  assert.equal((await s.Supplier.get('supplier')).balance,0);
 });
 
 test('admins can pay a received purchase bill once and staff cannot post it',async()=>{

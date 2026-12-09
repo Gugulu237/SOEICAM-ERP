@@ -41,7 +41,7 @@ test('the full posted batch is visible to manufacturing staff, and only the sign
     r.request=async body=>{
       calls.push(body);
       if(body.action==='assemblyBatchHistory')return {data:{batch:{batch_number:number,outputs:[{...output,quantity},{...output,id:'order-2',product_name:'Chocolate',quantity:3}],materials:[]}}};
-      if(body.action==='assemblyCorrectionWorkspace')return {data:{revision:'current',batch_number:number,rows:[{...output,quantity}],actualMaterials:[],materialOptions:[],notes:''}};
+      if(body.action==='assemblyCorrectionWorkspace')return {data:{revision:'current',batch_number:number,production_date:'2026-12-07',rows:[{...output,quantity}],actualMaterials:[],materialOptions:[],notes:''}};
       if(body.action==='correctAssemblyBuild'){quantity=body.rows[0].quantity;number=body.batchNumber;return {data:{}};}
       throw Error('Unexpected operation');
     };
@@ -54,12 +54,13 @@ test('the full posted batch is visible to manufacturing staff, and only the sign
       const printed=r.controls.find(c=>c.type==='text');
       assert.equal(printed.value,'B12');
       printed.onChange({target:{value:'00a+12/9'}});draw();
+      r.controls.find(c=>c.type==='date').onChange({target:{value:'2026-12-06'}});draw();
       r.controls.find(c=>c.type==='number').onChange({target:{value:'15'}});
       r.controls.find(c=>c.required&&!c.type).onChange({target:{value:'Tray count'}});
       draw();await r.form.onSubmit({preventDefault(){}});
       draw();await r.flush();assert.match(draw(),/Assembly correction saved/);
       const saved=calls.find(b=>b.action==='correctAssemblyBuild');
-      assert.equal(saved.batchNumber,'00a+12/9');assert.match(draw(),/00a\+12\/9/);assert.equal(saved.reason,'Tray count');assert.equal(saved.rows[0].quantity,15);
+      assert.equal(saved.productionDate,'2026-12-06');assert.equal(saved.batchNumber,'00a+12/9');assert.match(draw(),/00a\+12\/9/);assert.equal(saved.reason,'Tray count');assert.equal(saved.rows[0].quantity,15);
       assert.equal(saved.revision,'current');assert.match(saved.requestKey,/^[a-f\d-]{36}$/);
       assert.equal(calls.at(-1).action,'assemblyBatchHistory');
     }finally{r.cleanup();delete globalThis.batchView;}

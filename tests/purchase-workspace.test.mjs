@@ -23,9 +23,9 @@ async function setup(db){
 
 const accountant = {role:'warehouse_manager',assigned_role:'warehouse_manager',access_template:'warehouse_manager',status:'active'};
 
-test('Purchases exposes all administrator destinations and only orders for an assigned accountant',()=>{
+test('Purchases exposes all administrator destinations and orders and receipts for an assigned accountant',()=>{
   assert.deepEqual(purchaseSections('admin').map(s=>s.key),['orders','suppliers','receiving','bills','payments']);
-  assert.deepEqual(purchaseSections('warehouse_manager',accountant).map(s=>s.key),['orders']);
+  assert.deepEqual(purchaseSections('warehouse_manager',accountant).map(s=>s.key),['orders','receiving']);
   for(const role of ['cashier','procurement','production_manager','employee','warehouse_manager','driver'])assert.deepEqual(purchaseSections(role),[]);
   const link=legacySupplierPath({supplier:'vendor / A',tab:'bills',role:'admin'});
   assert.equal(link,purchasePath({section:'suppliers',supplier:'vendor / A',supplierTab:'bills'}));
@@ -64,7 +64,7 @@ test('an active assigned accountant can record and retry an issued purchase orde
   const f=await setup(),s=f.entities;
   await s.Employee.update('cashier',{...accountant,full_name:'Accountant A'});
   const options=await purchaseWorkspace(f.client,user,{compose:true,supplierId:'supplier'});
-  assert.deepEqual(options.permissions,{purchase:true,suppliers:false,receive:false,finance:false,pay:false,approve:false});
+  assert.deepEqual(options.permissions,{purchase:true,suppliers:false,receive:true,finance:false,pay:false,approve:false});
   assert.ok(options.suppliers.some(supplier=>supplier.id==='supplier'));
   const catalogue=await purchaseWorkspace(f.client,user,{catalogue:true,supplierId:'supplier'});
   assert.ok(catalogue.products.some(product=>product.id===f.product.id));
@@ -91,7 +91,7 @@ test('an active assigned accountant can record and retry an issued purchase orde
   for(const entity of ['GoodsReceipt','Bill','Payment','JournalEntry','TreasuryTransaction'])assert.deepEqual(await s[entity].list(),[]);
 });
 
-test('order recording does not grant supplier management, approval, receiving, bills or payment access',async()=>{
+test('order recording does not grant supplier management, approval, bills or payment access',async()=>{
   const f=await setup(),s=f.entities,{order}=await f.run(f.body);
   await s.Employee.update('cashier',accountant);
   const other=await s.PurchaseOrder.create({status:'draft',requested_by_id:'another-employee',supplier_id:'supplier'});
@@ -99,10 +99,11 @@ test('order recording does not grant supplier management, approval, receiving, b
   assert.ok(!register.orders.some(row=>row.id===other.id));
   await assert.rejects(purchaseWorkspace(f.client,user,{orderId:other.id}),{status:403});
   await assert.rejects(f.run({...f.body,orderId:other.id}),{status:403});
-  for(const section of ['suppliers','receiving','bills','payments']){
+  assert.ok((await purchaseWorkspace(f.client,user,{section:'receiving'})).orders.some(o=>o.id===order.id));
+  for(const section of ['suppliers','bills','payments']){
     await assert.rejects(purchaseWorkspace(f.client,user,{section}),{status:403});
   }
-  for(const action of ['supplierWorkspace','saveSupplier','confirmSupplierOrder','approveSupplierOrder','rejectSupplierOrder','receiveSupplierOrder','registerSupplierBill','recordSupplierBillVat']){
+  for(const action of ['supplierWorkspace','saveSupplier','confirmSupplierOrder','approveSupplierOrder','rejectSupplierOrder','registerSupplierBill','recordSupplierBillVat']){
     await assert.rejects(f.run({action,supplierId:'supplier',orderId:order.id}),{status:403});
   }
   await assert.rejects(cashierAction(f.client,user,{action:'recordPurchasePayment',orderId:order.id,amount:100,accountId:'till',date}),/restricted/i);

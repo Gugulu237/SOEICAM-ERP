@@ -135,7 +135,7 @@ async function recordSupplierBillVat(svc,user,body){
 
 export async function supplierAction(client,user,body) {
   const action=body.action;
-  const { employee, role } = await requirePurchaseActor(client, user, action === 'saveSupplierOrder');
+  const { employee, role } = await requirePurchaseActor(client, user, ['saveSupplierOrder','receiveSupplierOrder'].includes(action));
   const svc=client.asServiceRole,s=svc.entities;
   if(action==='recordSupplierBillVat')return recordSupplierBillVat(svc,user,body);
   if(action==='supplierWorkspace') {
@@ -277,7 +277,10 @@ export async function supplierAction(client,user,body) {
     const bills=[];for(const receipt of receipts)bills.push(await billForReceipt(svc,user,supplier,po,receipt));return {bills};
   }
   if(action!=='receiveSupplierOrder')throw Error('Unknown supplier action');
-  const key=requestKey(user,body),snapshot=JSON.stringify([po.id,body.date,body.warehouseId || '',body.lines,...(body.supplierInvoiceVat==null?[]:[body.supplierInvoiceVat])]);
+  const memo=body.memo==null?'':body.memo;
+  if(typeof memo!=='string'||memo.length>2000)throw Error('Keep the receipt memo within 2000 characters.');
+  const note=memo.trim();
+  const key=requestKey(user,body),snapshot=JSON.stringify([po.id,body.date,body.warehouseId || '',body.lines,...(body.supplierInvoiceVat==null?[]:[body.supplierInvoiceVat]),...(note?[note]:[])]);
   const previous=(await readRecords(s.GoodsReceipt,{supplier_request_key:key}))[0];if(previous){if(previous.supplier_request_payload!==snapshot)throw Error('This receipt was already recorded. Refresh the order before receiving more goods.');return {receipt:previous,reused:true};}
   if(po.supplier_catalogue_review_required)throw Error('Confirm the supplier materials before receiving goods.');
   if(!['approved','partially_received'].includes(po.status))throw Error('Receive only a confirmed purchase order with quantities outstanding');
@@ -294,9 +297,11 @@ export async function supplierAction(client,user,body) {
     seen.add(row.po_line_id);
     const l=poLines.find(v=>v.id===row.po_line_id);
     if(!l || (l.supplier_id && l.supplier_id!==supplier.id))throw Error('The received item does not belong to this supplier order');
-    const quantity=round3(numberOf(row.quantity,'received quantity')),remaining=round3(Number(l.quantity)-Number(l.received_quantity || 0));
+    const quantity=numberOf(row.quantity,'received quantity'),remaining=Math.max(0,round3(Number(l.quantity)-Number(l.received_quantity || 0)));
+    if(!['number','string'].includes(typeof row.quantity)||!String(row.quantity).trim()||quantity!==round3(quantity)||quantity>1e9)throw Error('Enter a valid received quantity.');
+    if(row.expected_remaining!==undefined && row.expected_remaining!==remaining)throw Error('This order changed. Reopen it to check the remaining quantities.');
     if(!quantity)continue;
-    if(quantity>remaining)throw Error('Received quantity exceeds the remaining order quantity');
+
     const p=products.get(l.product_id);
     if(!active(p) || !supportsPurchasing(p) || isAssemblyInventoryType(p.inventory_type) && l.finished_purchase_authorized!==true && !isPurchasableItem(p))throw Error('Only active inventory items eligible for the purchase can be received into stock');
     requireFinishedStorage(p,warehouse);
@@ -325,13 +330,23 @@ export async function supplierAction(client,user,body) {
     if(gross<0 || !Number.isFinite(gross))throw Error('Reconcile the earlier received value before receiving more goods');
     accepted.push({line:l,product:p,quantity,stockQuantity,lot,expiry,gross,cost:gross/stockQuantity,quotedTax:includesVat?amounts.tax:splitIncludedVat(gross,tax).tax});
   }
-  if(!accepted.length)throw Error('Receive at least one positive item quantity');
+  const quantities=new Map(accepted.map(r=>[r.line.id,r.quantity]));
+  const counts=poLines.map(l=>({po_line_id:l.id,product_name:l.product_name,unit:l.unit,ordered:Number(l.quantity),
+    expected:Math.max(0,round3(Number(l.quantity)-Number(l.received_quantity||0))),received:quantities.get(l.id)||0})).filter(c=>c.expected||c.received);
+  if(counts.some(c=>c.expected!==c.received)&&!note)throw Error('Explain the difference between the expected and received quantities.');
+  const receiptDetails={receipt_memo:note,receipt_counts:counts,received_by:user.id,received_by_name:employee?.full_name||user.full_name||user.email||user.id};
+  if(!accepted.length){
+    const receipt=await s.GoodsReceipt.create({receipt_number:await nextSequence(svc,'next_receipt_number','GR',6),po_id:po.id,supplier_id:supplier.id,supplier_name:supplier.name,warehouse_id:warehouse.id,receipt_date:date,
+      status:'not_received',total:0,supplier_request_key:key,supplier_request_payload:snapshot,...receiptDetails});
+    await audit(svc,{action:'goods_not_received',module:'suppliers',entityType:'GoodsReceipt',entityId:receipt.id,userId:user.id,description:receipt.receipt_number+' / '+po.po_number+' / '+note});
+    return {receipt};
+  }
   const total=round2(accepted.reduce((sum,r)=>sum+r.gross,0));if(total<=0)throw Error('Receiving requires a positive purchase value');
   const quotedTax=round2(accepted.reduce((sum,r)=>sum+r.quotedTax,0));
   const taxInput=body.supplierInvoiceVat??(includesVat?{treatment:'unverified'}:null);
   const maximumTax=includesVat?Math.max(quotedTax,round2(accepted.reduce((sum,r)=>sum+splitIncludedVat(r.gross,STANDARD_VAT_RATE).tax,0))):undefined;
   const vat=taxInput===null?{}:await supplierReceiptVat(s,taxInput,supplier.id,total,quotedTax,maximumTax);
-  const receipt=await s.GoodsReceipt.create({receipt_number:await nextSequence(svc,'next_receipt_number','GR',6),po_id:po.id,supplier_id:supplier.id,supplier_name:supplier.name,warehouse_id:warehouse.id,receipt_date:date,status:'confirmed',total,supplier_request_key:key,supplier_request_payload:snapshot,...vat});
+  const receipt=await s.GoodsReceipt.create({receipt_number:await nextSequence(svc,'next_receipt_number','GR',6),po_id:po.id,supplier_id:supplier.id,supplier_name:supplier.name,warehouse_id:warehouse.id,receipt_date:date,status:'confirmed',total,supplier_request_key:key,supplier_request_payload:snapshot,...receiptDetails,...vat});
   for(const r of accepted){
     await s.GoodsReceiptLine.create({receipt_id:receipt.id,po_line_id:r.line.id,product_id:r.product.id,product_name:r.product.name,ordered_quantity:r.line.quantity,received_quantity:r.quantity,unit_cost:r.line.unit_price,lot_number:r.lot,expiry_date:r.expiry || undefined,total:r.gross,stock_quantity:r.stockQuantity});
     await stockReceive(svc,{productId:r.product.id,productName:r.product.name,warehouseId:warehouse.id,warehouseName:warehouse.name,quantity:r.stockQuantity,unitCost:r.cost,totalValue:r.gross,lotNumber:r.lot,expiryDate:r.expiry,documentType:'GoodsReceipt',documentId:receipt.id,movementType:'purchase_receipt',movementDate:date});
@@ -348,8 +363,8 @@ export async function supplierAction(client,user,body) {
   await s.GoodsReceipt.update(receipt.id,{journal_id:journal.id});
   await s.Supplier.update(supplier.id,{balance:round2(Number(supplier.balance || 0)+total)});
   const updated=await readRecords(s.PurchaseOrderLine,{po_id:po.id});
-  await s.PurchaseOrder.update(po.id,{warehouse_id:warehouse.id,status:updated.every(l=>round3(l.received_quantity)>=round3(l.quantity))?'received':'partially_received'});
+  await s.PurchaseOrder.update(po.id,{warehouse_id:warehouse.id,...(counts.some(c=>c.received>c.expected)?{supplier_has_overdelivery:true}:{}),status:updated.every(l=>round3(l.received_quantity)>=round3(l.quantity))?'received':'partially_received'});
   const bill=await billForReceipt(svc,user,supplier,po,receipt);
   await audit(svc,{action:'goods_receipt',module:'suppliers',entityType:'GoodsReceipt',entityId:receipt.id,userId:user.id,description:`${receipt.receipt_number}: received ${accepted.length} lines for ${po.po_number}; linked ${bill.bill_number}`});
-  return {receipt,bill:await s.Bill.get(bill.id)};
+  return role==='admin'?{receipt,bill:await s.Bill.get(bill.id)}:{receipt};
 }

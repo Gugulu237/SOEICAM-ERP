@@ -177,7 +177,7 @@ test('accountants can record a purchase order directly on desktop and phone',asy
       draw();await r.flush();
       const register=draw();
       assert.match(register,/PO-TEST-01/);
-      assert.doesNotMatch(register,/Review existing order|Receive goods|Pay supplier bill|Record cash payment/i);
+      assert.match(register,/Receive goods/);assert.doesNotMatch(register,/Review existing order|Pay supplier bill|Record cash payment/i);
       r.buttons.find(button=>button.label==='New purchase order').onClick();
       assert.equal(new URLSearchParams(r.query).get('compose'),'order');
       draw();await r.flush();

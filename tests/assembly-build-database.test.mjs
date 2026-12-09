@@ -264,6 +264,38 @@ function signInAsGM(f) {
   f.state.context = {...f.state.context, user:{id:'gm',role:'admin',full_name:'General Manager'}, employee:null, role:'admin'};
 }
 
+test('the GM can correct an assembly date and every output expiry without reposting stock or journals',async()=>{
+  const f=await fixture();
+  try{
+    const template=await f.s.Product.get('nature');
+    await f.s.Product.create({...template,id:'fraise',sku:'FRAISE-500',name:'Fraise 500g'});
+    const build=await postedBuildForCorrection(f,{rows:[{product_id:'nature',quantity:50},{product_id:'fraise',quantity:50}]});
+    const orderId=build.orders[1].id;
+    signInAsGM(f);
+    const {data}=await f.invoke({action:'assemblyCorrectionWorkspace',orderId});
+    const correction={action:'correctAssemblyBuild',orderId,requestKey:crypto.randomUUID(),revision:data.revision,rows:data.rows,actualMaterials:data.actualMaterials,notes:data.notes,reason:'Production sheet date'};
+    const iso=day=>day.toISOString().slice(0,10),yesterday=new Date(f.body.date+'T12:00:00Z');
+    yesterday.setUTCDate(yesterday.getUTCDate()-1);
+    const productionDate=iso(yesterday);yesterday.setUTCDate(yesterday.getUTCDate()+30);
+    for(const invalid of ['2030-02-31','2999-01-01','']){
+      assert.equal((await f.invoke({...correction,productionDate:invalid})).status,400);
+    }
+    const journals=await f.s.JournalEntry.list(),moves=await f.s.StockMovement.list();
+    const result=await f.invoke({...correction,productionDate});assert.equal(result.status,200,JSON.stringify(result.data));
+    assert.equal((await f.invoke({...correction,productionDate})).data.reused,true);
+    assert.deepEqual(await f.s.JournalEntry.list(),journals);assert.deepEqual(await f.s.StockMovement.list(),moves);
+    for(const order of build.orders){
+      const updated=await f.s.ProductionOrder.get(order.id);
+      assert.equal(updated.production_date,productionDate);assert.equal(updated.expiry_date,iso(yesterday));
+      const [lot]=await f.s.StockBalance.filter({production_order_id:order.id});
+      assert.equal(lot.expiry_date,updated.expiry_date);assert.equal(lot.quantity,50);assert.equal(lot.qc_status,'approved');
+    }
+    const [audit]=await f.s.AuditLog.filter({action:'correct_assembly_build'});
+    assert.equal(audit.assembly_build_correction_before.production_date,f.body.date);
+    assert.equal(audit.assembly_build_correction_after.production_date,productionDate);
+  }finally{delete globalThis.__assemblyDatabase;await f.db.close();}
+});
+
 test('the printed number is required and can be corrected across outputs after stock has moved', async () => {
   const f=await fixture();
   try {
@@ -610,22 +642,36 @@ test('audited inventory and accounting reconcile across purchasing, physical cou
     }
     assert.equal(catalogue.products.some(row => row.id === 'nature'), false);
 
-    const purchase = async (item, warehouseId, quantity, unit_price) => {
+    const receiver={id:'accountant-login',role:'user',full_name:'Receiving accountant'};
+    const receivingEmployee=await s.Employee.create({id:'accountant',user_id:receiver.id,role:'warehouse_manager',job_title:'Accountant',full_name:receiver.full_name,status:'active'});
+    const accountant={...production,user:receiver,employee:decorateEmployee(receiver,receivingEmployee,production.roleCatalogue),role:'warehouse_manager'};
+    const purchase = async (item, warehouseId, quantity, unit_price, ordered=quantity) => {
       const { order } = await invoke({
         action: 'saveSupplierOrder', requestKey: crypto.randomUUID(), status: 'confirmed',
         order: { supplier_id: 'vendor', warehouse_id: warehouseId, order_date: date, payment_terms: 'credit',
-          lines: [{ product_id: item.id, quantity, unit_price, tax_rate: 0 }] },
+          lines: [{ product_id: item.id, quantity:ordered, unit_price, tax_rate: 0 }] },
       });
       const [line] = await s.PurchaseOrderLine.filter({ po_id: order.id });
       assert.equal(line.product_id, item.id);
+      state.context=accountant;
+      assert.ok((await invoke({action:'purchasesWorkspace',section:'receiving'})).orders.some(po=>po.id===order.id));
       const receive = { action: 'receiveSupplierOrder', requestKey: crypto.randomUUID(), orderId: order.id, date, warehouseId,
-        lines: [{ po_line_id: line.id, quantity, lot_number: item.sku + '-LOT' }] };
-      const { receipt, bill } = await invoke(receive);
+        lines: [{ po_line_id: line.id, quantity, expected_remaining:ordered, lot_number: item.sku + '-LOT' }] };
+      if(quantity!==ordered){
+        assert.match((await f.invoke(receive)).data.error,/Explain the difference/);
+        receive.memo='Two bags remained with the supplier.';
+      }
+      const { receipt } = await invoke(receive);
+      const [bill]=await s.Bill.filter({po_id:order.id});
       assert.equal(bill.balance, quantity * unit_price);
       assert.equal((await invoke(receive)).reused, true);
+      const details=await invoke({action:'purchasesWorkspace',orderId:order.id});
+      assert.deepEqual([details.orderLines[0].quantity,details.orderLines[0].received_quantity],[ordered,quantity]);
+      assert.equal(details.receipts[0].receipt_memo,receive.memo||'');
+      state.context=admin;
       assert.equal((await s.GoodsReceiptLine.filter({ receipt_id: receipt.id }))[0].product_id, item.id);
     };
-    await purchase(milk, 'materials', 58, 1000);
+    await purchase(milk, 'materials', 58, 1000, 60);
     await purchase(cups, 'packaging', 103, 20);
     const count = async (item, warehouseId, quantity, variance, value) => {
       const ws = await invoke({ action: 'warehouseAdjustmentWorkspace', productId: item.id, warehouseId });

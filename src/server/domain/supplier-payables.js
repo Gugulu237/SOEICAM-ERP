@@ -2,6 +2,14 @@ import {readRecords} from './commercial-workspace.js';
 import {checkedJournalLines,journalCents,journalDate,journalPayload} from './journal-validation.js';
 
 const active=account=>account&&account.is_active!==false&&account.is_posting!==false&&(!account.currency||account.currency==='XAF')&&!account.is_treasury;
+// Advances stay within the PO. A bill may include documented units delivered above the order.
+export async function purchaseSettlementLimit(stores,po,billId){
+  const ordered=journalCents(po.total);
+  if(!billId||!po.supplier_has_overdelivery)return ordered/100;
+  const receipts=await readRecords(stores.GoodsReceipt,{po_id:po.id,supplier_id:po.supplier_id,status:'confirmed'});
+  return Math.max(ordered,receipts.reduce((total,r)=>total+journalCents(r.total),0))/100;
+}
+
 const payable=account=>active(account)&&account.account_type==='liability'&&account.normal_balance==='credit';
 const fail=()=>Error('Reconcile the original supplier journal and account before making this payment.');
 
