@@ -4,7 +4,7 @@ import { readRecords } from './commercial-workspace.js';
 const round = value => Math.round(value * 1000) / 1000;
 const finished = product => ['assembly', 'finished_product'].includes(product.inventory_type);
 const pick = (row, keys) => Object.fromEntries(keys.map(key => [key, row[key]]));
-const productFields = ['id', 'name', 'inventory_type', 'unit_of_measure', 'storage_unit', 'size', 'image_url', 'is_active'];
+const productFields = ['id', 'name', 'inventory_type', 'unit_of_measure', 'storage_unit', 'size', 'flavor', 'image_url', 'is_active'];
 const fingerprint = value => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 32);
 const observedTypes = ['daily_sales', 'delivery_shelf_check', 'retail_sale'];
 const latestFirst = (a, b) => b.visit_date.localeCompare(a.visit_date) || Number(b.report_sequence||0)-Number(a.report_sequence||0) || (b.recorded_at || '').localeCompare(a.recorded_at || '') || (b.id || '').localeCompare(a.id || '');
@@ -47,7 +47,7 @@ async function byIds(entity, key, ids) {
 // Only actual supplied quantities establish outlet stock. Batch numbers come
 // from the delivery's lot issues, never the current warehouse balance or an
 // ordered quantity. Unknown historical batches stay explicitly unknown.
-export function outletStockSnapshot(location, date, { orders = [], orderLines = [], fieldSales = [], fieldLines = [], movements = [], products = [], reports = [], expiredReturns = [] }, {expiryHistory = false} = {}) {
+export function outletStockSnapshot(location, date, { orders = [], orderLines = [], fieldSales = [], fieldLines = [], movements = [], products = [], reports = [], expiredReturns = [] }, {expiryHistory = false, deliveriesOnly = false, excludeDailyId, reportPrices = false} = {}) {
   const atOutlet = row => (row.customer_id === location.customer_id && (row.location_id === location.id || location.customer_reporting_point && !row.location_id)) || Boolean(location.customer_reporting_point && location.reporting_parent_id && row.customer_id === location.reporting_parent_id && row.location_id === location.customer_id);
   const deliveredOrders = orders.filter(row => atOutlet(row) && ['delivered', 'partially_delivered', 'invoiced'].includes(row.status));
   const postedSales = fieldSales.filter(row => atOutlet(row) && row.status === 'approved_posted' && row.transaction_date <= date);
@@ -117,7 +117,15 @@ export function outletStockSnapshot(location, date, { orders = [], orderLines = 
   movements.filter(row => documents.some(document => document.id === row.document_id && (!row.document_type || row.document_type === document.type)) && row.status === 'approved' && ['customer_return', 'field_delivery_return'].includes(row.movement_type) && !row.source_warehouse_id)
     .forEach(row => add(row.product_id, -Math.abs(Number(row.quantity)), row.movement_date, undefined,
       {source_id:row.document_id, source_type:documents.find(d=>d.id===row.document_id)?.type, lot_number:row.lot_number || '', reference:row.id}));
-  const observations = reports.filter(row => row.location_id === location.id && observedTypes.includes(row.report_type) && row.visit_date <= date).sort(latestFirst);
+  // Drafts are personal work. A pending correction retains its last submitted
+  // physical count until the reporter supplies another complete closing count.
+  const effective=reports.flatMap(row=>{
+    if(row.report_type!=='daily_sales')return [row];
+    if(excludeDailyId && row.id===excludeDailyId)return [];
+    if(row.status==='draft' || row.status==='returned')return row.stock_observation?[{...row,...row.stock_observation}]:[];
+    return [row];
+  });
+  const observations = effective.filter(row => row.location_id === location.id && observedTypes.includes(row.report_type) && row.visit_date <= date).sort(latestFirst);
   const daily = observations.filter(row => row.report_type === 'daily_sales');
   const deliveries = [...groups.values()].map(group => {
     group.lines.sort((a, b) => [a.product_id, a.lot_number, a.expiry_date].join(':').localeCompare([b.product_id, b.lot_number, b.expiry_date].join(':')));
@@ -125,21 +133,33 @@ export function outletStockSnapshot(location, date, { orders = [], orderLines = 
     const checked = observations.find(row => row.report_type === 'delivery_shelf_check' && row.delivery_key === key);
     return { ...group, key, shelf_check_id: checked?.id || '', shelf_checked_at: checked?.recorded_at || '', shelf_checked_by: checked?.employee_name || '' };
   }).sort((a, b) => b.date.localeCompare(a.date) || b.recorded_at.localeCompare(a.recorded_at) || a.key.localeCompare(b.key));
+  if (deliveriesOnly) return { deliveries };
   const ids = [...new Set(events.filter(row => row.quantity > 0).map(row => row.id))];
   return { report_sequence: observations.reduce((max,row)=>Math.max(max,Number(row.report_sequence)||0),0), daily_report_submitted: daily.some(row => row.visit_date === date), deliveries,
     ...(expiryHistory ? {physical_returns:physicalReturns, observations:observations.map(r=>({date:r.visit_date, product_ids:(r.lines || []).map(l=>l.product_id)}))} : {}),
     snapshot_key: fingerprint([events, observations.map(row => [row.id, row.recorded_at, row.lines])]), products: ids.map(id => {
       const product = supported.get(id), relevant = events.filter(row => row.id === id), supplied = round(relevant.reduce((n, row) => n + row.quantity, 0));
       const previous = observations.find(row => row.visit_date < date && row.lines?.some(line => line.product_id === id));
-      const priorLine = previous?.lines.find(line => line.product_id === id);
-      const latest = observations.find(row => row.lines?.some(line => line.product_id === id)), latestLine = latest?.lines.find(line => line.product_id === id);
-      const counted=observations.find(row=>row.report_type!=='retail_sale'&&row.lines?.some(line=>line.product_id===id)),countedLine=counted?.lines.find(line=>line.product_id===id);
-      const carried = priorLine ? Math.min(Number(priorLine.quantity), Number(priorLine.expected_closing ?? priorLine.quantity)) : 0;
-      const opening = round(priorLine ? carried + supplied - Number(priorLine.cumulative_supplied) : supplied);
+      // Retail updates record movements, not physical counts. Reapply their
+      // quantities to the latest physical anchor if an earlier close changes.
+      const readings=observations.map(row=>({row,line:row.lines?.find(line=>line.product_id===id)})).filter(r=>r.line);
+      const latest=readings[0]?.row;
+      const countedReading=readings.find(({row})=>row.report_type!=='retail_sale');
+      const counted=countedReading?.row,countedLine=countedReading?.line;
+      function remaining(rows,carry){
+        let sold=0;
+        for(const {row,line} of rows){
+          if(row.report_type==='retail_sale'){sold+=Number(line.sold_quantity||0);continue;}
+          const count=carry?Math.min(Number(line.quantity),Number(line.expected_closing??line.quantity)):Number(line.quantity);
+          return round(count+supplied-Number(line.cumulative_supplied)-sold);
+        }
+        return round(supplied-sold);
+      }
+      const opening=remaining(readings.filter(({row})=>row.visit_date<date),true);
       if (!Number.isFinite(opening) || opening < 0) throw new Error('Outlet stock history needs management review before a new daily report can be submitted.');
-      const displayed = latestLine ? round(Number(latestLine.quantity) + supplied - Number(latestLine.cumulative_supplied)) : opening;
+      const displayed=remaining(readings,false);
       const latestDaily = daily.find(row => row.lines?.some(line => line.product_id === id))?.lines.find(line => line.product_id === id);
-      return { ...pick(product, productFields), cumulative_supplied: supplied, supplied_quantity: round(relevant.filter(row => row.quantity > 0).reduce((n, row) => n + row.quantity, 0)),
+      return { ...pick(product, productFields), ...(reportPrices&&{erp_price:Number(product.selling_price)>0?Number(product.selling_price):null}), cumulative_supplied: supplied, supplied_quantity: round(relevant.filter(row => row.quantity > 0).reduce((n, row) => n + row.quantity, 0)),
         ...(expiryHistory ? {expiry_quantity_ceiling:expiryQuantityCeiling(observations,id,supplied,displayed)} : {}),
         today_sold_quantity: round(daily.find(row => row.visit_date === date)?.lines?.find(line => line.product_id === id)?.sold_quantity ?? observations.filter(row => row.report_type === 'retail_sale' && row.visit_date === date).reduce((sum,row) => sum + Number(row.lines?.find(line => line.product_id === id)?.sold_quantity || 0),0)), last_report_type: latest?.report_type || '',
         opening_quantity: opening, display_quantity: Math.max(0, displayed), last_count_quantity: countedLine?.quantity ?? null, last_count_at: counted?.recorded_at || counted?.visit_date || null,

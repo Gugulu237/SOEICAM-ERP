@@ -36,8 +36,8 @@ test('a shelf check updates the informational count without resetting total dail
   const after = stock({ reports: [report] });
   assert.equal(after.products[0].display_quantity, 17); assert.equal(after.products[0].opening_quantity, 20, 'daily sold is still the whole day, including before this count');
   assert.equal(after.deliveries[0].shelf_check_id, 'check');
-  const daily = validateOutletDailyReport({ requestKey: crypto.randomUUID(), lines: [{ product_id: product.id, sold_quantity: 5, damaged_quantity: 0, quantity: 15 }], notes: '' }, location, staff, after);
-  assert.equal(daily.lines[0].expected_closing, 15); assert.equal(daily.sales_total, null);
+  const daily = validateOutletDailyReport({ requestKey: crypto.randomUUID(), lines: [{ product_id: product.id, sold_quantity: 5, damaged_quantity: 0, quantity: 15, observed_price: 500 }], notes: '' }, location, staff, after);
+  assert.equal(daily.lines[0].expected_closing, 15); assert.equal(daily.sales_total, 2500);
   const next = { ...sale, id: 'supply-2', sale_number: 'FS-2' }, nextMovement = { ...movement, id: 'movement-c', document_id: next.id, quantity: 5, lot_number: 'LOT-C' };
   const restocked = stock({ reports: [report, { ...daily, id: 'daily', location_id: location.id, visit_date: date, recorded_at: date + 'T18:00:00Z' }], fieldSales: [sale, next], movements: [...input.movements, nextMovement] });
   assert.equal(restocked.products[0].display_quantity, 20); assert.equal(restocked.daily_report_submitted, true);

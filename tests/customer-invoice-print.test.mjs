@@ -23,7 +23,7 @@ const fixturePlugin = {
       'server-only': '',
     };
     b.onResolve({filter:/^(?:@\/server\/auth|\.\/(?:auth|entities|db|files)\.js|server-only)$/}, args => {
-      if (args.path.startsWith('./') && !args.importer.includes('/src/server/')) return;
+      if (args.path.startsWith('./') && !args.importer.replaceAll('\\','/').includes('/src/server/')) return;
       const name = args.path.split('/').at(-1).replace(/\.js$/,'');
       return {path:name, namespace:'customer-invoice-fixture'};
     });

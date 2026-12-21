@@ -84,8 +84,8 @@ test('Hotesse tasks keep stock separate from reporting and preserve the selected
  const f=setup('hotesse',props);try{
   const home=f.draw();assert.match(home,/Point of sale tasks/);assert.match(home,/Finished products at this outlet/);assert.ok(home.indexOf('Finished products at this outlet')<home.indexOf('Point of sale tasks'));
   f.state.buttons.find(b=>b['aria-label']==='Shelf stock').onClick();f.draw();assert.ok(!f.state.buttons.some(b=>(b['aria-label']||'').startsWith('Report units sold:')));assert.equal(f.state.report,undefined);
-  f.state.buttons.find(b=>b['data-page-back']!==undefined).onClick();f.draw();f.state.buttons.find(b=>b['aria-label']==='Daily report').onClick();f.draw();f.state.buttons.find(b=>b.label==='Record closing report').onClick();f.draw();assert.equal(f.state.report.location.id,'point');assert.equal(f.state.report.snapshotKey,'snapshot');
-  f.draw({...props,preview:true,activeTab:'today'});assert.equal(f.state.report,undefined);assert.ok(!f.state.buttons.some(b=>b.label==='Record closing report'));
+  f.state.buttons.find(b=>b['data-page-back']!==undefined).onClick();f.draw();f.state.buttons.find(b=>b['aria-label']==='Daily report').onClick();f.draw();f.state.buttons.find(b=>b.label==='Record today’s sales').onClick();f.draw();assert.equal(f.state.report.location.id,'point');assert.deepEqual(f.state.report.locations.map(row=>row.id),['point']);
+  f.draw({...props,preview:true,activeTab:'today'});assert.equal(f.state.report,undefined);assert.ok(!f.state.buttons.some(b=>b.label==='Record today’s sales'));
  }finally{f.close();}
 });
 

@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {fieldEarnings,employeeEarningsForPeriod} from '../src/server/domain/field-earnings.js';
+import {fieldCompensation,hotesseEarnings} from '../src/lib/field-compensation.js';
 import {fixture,date} from './helpers/cashier.mjs';
 import {payrollAction,payrollWorkspace} from '../src/server/domain/payroll-workspace.js';
 import {canOpenFieldPath} from '../src/lib/permissions.js';
@@ -45,4 +47,79 @@ test('employee changes made while a payslip is open cannot be acknowledged using
 test('Payroll lives in Employee Dashboard and Cashier access remains limited to that section',()=>{
  const path='/team-workspaces?section=payroll';assert.equal(moduleForPath(path),'payroll');assert.equal(canOpenFieldPath('cashier',path),true);assert.equal(canOpenFieldPath('cashier','/team-workspaces?section=people'),false);assert.equal(canOpenFieldPath('cashier','/team-workspaces?section=roles'),false);assert.equal(canOpenFieldPath('commercial',path),false);
  assert.equal(APP_MODULES.some(module=>module.key==='payroll'),false);assert.ok(modulesForRole('cashier',['cashier','payroll']).some(module=>module.key==='team_workspaces'&&module.path===path));assert.ok(modulesForRole('admin',null).some(module=>module.key==='team_workspaces'));
+});
+
+const closing=(overrides={})=>({
+ id:'close-1',report_type:'daily_sales',employee_id:'host',visit_date:date,status:'reviewed',reviewed_by:'manager',reviewed_at:date+'T18:00:00Z',
+ lines:[{product_id:'yogurt',sold_quantity:8,observed_price:250,sales_value:2000}],sales_total:2000,...overrides,
+});
+test('field pay defaults respect configured contracts, rates and custom field role templates',()=>{
+ assert.equal(fieldCompensation({role:'driver'}),null);
+ assert.deepEqual(fieldCompensation({role:'salesperson',base_salary:0}),{base_salary:75000,commission_rate_percent:5,basis:'acquired_revenue'});
+ assert.deepEqual(fieldCompensation({role:'weekend_host',access_template:'hotesse'}),{base_salary:30000,commission_rate_percent:5,basis:'confirmed_reports'});
+ assert.deepEqual(fieldCompensation({role:'hotesse',base_salary:41000,commission_rate_percent:0}),{base_salary:41000,commission_rate_percent:0,basis:'confirmed_reports'});
+});
+test('only reconciled priced daily closings pay a hôtesse, legacy closings credit the reporting employee, and allocations cannot be duplicated',()=>{
+ const host={id:'host',role:'hotesse'},legacy=closing(),split=closing({id:'split',employee_id:'coworker',
+   commission_allocations:[{employee_id:'host',sales_total:750},{employee_id:'coworker',sales_total:1250}]}),
+   invalidAllocation=closing({id:'invalid-split',commission_allocations:[{employee_id:'host',sales_total:2000},{employee_id:'host',sales_total:0}]}),
+   unpriced=closing({id:'unpriced',lines:[{sold_quantity:8,observed_price:null,sales_value:2000}]}),
+   pending=closing({id:'pending',status:'submitted'}),retail=closing({id:'retail',report_type:'retail_sale'}),
+   unconfirmed=closing({id:'no-reviewer',reviewed_by:''}),inconsistent=closing({id:'inconsistent',sales_total:2500});
+ assert.deepEqual(hotesseEarnings(host,[legacy,legacy,split,inconsistent,invalidAllocation,unpriced,pending,retail,unconfirmed]),
+   {...fieldCompensation(host),eligible_sales:2750,commission:137.5,count:2,estimated_total:30137.5,pending_sales:2000,pending_count:1});
+});
+test('confirmed daily sales refresh open payslips exactly once, protect reviewed overrides, and never rewrite posted payroll',async()=>{
+ const {entities:s}=await fixture();
+ await s.Employee.update('cashier',{role:'hotesse',base_salary:0});
+ const call=body=>payrollAction(s,gm,body),run=await call({action:'create',requestKey:crypto.randomUUID(),year:Number(date.slice(0,4)),month:Number(date.slice(5,7))});
+ const line=(await s.PayrollLine.filter({payroll_id:run.id}))[0];
+ const revision=async()=>(await s.PayrollRun.get(run.id)).payroll_revision;
+ const sync=async()=>call({action:'syncEmployees',runId:run.id,revision:await revision()});
+ const review=async variable_pay=>call({action:'reviewLine',runId:run.id,lineId:line.id,revision:await revision(),changes:{
+   base_salary:30000,allowances:0,variable_pay,unpaid_time_amount:0,other_deductions:0,statutory_deductions:0,statutory_reviewed:true,
+   adjustment_reason:'Confirmed monthly pay with sales sheet',adjustment_reference:'DEC-PAYROLL',
+ }});
+ const report=await s.OutletVisit.create(closing({employee_id:'cashier',status:'submitted'}));
+ assert.equal(line.gross_pay,30000);assert.equal((await sync()).reused,true);
+ await s.OutletVisit.update(report.id,{status:'reviewed'});
+ await assert.rejects(review(0),{status:409});
+ await sync();const earned=await s.PayrollLine.get(line.id);
+ assert.equal(earned.sales_earnings.commission,100);assert.equal(earned.variable_pay,100);assert.equal(earned.requested_gross_pay,30100);
+ assert.equal((await sync()).reused,true);await review(150);
+ await s.OutletVisit.create(closing({employee_id:'cashier'}));
+ await assert.rejects(call({action:'approve',runId:run.id,revision:await revision()}),{status:409});
+ await sync();const refreshed=await s.PayrollLine.get(line.id);
+ assert.equal(refreshed.sales_earnings.commission,200);assert.equal(refreshed.requested_gross_pay,30200);
+ assert.equal(refreshed.gross_pay,30150);assert.equal(refreshed.variable_pay,150);assert.equal(refreshed.payroll_reviewed_by,'');
+ await s.PayrollRun.update(run.id,{status:'posted'});
+ await s.OutletVisit.create(closing({employee_id:'cashier'}));const posted=await payrollWorkspace(s,gm,run.id);
+ assert.equal(posted.lines[0].sales_earnings.commission,200);assert.equal(posted.lines[0].employee_data_changed,false);
+ assert.deepEqual(await s.PayrollLine.get(line.id),refreshed);
+});
+
+test('existing confirmed closing keeps original retail employees shares on both their personal dashboards and payroll without modifying the source',async()=>{
+ const {entities:s}=await fixture(),one={id:'host',role:'hotesse'},two={id:'afternoon',role:'hotesse'},period={from:date,to:date};
+ const confirmed=await s.OutletVisit.create(closing({location_id:'branch',employee_id:two.id}));
+ await s.OutletVisit.create({report_type:'retail_sale',location_id:'branch',visit_date:date,employee_id:one.id,lines:[{product_id:'yogurt',sold_quantity:3}]});
+ for(const staff of [[one],[two],[one,two]]){
+   const pay=await fieldEarnings(s,staff,period);
+   for(const employee of staff)assert.equal(pay.get(employee.id).eligible_sales,employee.id===one.id?750:1250);
+ }
+ assert.deepEqual(await s.OutletVisit.get(confirmed.id),confirmed);
+});
+
+test('employees viewing a finalized month see their own booked gross and source shares, and old payslips never borrow current rates or sales',async()=>{
+ const {entities:s}=await fixture(),employee={id:'cashier',role:'hotesse'},period={from:date.slice(0,8)+'01',to:date};
+ const run=await s.PayrollRun.create({period_name:date.slice(0,7),status:'posted'});
+ const source={employee_id:'cashier',source_key:'OutletVisit:abc',document_id:'abc',reference:'abc',date,type:'daily_report',eligible_amount:200000,document_amount:520000,confirmed_by:'private-reviewer',revision:3};
+ const historical=await s.PayrollLine.create({payroll_id:run.id,employee_id:employee.id,base_salary:30000,gross_pay:40000,variable_pay:10000,
+   sales_earnings:{basis:'confirmed_reports',commission_rate_percent:5,eligible_sales:200000,commission:10000,count:1,sources:[source]}});
+ await s.PayrollLine.create({payroll_id:run.id,employee_id:'someone-else',gross_pay:31000,sales_earnings:{sources:[{source_key:'foreign-source'}]}});
+ const final=await employeeEarningsForPeriod(s,{...employee,base_salary:52000,commission_rate_percent:9},period);
+ assert.deepEqual([final.finalized,final.finalized_gross,final.eligible_sales,final.commission,final.commission_rate_percent],[true,40000,200000,10000,5]);
+ assert.deepEqual(final.sources.map(s=>s.document_id),['abc']);assert.equal(final.sources[0].confirmed_by,undefined);assert.equal(final.sources[0].document_amount,undefined);
+ await s.PayrollLine.update(historical.id,{sales_earnings:null});
+ const legacy=await employeeEarningsForPeriod(s,employee,period);
+ assert.deepEqual([legacy.finalized_gross,legacy.commission_rate_percent,legacy.eligible_sales,legacy.commission,legacy.sources],[40000,null,null,null,null]);
 });

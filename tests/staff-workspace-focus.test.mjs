@@ -23,14 +23,14 @@ test('Commercial performance and rewards appear only in their dedicated task vie
 });
 test('Hotesse starts at the assigned outlet task grid and opens performance separately', async () => {
   const render = await commercialUI(), runtime = hookRuntime(); globalThis.__commercialUI = runtime;
-  const data = { employee: { bonus_plan: 'Performance review at month end.' }, date: '2026-10-21', locations: [{ id: 'point', customer_name: 'Partner shop', name: 'Main' }],
+  const data = { employee: { bonus_plan: 'Performance review at month end.' }, date: '2026-10-21', earnings:{base_salary:30000,eligible_sales:3500,commission_rate_percent:5,commission:175}, locations: [{ id: 'point', customer_name: 'Partner shop', name: 'Main' }],
     outletProducts: { point: [{ id: 'product', name: 'YOLA', opening_quantity: 12 }] }, reports: [{ id: 'report', report_type: 'daily_sales', location_id: 'point', visit_date: '2026-10-20', status: 'reviewed', lines: [{ product_id: 'product', product_name: 'YOLA', unit: 'ea', sold_quantity: 7 }] }] };
   try {
     runtime.beforeRender(); let html = render({ data }, 'hotesse');
     assert.match(html, /Partner shop/); assert.match(html, /aria-label="Daily report"/); assert.doesNotMatch(html, /Record daily report|Estimated rewards|Reports reviewed|Your shelves, your daily report/);
     runtime.buttons.find(row => row.label === 'Performance & rewards').onClick(); runtime.beforeRender(); html = render({ data }, 'hotesse');
-    assert.match(html, /Reports reviewed/); assert.match(html, /7 ea/); assert.match(html, /Estimated rewards/); assert.match(html, /has not been configured/);
-    assert.match(html, /Performance review at month end/); assert.doesNotMatch(html, /Record daily report|XAF/);
+    assert.match(html, /Reports reviewed/); assert.match(html, /7 ea/); assert.match(html, /Confirmed reported sales/); assert.match(html, /Sales bonus \(5%\)/); assert.match(html, /175/);
+    assert.match(html, /Performance review at month end/); assert.doesNotMatch(html, /Record daily report/);
   } finally { runtime.cleanup(); delete globalThis.__commercialUI; }
 });
 test('Hotesse performance excludes shelf checks and other months, and keeps product units separate', () => {

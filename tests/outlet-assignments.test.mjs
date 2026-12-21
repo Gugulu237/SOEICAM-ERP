@@ -24,17 +24,18 @@ test('administrator roster starts with registered customers, including customers
 });
 
 test('assignment checks the registered parent and active Hotesse role, preserves the outlet, and permits administrators to remove access', async () => {
-  let parent = customer;
-  const writes = [];
+  let parent = customer, current = {...outlet};
+  const writes = [], audits=[];
   const entities = {
+    AuditLog:{get:async id=>audits.find(row=>row.id===id),create:async row=>{audits.push(row);return row;}},
     Customer: { get: async () => parent },
-    CustomerLocation: { get: async () => outlet, update: async (id, values) => { writes.push({ id, values }); return { ...outlet, ...values }; } },
+    CustomerLocation: { get: async () => current, update: async (id, values) => { writes.push({ id, values }); current={...current,...values}; return current; } },
     Employee: { filter: async query => {
       assert.equal(query.role, 'hotesse'); assert.equal(query.status, 'active');
       return query.id.$in.every(id => id === hotesse.id) ? [hotesse] : [];
     } },
   };
-  const args = { action: 'assignHotesse', customerId: customer.id, locationId: outlet.id, employeeIds: [hotesse.id] };
+  const args = { action:'assignHotesse', customerId:customer.id, locationId:outlet.id, employeeIds:[hotesse.id], expectedEmployeeIds:[], requestKey:crypto.randomUUID() };
   const api = client(entities);
   await assert.rejects(outletAction(api, manager, { ...args, customerId: 'other-customer' }), /another customer/);
   await assert.rejects(outletAction(api, manager, { ...args, employeeIds: ['driver-or-inactive'] }), /active Hotesse/);
@@ -50,9 +51,16 @@ test('assignment checks the registered parent and active Hotesse role, preserves
   assert.deepEqual(assigned.location.assigned_hotesse_ids, [hotesse.id]);
   assert.equal(writes[0].values.hotesse_assignment_by, manager.id);
   assert.equal(writes[0].values.customer_name, customer.business_name);
-  await outletAction(api, manager, { ...args, employeeIds: [] });
+  assert.equal((await outletAction(api,manager,args)).reused,true);
+  await assert.rejects(outletAction(api,manager,{...args,employeeIds:[]}),/different details/);
+  await assert.rejects(outletAction(api,manager,{...args,employeeIds:[],requestKey:crypto.randomUUID()}),/changed/);
+  await outletAction(api,manager,{...args,employeeIds:[],expectedEmployeeIds:[hotesse.id],requestKey:crypto.randomUUID()});
+  assert.deepEqual((await outletAction(api,manager,args)).location.assigned_hotesse_ids,[]);
+  assert.deepEqual(audits[1].previous_employee_ids,[hotesse.id]);
+  assert.equal(audits.length,2);
   assert.deepEqual(writes[1].values.assigned_hotesse_ids, []);
   assert.equal(writes[1].values.customer_id, undefined, 'the registered parent cannot be replaced');
+  assert.equal(audits[0].user_id,manager.id);assert.deepEqual(audits[0].assigned_employee_ids,[hotesse.id]);
 });
 
 test('point-of-sale creation is tied to a registered customer, whitelists fields and reuses the same request without resetting later assignments', async () => {

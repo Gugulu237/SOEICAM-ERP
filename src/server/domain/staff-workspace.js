@@ -89,7 +89,7 @@ export async function managerData(svc, date) {
     readRecords(svc.entities.Payment, { status: { $in: ['pending_approval', 'approved'] } }),
     readRecords(svc.entities.PayrollRun, { status: 'calculated' }),
     readRecords(svc.entities.Customer, { acquisition_verified: 'pending', acquired_by_id: { $ne: '' } }),
-    readRecords(svc.entities.OutletVisit, { status: 'submitted' }),
+    readRecords(svc.entities.OutletVisit, { status: 'submitted',report_type:'daily_sales' }),
     readRecords(svc.entities.FieldSale, { status: 'approved_posted', transaction_date: { $gte: since, $lte: date } }),
   ]);
   const queue = (key, title, count, path) => ({ key, title, count, path });

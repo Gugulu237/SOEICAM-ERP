@@ -13,6 +13,7 @@ export default function SalesReports(){
  if(loading)return <p role="status">{ui('Loading sales reports...')}</p>;
  if(role==='admin'&&params.get('section')==='commercial')return <Navigate to="/team-workspaces?section=reports&role=commercial" replace/>;
  if(allowedModules&&!allowedModules.includes('sales_reports'))return <p role="alert">{ui('Sales reporting is not enabled for your role.')}</p>;
+ const report=params.get('report')==='customers'?'customers':'summary';
  const initialPeriod=accountingPeriodRange({mode:'custom',from:params.get('from'),to:params.get('to')},{maxDate:businessDate()});
- return <div className="min-w-0 space-y-4"><PageHeader title={ui('Sales reports')} subtitle={<HelpNotice title={ui('Sales reports')}><p>{ui('Review posted company sales and export reports. This workspace does not create sales or approve transactions.')}</p></HelpNotice>}/><CompanySalesRegister key={initialPeriod?initialPeriod.from+'/'+initialPeriod.to:'default'} readOnly reportPage initialPeriod={initialPeriod}/></div>;
+ return <div className="min-w-0 space-y-4"><PageHeader title={ui('Sales reports')} subtitle={<HelpNotice title={ui('Sales reports')}><p>{ui('Review posted company sales and export reports. This workspace does not create sales or approve transactions.')}</p></HelpNotice>}/><CompanySalesRegister key={report+'/'+(initialPeriod?initialPeriod.from+'/'+initialPeriod.to:'default')} readOnly reportPage initialReport={report} initialPeriod={initialPeriod}/></div>;
 }

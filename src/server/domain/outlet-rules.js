@@ -1,5 +1,12 @@
 export const AVAILABILITY = { available: 'Available', low_stock: 'Low stock', out_of_stock: 'Out of stock', not_stocked: 'Not carried here' };
 export const OUTLET_ISSUES = { none: 'No concern', expiry: 'Expiry concern', damaged: 'Damaged packaging', pricing: 'Price discrepancy', cold_chain: 'Refrigeration concern' };
+// Older staff could submit quantities without prices, even on rows with sales.
+export function needsLegacySalesConfirmation(report) {
+  return report.report_type==='daily_sales' && report.status==='reviewed'
+    && !Object.hasOwn(report,'commission_allocations') && report.lines?.length>0
+    && (report.sales_total==null || report.lines.some(line=>line.sales_value==null || (Number(line.sold_quantity)>0 && !(Number(line.observed_price)>0))));
+}
+
 export function validateOutletDailyReport(body, location, employee, stock) {
   if (!location || location.is_active === false || !location.assigned_hotesse_ids?.includes(employee?.id)) throw new Error('This active outlet is not assigned to you');
   if (!/^[a-f0-9-]{36}$/i.test(body.requestKey || '')) throw new Error('Invalid report reference');
@@ -20,13 +27,14 @@ export function validateOutletDailyReport(body, location, employee, stock) {
     if (sold + damaged > product.opening_quantity + 0.0005) throw new Error('Sold and damaged quantities exceed the available outlet stock for ' + product.name);
     const expected = Math.round((product.opening_quantity - sold - damaged) * 1000) / 1000;
     const price = line.observed_price === '' || line.observed_price == null ? null : numeric(line.observed_price, 'selling price');
+    if (sold > 0 && !(price > 0)) throw new Error('Enter the retail price for every product sold.');
     if (!Number.isSafeInteger(Math.round(sold * (price || 0) * 100))) throw new Error('The reported sales amount is too large');
     if (!Object.hasOwn(OUTLET_ISSUES, line.issue || 'none')) throw new Error('Choose a valid stock concern');
     return { product_id: product.id, product_name: product.name, image_url: product.image_url || '', unit: product.unit_of_measure || product.storage_unit || 'units',
       opening_quantity: product.opening_quantity, cumulative_supplied: product.cumulative_supplied,
       sold_quantity: sold, damaged_quantity: damaged, quantity: closing, expected_closing: expected,
       variance: Math.round((closing - expected) * 1000) / 1000,
-      observed_price: price, sales_value: sold > 0 && price == null ? null : Math.round(sold * (price || 0) * 100) / 100,
+      observed_price: price, sales_value: Math.round(sold * (price || 0) * 100) / 100,
       availability: closing === 0 ? 'out_of_stock' : 'available', issue: line.issue || 'none' };
   });
   const notes = String(body.notes || '').trim().slice(0, 2000);
@@ -34,9 +42,11 @@ export function validateOutletDailyReport(body, location, employee, stock) {
   const fileUris = body.fileUris || [];
   if (!Array.isArray(fileUris) || fileUris.length > 5 || fileUris.some(uri => typeof uri !== 'string' || !uri.startsWith('private/') || uri.length > 2000)) throw new Error('Attach up to five valid private photos');
   if (body.snapshotKey && body.snapshotKey !== stock.snapshot_key) throw new Error('New deliveries or shelf counts arrived while this report was open. Close it, refresh the outlet and review your quantities.');
+  const salesCents=lines.reduce((sum,line)=>sum+Math.round(line.sales_value*100),0);
+  if(!Number.isSafeInteger(salesCents))throw new Error('The reported sales amount is too large');
   return { report_type: 'daily_sales', lines, notes, proof_file_uris: fileUris, informational_only: true,
     marketing_feedback: String(body.marketingFeedback || '').trim().slice(0, 2000),
-    sales_total: lines.some(line => line.sales_value == null) ? null : Math.round(lines.reduce((sum, line) => sum + line.sales_value, 0) * 100) / 100,
+    sales_total: salesCents / 100,
     has_concerns: lines.some(line => line.variance !== 0 || line.damaged_quantity > 0 || line.issue !== 'none' || line.quantity === 0) };
 }
 export function validateDeliveryShelfCheck(body, location, employee, stock) {

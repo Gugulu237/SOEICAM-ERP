@@ -1,3 +1,4 @@
+import {customerAcquisitionOwner} from '../../lib/customer-acquisition.js';
 import { createHash } from 'node:crypto';
 import { requireStaff, audit } from './field-ops.js';
 import { readRecords } from './commercial-workspace.js';
@@ -5,8 +6,9 @@ import { normalizedPhone } from './commercial-rules.js';
 import { prepareDeliveryDefinition } from './customer-delivery.js';
 import { effectiveRole, principalRole } from './roles.js';
 import { businessDate } from '../../lib/business-date.js';
+import {recordBusinessDate} from '../../lib/accounting-period.js';
 
-export const CUSTOMER_REGISTRATION_ACTIONS = ['customerAcquisitionOptions', 'registerManagedCustomer', 'assignCustomerAcquisition'];
+export const CUSTOMER_REGISTRATION_ACTIONS = ['customerAcquisitionOptions', 'registerManagedCustomer', 'assignCustomerAcquisition', 'reviewCustomerAcquisition'];
 const textLimits = { business_name: 200, phone: 40, contact_person: 200, whatsapp: 40, email: 200, category: 40,
   financial_centralization_mode: 40, parent_id: 100, address: 500, town: 200, neighbourhood: 200, notes: 2000,
   delivery_zone_id: 100, delivery_days: 100, delivery_instructions: 2000, gps_captured_at: 100 };
@@ -20,6 +22,52 @@ const assignmentPolicy='reviewed-customer-acquisition-v1';
 const identity=row=>Object.fromEntries(['registered_by_id','registered_employee_id','registered_by_name','registered_at'].map(key=>[key,row[key]??'']));
 const assignmentView=row=>Object.fromEntries(['id','business_name','acquired_by_id','acquired_by_name','registered_by_id','registered_employee_id'].map(key=>[key,row[key]??'']));
 
+async function reviewAcquisition(client,user,actor,body){
+  if(principalRole(user,actor.employee)!=='admin')throw Object.assign(Error('Only the General Manager can review customer acquisition.'),{status:403});
+  const keys=['action','customerId','employeeId','expectedOwnerId','expectedReviewId','effectiveDate','reason','requestKey'];
+  if(Object.keys(body).some(key=>!keys.includes(key))||keys.some(key=>typeof body[key]!=='string')||
+    !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(body.requestKey)||!body.customerId||
+    [body.customerId,body.employeeId,body.expectedOwnerId,body.expectedReviewId].some(value=>value.length>200)||
+    body.reason.trim().length<3||body.reason.trim().length>1000||!body.effectiveDate||recordBusinessDate(body.effectiveDate)!==body.effectiveDate||
+    body.effectiveDate>businessDate())throw Error('Choose a valid acquisition review date and enter the reason or supporting reference.');
+  const s=client.asServiceRole.entities,customer=await s.Customer.get(body.customerId);
+  if(!customer||customer.customer_removed_at||customer.is_active===false)throw Error('Choose an active customer.');
+  const id='CAA-'+fingerprint([user.id,body.requestKey]),prior=await s.AuditLog.get(id),hash=fingerprint(body);
+  if(prior){
+    const review=prior.customer_acquisition_review;
+    if(prior.action!=='review_customer_acquisition'||prior.audit_source!=='server_verified'||prior.user_id!==user.id||
+      prior.entity_id!==customer.id||!review||prior.customer_acquisition_checksum!==fingerprint(review)||
+      review.payload_hash!==hash||!customer.customer_acquisition_reviews?.some(item=>fingerprint(item)===fingerprint(review)))throw Error('This review reference was already used for different details.');
+    return {review,reused:true};
+  }
+  const previous=customerAcquisitionOwner(customer),history=customer.customer_acquisition_reviews||[];
+  if(previous!==body.expectedOwnerId||(customer.customer_acquisition_assignment_id||'')!==body.expectedReviewId)throw Error('The acquisition assignment changed. Refresh before reviewing it.');
+  if(history.length&&body.effectiveDate<history.at(-1).effective_date)throw Error('Choose a date on or after the latest acquisition review.');
+  const employee=body.employeeId?await s.Employee.get(body.employeeId):null;
+  if(body.employeeId&&(!employee||employee.status!=='active'||employee.employee_removed_at))throw Error('Choose an active employee for this customer acquisition.');
+  let finalizedPeriods=[];
+  if(previous!==body.employeeId){
+    const finalized=await readRecords(s.PayrollRun,{status:'posted',period_name:{$gte:body.effectiveDate.slice(0,7),$lte:businessDate().slice(0,7)}});
+    if(finalized.length){
+      const affected=await readRecords(s.PayrollLine,{payroll_id:{$in:finalized.map(run=>run.id)},employee_id:{$in:[previous,body.employeeId].filter(Boolean)}});
+      const affectedRuns=new Set(affected.map(line=>line.payroll_id));
+      finalizedPeriods=finalized.filter(run=>affectedRuns.has(run.id)).map(run=>({run_id:run.id,period:run.period_name,journal_id:run.journal_id||''}));
+    }
+  }
+  const now=new Date().toISOString();
+  const review={id,payload_hash:hash,customer_id:customer.id,previous_employee_id:previous,previous_employee_name:customer.acquired_by_name||'',
+    previous_source:customer.acquisition_source||'',previous_assigned_at:customer.customer_acquisition_assigned_at||'',
+    employee_id:body.employeeId,employee_name:employee?.full_name||'',effective_date:body.effectiveDate,reason:body.reason.trim(),reviewed_by:user.id,
+    reviewed_by_name:user.full_name||user.email||'',reviewed_at:now,changes_owner:previous!==body.employeeId,finalized_periods:finalizedPeriods};
+  await s.Customer.update(customer.id,{...(review.changes_owner?{acquired_by_id:review.employee_id,acquired_by_name:review.employee_name,acquisition_source:'management_review'}:{}),
+    customer_acquisition_assignment_id:id,customer_acquisition_reviews:[...history,review],
+    customer_acquisition_employee_ids:[...new Set([...(customer.customer_acquisition_employee_ids||[]),previous,review.employee_id].filter(Boolean))]});
+  await s.AuditLog.create({id,user_id:user.id,user_name:review.reviewed_by_name,action:'review_customer_acquisition',module:'customers',entity_type:'Customer',
+    entity_id:customer.id,audit_source:'server_verified',reason:review.reason,description:'Reviewed Acquired by for '+customer.business_name,
+    customer_acquisition_review:review,customer_acquisition_checksum:fingerprint(review)});
+  return {review,reused:false};
+}
+
 async function assignAcquisition(client,user,actor,body){
  if(principalRole(user,actor.employee)!=='admin')throw Object.assign(Error('Only the General Manager can assign an unlinked customer acquisition.'),{status:403});
  if(Object.keys(body).some(key=>!['action','requestKey','customerId','employeeId','reason'].includes(key))||typeof body.requestKey!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(body.requestKey)||!['customerId','employeeId'].every(key=>typeof body[key]==='string'&&body[key].trim()&&body[key].length<=200)||typeof body.reason!=='string'||body.reason.trim().length<3||body.reason.trim().length>1000)throw Error('Choose an unlinked customer, an active employee and a reason of 3 to 1000 characters.');
@@ -28,7 +76,8 @@ async function assignAcquisition(client,user,actor,body){
   if(prior.id!==id||prior.action!=='assign_customer_acquisition'||prior.module!=='customers'||prior.entity_type!=='Customer'||prior.entity_id!==body.customerId||prior.user_id!==user.id||prior.audit_source!=='server_verified'||!proof||proof.id!==id||proof.policy!==assignmentPolicy||proof.payload_hash!==hash||prior.customer_acquisition_assignment_checksum!==fingerprint(proof)||!customer||customer.acquired_by_id!==body.employeeId||customer.customer_acquisition_assignment_id!==id||customer.customer_acquisition_assignment_policy!==assignmentPolicy||fingerprint(identity(customer))!==fingerprint(proof.registration_identity))throw Error('This customer assignment reference was already used or its evidence changed. Refresh the report.');
   return {customer:assignmentView(customer),reused:true};
  }
- if(!customer||customer.customer_removed_at||customer.is_active===false||customer.acquired_by_id||customer.registered_employee_id)throw Error('This customer is already linked or is no longer active. Refresh the unlinked customers.');
+ if(customer?.customer_acquisition_reviews?.length)throw Error('Use the acquisition review to change a previously reviewed customer.');
+ if(!customer||customer.customer_removed_at||customer.is_active===false||customerAcquisitionOwner(customer))throw Error('This customer is already linked or is no longer active. Refresh the unlinked customers.');
  const employee=await s.Employee.get(body.employeeId);
  if(!employee||employee.status!=='active'||employee.employee_removed_at)throw Error('Choose an active employee for this customer acquisition.');
  const now=new Date().toISOString();let acquisitionDate='';
@@ -74,6 +123,7 @@ export async function customerRegistrationAction(client, user, body) {
   client.auth.assertModule?.('customers');
   const svc = client.asServiceRole, stores = svc.entities;
   if(body.action==='assignCustomerAcquisition')return assignAcquisition(client,user,actor,body);
+  if(body.action==='reviewCustomerAcquisition')return reviewAcquisition(client,user,actor,body);
   if (body.action === 'customerAcquisitionOptions') {
     const staff = await readRecords(stores.Employee, { status: 'active' });
     return { employees: staff.filter(eligible).map(row => ({ id: row.id, full_name: row.full_name }))

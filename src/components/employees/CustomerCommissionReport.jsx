@@ -6,6 +6,9 @@ import {invokeFieldOps, errorMessage} from '@/lib/field-ops';
 import {useCurrentUser} from '@/hooks/useCurrentUser';
 import {formatAccountingXAF} from '@/lib/formatters';
 import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
+import {accountingPeriodRange} from '@/lib/accounting-period';
+import AcquisitionReview from './AcquisitionReview';
+import CommissionSourceDocument from './CommissionSourceDocument';
 import DataTable from '@/components/shared/DataTable';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
@@ -15,15 +18,16 @@ const money = value => knownAmount(value) ? formatAccountingXAF(value) : ui('Not
 const rate = value => knownAmount(value) ? String(value) + '%' : ui('Not configured');
 const sum = (rows, key) => Math.round(rows.reduce((total, row) => total + (knownAmount(row[key]) ? row[key] : 0), 0) * 100) / 100;
 
-export default function CustomerCommissionReport({selectedAgentId = '', embedded = false}) {
+export default function CustomerCommissionReport({selectedAgentId = '', embedded = false, initialMonth=''}) {
   useLocaleRender();
   const {user, employee, principalRole, loading:authLoading, error:authError} = useCurrentUser();
   const today = businessDate();
-  const [{from,to}, setPeriod] = useState(() => ({from:today.slice(0,8)+'01',to:today}));
+  const [{from,to}, setPeriod] = useState(() => accountingPeriodRange({mode:'month',month:initialMonth},{maxDate:today}) || ({from:today.slice(0,8)+'01',to:today}));
   const [validPeriod, setValidPeriod] = useState(true);
   const [selection, setSelection] = useState(null), [reload, setReload] = useState(0);
   const [result, setResult] = useState(null), [access, setAccess] = useState(null);
   const [loading, setLoading] = useState(true), [error, setError] = useState('');
+  const [source,setSource]=useState(null);
   const [customerId, setCustomerId] = useState('');
   const [acquisitionDraft, setAcquisitionDraft] = useState(null), [assigning, setAssigning] = useState(false);
   const [assignmentFailure, setAssignmentFailure] = useState(null), [assignmentNotice, setAssignmentNotice] = useState(null);
@@ -112,6 +116,7 @@ export default function CustomerCommissionReport({selectedAgentId = '', embedded
         {assignmentError && <p role="alert" className="text-sm text-red-700">{uiMessage(assignmentError)}</p>}
         <Button disabled={assigning || !unresolvedAssignment && !validAssignment} onClick={assignCustomer}>{ui(assigning ? 'Saving customer assignment...' : unresolvedAssignment ? 'Retry customer assignment' : 'Link customer to employee')}</Button>
       </section>}
+      {canAssign&&data.acquisition_review_customers?.length>0&&<AcquisitionReview key={principal} customers={data.acquisition_review_customers} employees={assignmentAgents} onSaved={()=>{setAssignmentNotice({principal,message:'Acquisition review saved.'});setReload(value=>value+1);}}/>}
       {!agents.length && <p className="rounded-xl border p-5 text-sm text-slate-500">{ui('No commission records for this selection.')}</p>}
       {agents.map(agent => <article key={agent.id} className="min-w-0 rounded-xl border bg-white p-4">
         <h3 className="font-semibold">{agent.full_name}</h3>
@@ -122,8 +127,9 @@ export default function CustomerCommissionReport({selectedAgentId = '', embedded
       </article>)}
       <h3 className="text-sm font-semibold">{ui('Sales through linked customers')}</h3>
       <DataTable stateKey={'customer-commissions:' + queryKey} data={customerRows} searchFields={['business_name', 'agent_name']} onRowClick={customer => setCustomerId(customer.id)} columns={[
-        {key:'business_name', label:ui('Customer'), render:(value, customer) => <span>{value}{customer.historical_only && <span className="mt-1 block text-xs text-slate-500">{ui('Historical customer ownership')}</span>}</span>},
+        {key:'business_name', label:ui('Customer'), render:(value, customer) => <span>{value}{customer.parent_name&&<span className="block text-xs text-slate-500">{customer.parent_name}</span>}{customer.historical_only && <span className="mt-1 block text-xs text-slate-500">{ui('Historical customer ownership')}</span>}</span>},
         ...(canViewAll ? [{key:'agent_name', label:ui('Acquisition agent')}] : []),
+        {key:'branches',label:ui('Branches covered'),render:branches=>branches?.map(branch=>branch.name).join(', ')||'—'},
         {key:'registered_date', label:ui('Registered date')},
         {key:'sales_count', label:ui('Sales')},
         {key:'net_sales', label:ui('Net sales'), render:money},
@@ -131,9 +137,10 @@ export default function CustomerCommissionReport({selectedAgentId = '', embedded
       ]} emptyMessage={ui('No linked customers for this selection.')} />
       {selectedCustomer && <section className="min-w-0 space-y-3 rounded-xl border bg-slate-50 p-4" aria-label={ui('Customer commission sales')}>
         <div className="flex items-center justify-between gap-3"><h3 className="min-w-0 break-words font-semibold">{selectedCustomer.business_name}</h3><Button variant="outline" onClick={() => setCustomerId('')}>{ui('Close details')}</Button></div>
-        <DataTable stateKey={'customer-commission-sales:' + queryKey + ':' + customerId} data={(data.sales || []).filter(sale => sale.customer_id === selectedCustomer.id && sale.agent_id === selectedCustomer.agent_id)} columns={[
-          {key:'date', label:ui('Date')}, {key:'id', label:ui('Reference'), render:(value, sale) => sale.document_number || sale.reference || sale.number || value}, {key:'salesperson_name', label:ui('Person making the sale')}, {key:'net', label:ui('Net sales'), render:money}, {key:'total', label:ui('With tax'), render:money}, {key:'is_reversal', label:ui('Type'), render:value => ui(value ? 'Reversal' : 'Sale')},
+        <DataTable stateKey={'customer-commission-sales:' + queryKey + ':' + customerId} data={(data.sales || []).filter(sale => sale.customer_id === selectedCustomer.id && sale.agent_id === selectedCustomer.agent_id)} onRowClick={sale=>setSource({key:queryKey,customerId,id:sale.id})} columns={[
+          {key:'date', label:ui('Date')}, {key:'id', label:ui('Reference'), render:(value,sale)=><button type="button" className="min-h-11 text-left font-semibold text-primary underline" onClick={e=>{e.stopPropagation();setSource({key:queryKey,customerId,id:sale.id});}}>{sale.adjustment_reference||sale.document_number||sale.reference||sale.number||value}</button>}, {key:'location_name',label:ui('Branch')},{key:'salesperson_name', label:ui('Person making the sale')}, {key:'net', label:ui('Net sales'), render:money}, {key:'total', label:ui('With tax'), render:money}, {key:'is_reversal', label:ui('Type'), render:value => ui(value ? 'Reversal' : 'Sale')},
         ]} emptyMessage={ui('No posted sales for this customer in the selected period.')} />
+        {source?.key===queryKey&&source.customerId===customerId&&<CommissionSourceDocument key={source.id} sourceEntryId={source.id} from={from} to={to} commercialId={filter} onClose={()=>setSource(null)}/>}
       </section>}
     </>}
   </section>;

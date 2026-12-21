@@ -6,12 +6,12 @@ import CustomerQuickList from './CustomerQuickList';
 import useHeadquartersDeliveryBalances from './useHeadquartersDeliveryBalances';
 
 // Only records already visible to this user are used to build the hierarchy.
-export function customerGroups(customers,matchingIds) {
+export function customerGroups(customers,matchingIds,strictMatches=false) {
   const byId=new Map(customers.map(c=>[c.id,c])),matches=new Set(matchingIds||customers.map(c=>c.id)),children=new Map();
   const rootFor=c=>{const p=byId.get(c.parent_id);return p&&p.id!==c.id&&!p.parent_id?p:c;};
   const visible=new Set();
   for(const c of customers){if(!matches.has(c.id))continue;visible.add(rootFor(c).id);}
-  for(const c of customers){const root=rootFor(c);if(root.id!==c.id&&(matches.has(c.id)||matches.has(root.id))){if(!children.has(root.id))children.set(root.id,[]);children.get(root.id).push(c);}}
+  for(const c of customers){const root=rootFor(c);if(root.id!==c.id&&(matches.has(c.id)||!strictMatches&&matches.has(root.id))){if(!children.has(root.id))children.set(root.id,[]);children.get(root.id).push(c);}}
   const order=(a,b)=>String(a.business_name||'').localeCompare(String(b.business_name||''));
   const roots=customers.filter(c=>rootFor(c).id===c.id&&visible.has(c.id)).sort(order);
   for(const rows of children.values())rows.sort(order);
@@ -29,9 +29,9 @@ function BranchList({headquarters,branches,...props}) {
   </>;
 }
 
-export default function CustomerGroupedList({customers,matchingIds,search='',showBilling=false,...props}) {
-  const {roots,children}=customerGroups(customers,matchingIds);
-  const firstMatch=search?roots.find(c=>!matchingIds?.includes(c.id)&&children.get(c.id)?.length)?.id:'';
+export default function CustomerGroupedList({customers,matchingIds,search='',showBilling=false,strictMatches=false,...props}) {
+  const {roots,children}=customerGroups(customers,matchingIds,strictMatches);
+  const firstMatch=(search||strictMatches)?roots.find(c=>!matchingIds?.includes(c.id)&&children.get(c.id)?.length)?.id:'';
   const groupBranches = new Map();
   if(showBilling)for(const branch of customers){
     if(!branch.parent_id)continue;

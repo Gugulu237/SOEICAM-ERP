@@ -1,3 +1,5 @@
+import {fieldCompensation,percentageCents} from '../../lib/field-compensation.js';
+import {customerAcquisitionOwner as owner,commissionSaleOwner} from '../../lib/customer-acquisition.js';
 import {businessDate} from '../../lib/business-date.js';
 import {accountingPeriodRange} from '../../lib/accounting-period.js';
 import {canViewAllCommercialReports} from '../../lib/operations-access.js';
@@ -13,7 +15,6 @@ const invoiceStatuses=['posted','partially_paid','paid','overdue','credited'];
 const denied=()=>Object.assign(Error('You may view only your own customer commissions.'),{status:403});
 const inPeriod=(date,from,to)=>date>=from&&date<=to;
 const text=value=>typeof value==='string'&&Boolean(value.trim());
-const owner=row=>row.acquired_by_id||row.registered_employee_id||'';
 const sum=(a,b)=>{const n=a+b;if(!Number.isSafeInteger(n))throw Error('Commission totals exceed the supported precision.');return n;};
 const money=value=>{if(value==null)throw Error('A sale amount is missing.');return journalCents(value);};
 const date=value=>{journalDate(value);return value;};
@@ -79,18 +80,18 @@ export function verifiedCommissionSales({invoices=[],fieldSales=[],journals=[],j
    if(vatJournals.length>1)throw Error('Unverified invoice VAT correction.');
    const [vatJournal]=vatJournals;
    const vatCorrection=type==='Invoice'?verifyInvoiceVatCorrection({invoice:row,originalJournal:header,originalLines,journal:vatJournal,lines:lines.get(vatJournal?.id)||[],accounts:accountMap}):null;
+   const effectiveNet=vatCorrection?money(vatCorrection.marker.subtotal):net;
    const reversal=row.sale_reversal;
    if(reversal){
     const correction=headers.get(reversal.journal_id),reversalDate=date(reversal.date),reversalLines=lines.get(reversal.journal_id)||[];
-    const reversedRevenue=vatCorrection?money(vatCorrection.marker.subtotal):net;
-    if(!text(reversal.journal_id)||header.reversed_by_journal!==reversal.journal_id||reversalDate<originalDate||row.sale_reversal_date!==reversalDate||money(reversal.total)!==total||sum(money(reversal.customer_credit),money(reversal.unpaid_cancelled))!==total||!correction||correction.status!=='posted'||correction.source_module!=='sales'||correction.source_document_type!=='SaleReversal'||correction.source_document_id!==header.id||correction.reversal_of!==header.id||correction.reversed_by_journal||correction.entry_date!==reversalDate||checkedRevenue(correction,reversalLines,accountMap)!==-reversedRevenue||type==='Invoice'&&row.status!=='credited')throw Error('Unverified sale reversal.');
+    if(!text(reversal.journal_id)||header.reversed_by_journal!==reversal.journal_id||reversalDate<originalDate||row.sale_reversal_date!==reversalDate||money(reversal.total)!==total||sum(money(reversal.customer_credit),money(reversal.unpaid_cancelled))!==total||!correction||correction.status!=='posted'||correction.source_module!=='sales'||correction.source_document_type!=='SaleReversal'||correction.source_document_id!==header.id||correction.reversal_of!==header.id||correction.reversed_by_journal||correction.entry_date!==reversalDate||checkedRevenue(correction,reversalLines,accountMap)!==-effectiveNet||type==='Invoice'&&row.status!=='credited')throw Error('Unverified sale reversal.');
     if(reversal.vat_correction_journal_id!==vatCorrection?.journal.id||vatCorrection&&!vatReversalMatches(vatCorrection,originalLines,reversalLines,accountMap))throw Error('Unverified invoice VAT reversal.');
    }else if(header.status!=='posted'||header.reversed_by_journal||row.sale_reversal_date||type==='Invoice'&&row.status==='credited')throw Error('Missing sale reversal evidence.');
    const frozenOwner=Object.hasOwn(row,'sales_supply_acquisition_agent_id');
    if(frozenOwner&&typeof row.sales_supply_acquisition_agent_id!=='string')throw Error('Invalid customer acquisition snapshot.');
-   const base={document_id:row.id,document_number:row.invoice_number||row.sale_number||row.id,source:type,source_label:kind,customer_id:row.customer_id,customer_name:row.customer_name||'',salesperson_id:row[sellerKey]||'',salesperson_name:row[nameKey]||'',...(frozenOwner?{acquisition_agent_id:row.sales_supply_acquisition_agent_id}:{}),registration_user_id:row.sales_supply_registration_user_id||''};
-   if(inPeriod(originalDate,from,to))sales.push({...base,id:type+':'+row.id,date:originalDate,net:net/100,total:total/100,is_reversal:false});
-   if(reversal&&inPeriod(reversal.date,from,to))sales.push({...base,id:'reversal:'+type+':'+row.id,date:reversal.date,net:-net/100,total:-total/100,is_reversal:true});
+   const base={location_id:row.location_id||'',location_name:row.location_name||'',acquisition_customer_id:row.sales_supply_acquisition_customer_id||'',receipt_reference:row.receipt_reference||'',original_total:total/100,original_net:effectiveNet/100,original_date:originalDate,original_journal_id:header.id,vat_journal_id:vatCorrection?.journal.id||'',document_id:row.id,document_number:row.invoice_number||row.sale_number||row.id,source:type,source_label:kind,customer_id:row.customer_id,customer_name:row.customer_name||'',salesperson_id:row[sellerKey]||'',salesperson_name:row[nameKey]||'',...(frozenOwner?{acquisition_agent_id:row.sales_supply_acquisition_agent_id}:{}),registration_user_id:row.sales_supply_registration_user_id||''};
+   if(inPeriod(originalDate,from,to))sales.push({...base,id:type+':'+row.id,date:originalDate,journal_id:header.id,journal_reference:header.journal_number||header.id,net:effectiveNet/100,total:total/100,is_reversal:false});
+   if(reversal&&inPeriod(reversal.date,from,to))sales.push({...base,id:'reversal:'+type+':'+row.id,date:reversal.date,journal_id:reversal.journal_id,journal_reference:headers.get(reversal.journal_id)?.journal_number||reversal.journal_id,net:-effectiveNet/100,total:-total/100,is_reversal:true,adjustment_reference:reversal.journal_number||reversal.journal_id,adjustment_reason:reversal.reason||''});
   }catch{unverified++;}
  }
  return {sales:sales.sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id)),unverified_sales:unverified};
@@ -106,34 +107,36 @@ function rateValue(value,max){
  if(typeof value!=='number'||!Number.isFinite(value)||value<0||value>max)return {value:null,error:true};
  return {value};
 }
-// Multiply integer cents by the exact decimal form of the configured rate.
-function percentage(cents,rate){
- const raw=String(rate),[coefficient,exponentText='0']=raw.toLowerCase().split('e'),exponent=Number(exponentText),[whole,fraction='']=coefficient.split('.');
- let numerator=BigInt(whole+fraction),denominator=100n,power=fraction.length-exponent;
- if(power>=0)denominator*=10n**BigInt(power);else numerator*=10n**BigInt(-power);
- const sign=cents<0?-1n:1n,value=BigInt(Math.abs(cents))*numerator;
- return Number(sign*((value+denominator/2n)/denominator));
+function saleAttribution(sale,customers){
+ const billed=customers.get(sale.customer_id),point=customers.get(sale.location_id);
+ if(!billed)return {customer:null,sale};
+ if(!point||point.parent_id!==billed.id)return {customer:billed,sale};
+ const branchSale={...sale,billing_customer_id:billed.id,billing_customer_name:billed.business_name||'',customer_id:point.id,customer_name:point.business_name||''};
+ // Older parent-billed orders froze the parent owner, even for a branch
+ // registered independently. Only a branch snapshot establishes its owner.
+ if(sale.acquisition_customer_id!==point.id)delete branchSale.acquisition_agent_id;
+ return {customer:point,sale:branchSale};
 }
 
 export function customerCommissionModel({employees=[],customers=[],sales=[],month,from,to,as_of}){
  const employeeMap=new Map(employees.map(e=>[e.id,e])),sourceCustomers=new Map(customers.map(c=>[c.id,c])),customerMap=new Map(),summary=new Map();
- const customerView=(customer,agentId,historical=false)=>{const agent=employeeMap.get(agentId),registered=registeredDate(customer),registeredInPeriod=!historical&&Boolean(registered&&inPeriod(registered,from,to));return {id:customer.id,report_key:customer.id+':'+agentId,business_name:customer.business_name||'',parent_id:customer.parent_id||'',agent_id:agentId,agent_name:agent.full_name||customer.acquired_by_name||'',registered_date:registered,registered_in_period:registeredInPeriod,...(month?{registered_this_month:registeredInPeriod}:{}),verified:customer.acquisition_verified==='verified_unique',eligible_for_commission:!['duplicate','rejected'].includes(customer.acquisition_verified),historical_only:historical,net_sales:0,total_sales:0,sales_count:0};};
+ const customerView=(customer,agentId,historical=false)=>{const agent=employeeMap.get(agentId),registered=registeredDate(customer),registeredInPeriod=!historical&&Boolean(registered&&inPeriod(registered,from,to));return {id:customer.id,report_key:customer.id+':'+agentId,business_name:customer.business_name||'',parent_id:customer.parent_id||'',parent_name:customer.parent_name||sourceCustomers.get(customer.parent_id)?.business_name||'',agent_id:agentId,agent_name:agent.full_name||customer.acquired_by_name||'',registered_date:registered,registered_in_period:registeredInPeriod,...(month?{registered_this_month:registeredInPeriod}:{}),verified:customer.acquisition_verified==='verified_unique',eligible_for_commission:!['duplicate','rejected'].includes(customer.acquisition_verified),historical_only:historical,net_sales:0,total_sales:0,sales_count:0};};
  for(const customer of customers){const agentId=owner(customer);if(!agentId||!employeeMap.has(agentId))continue;
   const view=customerView(customer,agentId);customerMap.set(view.report_key,view);
  }
- for(const employee of employees){const rate=rateValue(employee.commission_rate_percent,100),bonus=rateValue(employee.new_customer_bonus,1e9),invalid=rate.error||bonus.error;let bonusCents=0;
+ for(const employee of employees){const plan=fieldCompensation(employee),rate=rateValue(plan?.basis==='acquired_revenue'?plan.commission_rate_percent:employee.commission_rate_percent,100),bonus=rateValue(employee.new_customer_bonus,1e9),invalid=rate.error||bonus.error;let bonusCents=0;
   try{if(bonus.value!==null)bonusCents=journalCents(bonus.value);}catch{bonus.error=true;}
   summary.set(employee.id,{id:employee.id,full_name:employee.full_name||'',registered_customers:0,total_customers:0,verified_new_customers:0,net_sales:0,total_sales:0,eligible_net_sales:0,sales_count:0,commission_rate_percent:rate.value,new_customer_bonus:bonus.value,configured:!invalid&&!bonus.error&&(rate.value!==null||bonus.value!==null),configuration_error:invalid||bonus.error?'Review the employee commission rate and customer bonus before calculating commissions.':'',_bonus_cents:bonusCents});
  }
  for(const customer of customerMap.values()){const row=summary.get(customer.agent_id);row.total_customers++;if(customer.registered_in_period)row.registered_customers++;if(customer.registered_in_period&&customer.verified&&customer.eligible_for_commission)row.verified_new_customers++;}
  const attributed=[];
- for(const sale of sales){const sourceCustomer=sourceCustomers.get(sale.customer_id);if(!sourceCustomer)continue;const agentId=Object.hasOwn(sale,'acquisition_agent_id')?sale.acquisition_agent_id:owner(sourceCustomer);if(!agentId||!employeeMap.has(agentId))continue;const key=sourceCustomer.id+':'+agentId;let customer=customerMap.get(key);if(!customer){customer=customerView(sourceCustomer,agentId,true);customerMap.set(key,customer);}const row=summary.get(agentId),net=Math.round(sale.net*100),total=Math.round(sale.total*100);if(!Number.isSafeInteger(net)||!Number.isSafeInteger(total))throw Error('Commission totals exceed the supported precision.');
+ for(const candidate of sales){const {customer:sourceCustomer,sale}=saleAttribution(candidate,sourceCustomers);if(!sourceCustomer)continue;const agentId=commissionSaleOwner(sale,sourceCustomer);if(!agentId||!employeeMap.has(agentId))continue;const key=sourceCustomer.id+':'+agentId;let customer=customerMap.get(key);if(!customer){customer=customerView(sourceCustomer,agentId,true);customerMap.set(key,customer);}const row=summary.get(agentId),net=Math.round(sale.net*100),total=Math.round(sale.total*100);if(!Number.isSafeInteger(net)||!Number.isSafeInteger(total))throw Error('Commission totals exceed the supported precision.');
   for(const target of [row,customer]){target.net_sales=sum(Math.round(target.net_sales*100),net)/100;target.total_sales=sum(Math.round(target.total_sales*100),total)/100;if(!sale.is_reversal)target.sales_count++;}
   if(customer.eligible_for_commission)row.eligible_net_sales=sum(Math.round(row.eligible_net_sales*100),net)/100;
-  attributed.push({...sale,agent_id:customer.agent_id,agent_name:customer.agent_name});
+  attributed.push({...sale,eligible_for_commission:customer.eligible_for_commission,agent_id:customer.agent_id,agent_name:customer.agent_name});
  }
  for(const row of summary.values()){
-  row.commission_estimate=row.configured&&row.commission_rate_percent!==null?percentage(Math.round(row.eligible_net_sales*100),row.commission_rate_percent)/100:null;
+  row.commission_estimate=row.configured&&row.commission_rate_percent!==null?percentageCents(Math.round(row.eligible_net_sales*100),row.commission_rate_percent)/100:null;
   row.customer_bonus_estimate=row.configured&&row.new_customer_bonus!==null?sum(0,row._bonus_cents*row.verified_new_customers)/100:null;
   row.estimated_total=row.configured?sum(Math.round((row.commission_estimate||0)*100),Math.round((row.customer_bonus_estimate||0)*100))/100:null;delete row._bonus_cents;
  }
@@ -153,28 +156,73 @@ async function reportModuleAccess(client,role,canViewAll,ownReport){
  return canViewAll&&await permitted(globalModule);
 }
 
-export async function customerCommissionAction(client,user,body={}){
- const {employee}=await requireStaff(client,user,ROLE_KEYS,'customer commission reports'),role=principalRole(user,employee),canViewAll=canViewAllCommercialReports(role,employee);
- if(!user?.id||role!=='admin'&&(!employee||employee.status!=='active'||employee.user_id&&employee.user_id!==user.id))throw denied();
- if(body.action!=='customerCommissions'||Object.keys(body).some(key=>!['action','month','commercialId','from','to'].includes(key)))throw Error('Choose a valid customer commission report.');
- const requested=body.commercialId??'';if(typeof requested!=='string'||requested.length>200)throw denied();
- if(!canViewAll&&requested&&requested!==employee.id)throw denied();
- const canViewAllReport=await reportModuleAccess(client,role,canViewAll,!canViewAll||Boolean(employee?.id&&requested===employee.id));
- const period=commissionPeriod(body),selected=canViewAll?requested:employee.id,s=client.asServiceRole.entities;
- const employees=selected?await byIds(s.Employee,'id',[selected]):await readRecords(s.Employee),customers=selected?await readRecords(s.Customer,{$or:[{acquired_by_id:selected},{registered_employee_id:selected}]}):await readRecords(s.Customer);
- if(selected&&!employees.some(e=>e.id===selected))throw Error('Choose an existing employee for the commission report.');
- // An explicitly attributed acquirer takes precedence over a registrar snapshot.
- const owned=customers.filter(customer=>!selected||owner(customer)===selected),customerIds=owned.map(c=>c.id),dateFilter=key=>({$or:[{[key]:{$gte:period.from,$lte:period.to}},{sale_reversal_date:{$gte:period.from,$lte:period.to}}]});
- const invoiceFilter={status:{$in:invoiceStatuses},...dateFilter('invoice_date')},fieldFilter={status:'approved_posted',...dateFilter('transaction_date')};
- const [customerInvoices,customerFields,frozenInvoices,frozenFields]=await Promise.all([byIds(s.Invoice,'customer_id',customerIds,invoiceFilter),byIds(s.FieldSale,'customer_id',customerIds,fieldFilter),selected?readRecords(s.Invoice,{...invoiceFilter,sales_supply_acquisition_agent_id:selected}):[],selected?readRecords(s.FieldSale,{...fieldFilter,sales_supply_acquisition_agent_id:selected}):[]]);
- const belongs=row=>!selected||!Object.hasOwn(row,'sales_supply_acquisition_agent_id')||row.sales_supply_acquisition_agent_id===selected;
- const invoices=[...new Map([...customerInvoices,...frozenInvoices].filter(belongs).map(row=>[row.id,row])).values()],fields=[...new Map([...customerFields,...frozenFields].filter(belongs).map(row=>[row.id,row])).values()];
- const extraCustomers=await byIds(s.Customer,'id',[...invoices,...fields].map(row=>row.customer_id).filter(id=>!owned.some(c=>c.id===id))),reportCustomers=[...new Map([...owned,...extraCustomers].map(row=>[row.id,row])).values()];
+export async function employeeCommissionReport(s,employees,period,selected=''){
+ const customers=selected?await readRecords(s.Customer,{$or:[{acquired_by_id:selected},{registered_employee_id:selected},{customer_acquisition_employee_ids:{$in:[selected]}}]}):await readRecords(s.Customer);
+ const owned=customers.filter(customer=>!selected||owner(customer)===selected||customer.customer_acquisition_employee_ids?.includes(selected));
+ const ids=owned.map(customer=>customer.id),branchIds=owned.filter(customer=>customer.parent_id).map(customer=>customer.id);
+ const dateFilter=key=>({$or:[{[key]:{$gte:period.from,$lte:period.to}},{sale_reversal_date:{$gte:period.from,$lte:period.to}}]});
+ async function candidates(store,filter){
+   const groups=await Promise.all([byIds(store,'customer_id',ids,filter),byIds(store,'location_id',branchIds,filter),
+     selected?readRecords(store,{...filter,sales_supply_acquisition_agent_id:selected}):[]]);
+   return [...new Map(groups.flat().map(row=>[row.id,row])).values()];
+ }
+ const [allInvoices,allFields]=await Promise.all([candidates(s.Invoice,{status:{$in:invoiceStatuses},...dateFilter('invoice_date')}),
+   candidates(s.FieldSale,{status:'approved_posted',...dateFilter('transaction_date')})]);
+ const customerMap=new Map(owned.map(row=>[row.id,row]));
+ const extraIds=[...allInvoices,...allFields].flatMap(row=>[row.customer_id,row.location_id]).filter(id=>id&&!customerMap.has(id));
+ for(const customer of await byIds(s.Customer,'id',extraIds))customerMap.set(customer.id,customer);
+ const reportCustomers=[...customerMap.values()];
+ const belongs=row=>{
+   if(!selected)return true;
+   const {customer,sale}=saleAttribution({customer_id:row.customer_id,location_id:row.location_id,acquisition_customer_id:row.sales_supply_acquisition_customer_id,
+     date:row.invoice_date||row.transaction_date,...(Object.hasOwn(row,'sales_supply_acquisition_agent_id')?{acquisition_agent_id:row.sales_supply_acquisition_agent_id}:{})},customerMap);
+   return customer&&commissionSaleOwner(sale,customer)===selected;
+ };
+ const invoices=allInvoices.filter(belongs),fields=allFields.filter(belongs);
  const journalIds=[...invoices,...fields].flatMap(row=>[row.journal_id,row.sale_reversal?.journal_id]),invoiceIds=invoices.filter(i=>!fieldSource(i)).map(i=>i.id);
  const [byReference,invoiceHeaders,fieldHeaders,vatHeaders,accounts]=await Promise.all([byIds(s.JournalEntry,'id',journalIds),byIds(s.JournalEntry,'source_document_id',invoiceIds,{source_document_type:'Invoice'}),byIds(s.JournalEntry,'source_document_id',fields.map(f=>f.id),{source_document_type:'FieldSale'}),byIds(s.JournalEntry,'source_document_id',invoiceIds,{source_document_type:INVOICE_VAT_CORRECTION_TYPE}),readRecords(s.Account)]);
  const journals=[...new Map([...byReference,...invoiceHeaders,...fieldHeaders,...vatHeaders].map(row=>[row.id,row])).values()],journalLines=await byIds(s.JournalLine,'journal_id',journals.map(j=>j.id)),verified=verifiedCommissionSales({invoices,fieldSales:fields,journals,journalLines,accounts,...period});
  const result=customerCommissionModel({employees,customers:reportCustomers,sales:verified.sales,...period});
+ return {result,reportCustomers,unverified_sales:verified.unverified_sales};
+}
+
+export async function customerCommissionAction(client,user,body={}){
+ const {employee}=await requireStaff(client,user,ROLE_KEYS,'customer commission reports'),role=principalRole(user,employee),canViewAll=canViewAllCommercialReports(role,employee);
+ if(!user?.id||role!=='admin'&&(!employee||employee.status!=='active'||employee.user_id&&employee.user_id!==user.id))throw denied();
+ if(body.action!=='customerCommissions'||Object.keys(body).some(key=>!['action','month','commercialId','from','to','sourceEntryId'].includes(key)))throw Error('Choose a valid customer commission report.');
+ const requested=body.commercialId??'';if(typeof requested!=='string'||requested.length>200)throw denied();
+ if(!canViewAll&&requested&&requested!==employee.id)throw denied();
+ const canViewAllReport=await reportModuleAccess(client,role,canViewAll,!canViewAll||Boolean(employee?.id&&requested===employee.id));
+ const period=commissionPeriod(body),selected=canViewAll?requested:employee.id,s=client.asServiceRole.entities;
+ const [staff,catalogue]=await Promise.all([selected?byIds(s.Employee,'id',[selected]):readRecords(s.Employee),client.auth.roleCatalogue?.()]);
+ const employees=staff.map(person=>({...person,access_template:catalogue?.roles?.[person.role]?.template_role}));
+ if(selected&&!employees.length)throw Error('Choose an existing employee for the commission report.');
+ const {result,reportCustomers,unverified_sales}=await employeeCommissionReport(s,employees,period,selected);
+ if(Object.hasOwn(body,'sourceEntryId')){
+   if(typeof body.sourceEntryId!=='string'||body.sourceEntryId.length>300)throw denied();
+   const entry=result.sales.find(row=>row.id===body.sourceEntryId);
+   if(!entry)throw denied();
+   const invoice=entry.source==='Invoice';
+   const lines=await readRecords(invoice?s.InvoiceLine:s.FieldSaleLine,{[invoice?'invoice_id':'field_sale_id']:entry.document_id});
+   return {document:{...entry,lines:lines.map(line=>({id:line.id,product_name:line.product_name||line.product_id,quantity:line.quantity,unit:line.unit,
+     unit_price:line.unit_price,total:invoice?line.total:Math.round((Number(line.line_total)+Number(line.tax_amount||0))*100)/100}))}};
+ }
  const canAssign=role==='admin',[assignmentCustomers,assignmentEmployees]=await Promise.all([canAssign&&selected?readRecords(s.Customer):reportCustomers,canAssign&&selected?readRecords(s.Employee):employees]);
- const unassigned=canAssign?assignmentCustomers.filter(customer=>!owner(customer)&&customer.is_active!==false&&!customer.customer_removed_at):[];
- return {...result,scope:canViewAllReport?'all':'own',can_view_all:canViewAllReport,can_assign_customers:canAssign,selected_agent_id:selected,unassigned_customers:canAssign?unassigned.length:canViewAllReport?result.unassigned_customers:0,unassigned_customer_details:unassigned.map(c=>({id:c.id,business_name:c.business_name||'',registered_date:registeredDate(c),registered_by_id:c.registered_by_id||''})),assignment_agents:canAssign?assignmentEmployees.filter(e=>e.status==='active'&&!e.employee_removed_at).map(e=>({id:e.id,full_name:e.full_name||''})).sort((a,b)=>a.full_name.localeCompare(b.full_name)):[],unverified_sales:verified.unverified_sales};
+ const activeCustomers=canAssign?assignmentCustomers.filter(customer=>customer.is_active!==false&&!customer.customer_removed_at):[];
+ const reviewedCustomers=activeCustomers.filter(c=>owner(c)||c.customer_acquisition_reviews?.length).map(c=>({id:c.id,business_name:c.business_name,owner_id:owner(c),owner_name:c.acquired_by_name||'',review_id:c.customer_acquisition_assignment_id||'',reviews:(c.customer_acquisition_reviews||[]).map(({previous_employee_id,previous_employee_name,employee_id,employee_name,effective_date,reason,reviewed_by_name,reviewed_at,finalized_periods})=>({previous_employee_id,previous_employee_name,employee_id,employee_name,effective_date,reason,reviewed_by_name,reviewed_at,finalized_periods}))}));
+ const unassigned=activeCustomers.filter(c=>!owner(c));
+ const locations=await byIds(s.CustomerLocation,'customer_id',result.customers.filter(c=>!c.historical_only).map(c=>c.id),{is_active:{$ne:false}});
+ const branches=new Map();
+ for(const point of locations){const group=branches.get(point.customer_id)||[];group.push({id:point.id,name:point.name});branches.set(point.customer_id,group);}
+ const ownedBranches=new Map();
+ for(const child of result.customers.filter(c=>c.parent_id&&!c.historical_only)){
+   const key=child.parent_id+':'+child.agent_id,group=ownedBranches.get(key)||[];
+   group.push({id:child.id,name:child.business_name});ownedBranches.set(key,group);
+ }
+ for(const customer of result.customers){
+   const points=[...(branches.get(customer.id)||[]),...(ownedBranches.get(customer.report_key)||[])];
+   customer.branches=customer.historical_only?[]:[...new Map(points.map(point=>[point.id,point])).values()];
+ }
+
+ return {...result,acquisition_review_customers:reviewedCustomers,scope:canViewAllReport?'all':'own',can_view_all:canViewAllReport,can_assign_customers:canAssign,selected_agent_id:selected,unassigned_customers:canAssign?unassigned.length:canViewAllReport?result.unassigned_customers:0,unassigned_customer_details:unassigned.filter(c=>!c.customer_acquisition_reviews?.length).map(c=>({id:c.id,business_name:c.business_name||'',registered_date:registeredDate(c),registered_by_id:c.registered_by_id||''})),assignment_agents:canAssign?assignmentEmployees.filter(e=>e.status==='active'&&!e.employee_removed_at).map(e=>({id:e.id,full_name:e.full_name||''})).sort((a,b)=>a.full_name.localeCompare(b.full_name)):[],unverified_sales};
 }

@@ -68,8 +68,9 @@ test('daily report derives amounts and stock from server supplies and rejects fo
   assert.equal(value.lines[0].opening_quantity, 20);
   assert.equal(value.lines[0].product_name, product.name);
   assert.equal(value.lines[0].variance, 0);
-  const quantitiesOnly = validateOutletDailyReport({ ...body, lines: [{ ...body.lines[0], observed_price: '' }] }, location, employee, stock);
-  assert.equal(quantitiesOnly.sales_total, null); assert.equal(quantitiesOnly.lines[0].sales_value, null); assert.equal(quantitiesOnly.informational_only, true);
+  assert.throws(()=>validateOutletDailyReport({...body,lines:[{...body.lines[0],observed_price:''}]},location,employee,stock),/retail price/);
+  const zero=validateOutletDailyReport({...body,lines:[{...body.lines[0],sold_quantity:0,quantity:20,observed_price:''}]},location,employee,stock);
+  assert.equal(zero.sales_total,0); assert.equal(zero.lines[0].sales_value,0); assert.equal(zero.informational_only,true);
   for (const change of [{ sold_quantity: 21 }, { sold_quantity: 19, damaged_quantity: 2 }, { product_id: 'other-outlet-product' }, { quantity: -1 }, { observed_price: -1 }, { sold_quantity: true }, { quantity: Infinity }]) {
     assert.throws(() => validateOutletDailyReport({ ...body, lines: [{ ...body.lines[0], ...change }] }, location, employee, stock));
   }
@@ -115,6 +116,10 @@ test('outlet history applies the selected dates and keeps staff within their own
   await assert.rejects(outletAction(client,{id:'gm',role:'admin'},{...period,employeeId:{$ne:'x'}}),/valid employee/);
   const visit_date = {$gte:period.from,$lte:period.to};
   assert.deepEqual(queries,[{visit_date,employee_id:employee.id},{visit_date,employee_id:'another'},{visit_date}]);
+  const queue={action:'outletReports',pendingDaily:true};
+  await assert.rejects(outletAction(client,{id:'staff',role:'user'},queue),/management/);
+  await outletAction(client,{id:'gm',role:'admin'},queue);
+  assert.deepEqual(queries.at(-1),{report_type:'daily_sales',status:'submitted'});
 });
 
 test('PostgreSQL stores daily report extensions and prevents duplicate daily reports while retaining legacy visits', async () => {

@@ -52,7 +52,7 @@ test('profile sales use the activated company pool without an issued load and po
 
 test('authorized central sellers can supply all active company customers while preserving the original acquisition beneficiary',async()=>{
  const f=await setup();
- const ownBranch=await f.s.Customer.create({is_active:true,business_name:'Own branch',parent_id:'customer-a'}),assigned=await f.s.Customer.create({is_active:true,business_name:'Assigned',salesperson_id:'cashier'}),registered=await f.s.Customer.create({is_active:true,business_name:'Registered user',registered_by_id:user.id}),stranger=await f.s.Customer.create({is_active:true,business_name:'Other commercial',acquired_by_id:'other-agent',registered_by_id:'original-registrar',balance:0}),unassigned=await f.s.Customer.create({is_active:true,business_name:'Existing unassigned customer'}),inactive=await f.s.Customer.create({is_active:false,business_name:'Inactive customer'}),removed=await f.s.Customer.create({is_active:true,business_name:'Removed customer',customer_removed_at:new Date().toISOString()});
+ const ownBranch=await f.s.Customer.create({is_active:true,business_name:'Own branch',parent_id:'customer-a'}),assigned=await f.s.Customer.create({is_active:true,business_name:'Assigned',salesperson_id:'cashier'}),registered=await f.s.Customer.create({is_active:true,business_name:'Registered user',registered_by_id:user.id,registered_employee_id:'cashier',acquisition_source:'management_entry'}),stranger=await f.s.Customer.create({is_active:true,business_name:'Other commercial',acquired_by_id:'other-agent',registered_by_id:'original-registrar',balance:0}),unassigned=await f.s.Customer.create({is_active:true,business_name:'Existing unassigned customer'}),inactive=await f.s.Customer.create({is_active:false,business_name:'Inactive customer'}),removed=await f.s.Customer.create({is_active:true,business_name:'Removed customer',customer_removed_at:new Date().toISOString()});
  const workspace=await f.call({action:'employeeSalesWorkspace'}),ids=workspace.customers.map(row=>row.id);
  for(const id of ['customer-a',ownBranch.id,assigned.id,registered.id,stranger.id,unassigned.id])assert.ok(ids.includes(id));for(const id of [inactive.id,removed.id])assert.ok(!ids.includes(id));
  const before=await f.state();
@@ -61,6 +61,9 @@ test('authorized central sellers can supply all active company customers while p
  await f.call({action:'employeeSalesDeliveryPoints',customerId:stranger.id});
  const result=await f.call({...f.body,customerId:stranger.id}),invoice=await f.s.Invoice.get(result.invoiceId);
  assert.equal(result.order.salesperson_id,'cashier');assert.equal(result.order.sales_supply_acquisition_agent_id,'other-agent');assert.equal(invoice.sales_supply_acquisition_agent_id,'other-agent');assert.equal(invoice.sales_supply_registration_user_id,'original-registrar');assert.deepEqual(await f.s.Customer.get(stranger.id),stranger);
+ const companySale=await f.call({...f.body,customerId:registered.id,requestKey:crypto.randomUUID(),receiptReference:'COMPANY-R2'});
+ assert.equal(companySale.order.sales_supply_acquisition_agent_id,'');
+ assert.equal((await f.s.Invoice.get(companySale.invoiceId)).sales_supply_acquisition_agent_id,'');
 });
 
 test('central profile rejects unknown sellers, issued sources, warehouses, old orders and driver actors',async()=>{

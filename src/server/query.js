@@ -1,10 +1,14 @@
 export const identifier = name => '"' + String(name).replaceAll('"','""') + '"';
+const extraArray=(schema,name)=>
+  (schema.table==='outlet_visit' && ['commission_employee_ids','last_confirmed_employee_ids','report_action_keys'].includes(name)) ||
+  (schema.table==='customer' && name==='customer_acquisition_employee_ids');
 export function fieldExpression(name, schema, params) {
   if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,99}$/.test(name)) throw new Error('Invalid field name');
   if (schema.table === 'audit_log' && name === 'warehouse_adjustment_date')
     return "(extra_data->'warehouse_adjustment_result'->>'date')";
   if (schema.table === 'production_order' && name === 'batch_number')
     return 'coalesce("batch_number",extra_data->>\'assembly_build_batch_number\')';
+  if (extraArray(schema,name)) { params.push(name); return `(extra_data -> $${params.length}::text)`; }
   if (schema.fields[name]) return identifier(name);
   params.push(name);
   return `(extra_data ->> $${params.length})`;
@@ -31,7 +35,7 @@ export function whereClause(query, schema, params = [], depth = 0) {
       if (op === '$in' || op === '$nin') {
         if (!Array.isArray(arg) || arg.length > 5000) throw new Error('Invalid membership filter');
         if (!arg.length) { parts.push(op === '$in' ? 'FALSE' : 'TRUE'); continue; }
-        if (schema.fields[key]?.type === 'array') {
+        if (schema.fields[key]?.type === 'array' || extraArray(schema,key)) {
           const test = `jsonb_exists_any(coalesce(${expression}, '[]'::jsonb), ARRAY(SELECT jsonb_array_elements_text(${bind(JSON.stringify(arg))}::text::jsonb)))`;
           parts.push(op === '$in' ? test : 'NOT '+test);
         } else {

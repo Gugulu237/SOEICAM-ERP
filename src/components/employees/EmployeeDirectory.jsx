@@ -1,4 +1,5 @@
 'use client';
+import {fieldCompensation} from '@/lib/field-compensation';
 import React, { useMemo } from 'react';
 import { MoreHorizontal, Search, ChevronLeft, ChevronRight } from 'lucide-react';
 import { usePageState } from '@/lib/navigation-context';
@@ -29,7 +30,7 @@ export default function EmployeeDirectory({employees,definitions,onEdit,onRole,o
         <Link className="col-start-1 row-start-1 min-w-0 break-words text-sm font-semibold text-green-900 hover:underline [overflow-wrap:anywhere]" to={'/employees/'+encodeURIComponent(row.id)}>{row.full_name}</Link>
         <div className="col-start-1 row-start-2 min-w-0 md:col-start-2 md:row-start-1"><span className="sr-only">{ui('Role')}: </span><button type="button" className="max-w-full rounded-lg bg-green-50 px-2 py-1 text-left text-xs font-medium leading-5 text-green-800 [overflow-wrap:anywhere]" onClick={()=>onRole(row.role)}>{ui(label(row))}</button></div>
         <p className="col-span-2 row-start-4 min-w-0 line-clamp-2 break-words text-xs leading-5 text-slate-600 [overflow-wrap:anywhere] md:col-span-1 md:col-start-3 md:row-start-1"><span className="sr-only">{ui('Responsibilities')}: </span>{row.responsibilities||'—'}</p>
-        <p className="col-start-1 row-start-3 min-w-0 text-xs tabular-nums [overflow-wrap:anywhere] md:col-start-4 md:row-start-1 md:text-right"><span className="text-slate-500 md:sr-only">{ui('Salary')}: </span>{formatXAF(row.base_salary)}</p>
+        <p className="col-start-1 row-start-3 min-w-0 text-xs tabular-nums [overflow-wrap:anywhere] md:col-start-4 md:row-start-1 md:text-right"><span className="text-slate-500 md:sr-only">{ui('Salary')}: </span>{formatXAF(row.base_salary==null?row.base_salary:fieldCompensation(row,definitions.find(r=>r.key===row.role)?.template_role)?.base_salary??row.base_salary)}</p>
         <div className="col-start-2 row-start-1 md:col-start-5"><DropdownMenu><DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon" aria-label={ui('Actions for {0}',row.full_name)}><MoreHorizontal size={18}/></Button></DropdownMenuTrigger><DropdownMenuContent align="end" collisionPadding={12}>
           <DropdownMenuItem asChild><Link to={'/employees/'+encodeURIComponent(row.id)}>{ui('Open profile')}</Link></DropdownMenuItem>
           <DropdownMenuItem onSelect={()=>onEdit(row)}>{ui('Edit employee')}</DropdownMenuItem>

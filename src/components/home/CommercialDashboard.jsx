@@ -1,4 +1,5 @@
 import {usePhoneLayout} from '@/hooks/usePhoneLayout';
+import CommercialEarnings from './CommercialEarnings';
 import MobileCommercialHome from './MobileCommercialHome';
 import { ui } from '@/lib/i18n';
 import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
@@ -40,6 +41,7 @@ export default function CommercialDashboard({ data, actorEmployee, preview = fal
   const ownStock = !preview && !managing && data?.readOnly !== true && !auth.loading && !auth.error && !!auth.user?.id
     && STOCK_RECIPIENT_ROLES.includes(auth.principalRole) && eligibleStockRecipient(auth.employee)
     && (!data?.employee?.id || data.employee.id === auth.employee.id) && (!actorEmployee?.id || actorEmployee.id === auth.employee.id);
+  const [commissionMonth,setCommissionMonth]=useState('');
   const [localTab, setLocalTab] = useState('home');
   const requested = section === 'performance' ? 'performance' : tabKey(activeTab || (localTab==='home' && section === 'pos' ? 'sales' : undefined));
   const modules=data?.allowedModules || allowedModules;
@@ -47,6 +49,7 @@ export default function CommercialDashboard({ data, actorEmployee, preview = fal
   const chosen = ['home','sales',...menuTabs.map(([key])=>key)].includes(requested) ? requested : localTab;
   const tab = !canCustomers && ['customers','new-customer'].includes(chosen) ? 'home' : chosen;
   const setTab = value => onTabChange ? onTabChange(value) : setLocalTab(value);
+  const openCommission=month=>{setCommissionMonth(month);setTab('performance');};
   const backToMenu=()=>onBackToMenu?onBackToMenu():setTab('home');
   const [entry, setEntry] = useState(null), [recorded, setRecorded] = useState(null), [history, setHistory] = useState(false);
   const [registrationBusy,setRegistrationBusy]=useState(false);
@@ -66,8 +69,9 @@ export default function CommercialDashboard({ data, actorEmployee, preview = fal
   if (tab === 'new-sale' && canRecordSale) return <section className="rounded-2xl border bg-white p-4 sm:p-5"><FieldSaleForm embedded commercialId={salesEmployee.id} commercialName={salesEmployee.full_name} saleId={entry?.saleId} initialCustomerId={entry?.customerId || ''} initialProductId={entry?.productId || ''} initialQuantity={entry?.quantity ?? ''} initialPaymentType={entry?.paymentType || ''} onCancel={() => { setEntry(null); onClearEntry?.(); backToMenu(); }} onDone={result => { setEntry(null); onClearEntry?.(); setTab('supplies'); setRecorded(result); onRefresh?.(); }} /></section>;
   const runs = (data?.runs || []).filter(run => run.can_supply);
   return <div className="min-w-0 space-y-4">
-    {tab === 'home' && phone && <MobileCommercialHome data={data} ready={ready} preview={preview} canRecordSale={canRecordSale} canCustomers={canCustomers} openSale={openSale} setTab={setTab} menuTabs={menuTabs} onModuleSelect={key=>key==='degustation'?setGiveaway(true):setTab(key)}/>}
+    {tab === 'home' && phone && <MobileCommercialHome data={data} ready={ready} preview={preview} canRecordSale={canRecordSale} canCustomers={canCustomers} openSale={openSale} setTab={setTab} onCommission={openCommission} menuTabs={menuTabs} onModuleSelect={key=>key==='degustation'?setGiveaway(true):setTab(key)}/>}
     {tab === 'home' && !phone && ownStock && <Button className="h-11 w-full sm:w-auto" aria-label={ui('Record sale')} disabled={!canRecordSale} onClick={() => openSale()}><ShoppingBag size={18} className="mr-2" />{ui('Record sale')}</Button>}
+    {tab === 'home' && !phone && ready && <CommercialEarnings data={data} onDetails={openCommission}/>}
     {tab === 'home' && !phone && ownStock && <MyStockOverview />}
     {tab==='home'?!phone&&<DashboardTaskGrid label={ui('Commercial tasks')} tasks={menuTabs.filter(([key])=>(!ownStock||key!=='new-sale')&&(!['customers','new-customer'].includes(key)||canCustomers)).map(([key,label,icon])=>({key,label:ui(label),icon,primary:key==='new-sale',disabled:['new-sale','new-customer','degustation'].includes(key)&&!canRecordSale,onSelect:()=>key==='new-sale'?openSale():key==='degustation'?setGiveaway(true):setTab(key)}))}/>:<PageHeader title={ui(menuTabs.find(([key])=>key===tab)?.[1]||'Sales')} back={{onClick:backToMenu,label:ui('Commercial Agent dashboard'),disabled:registrationBusy}}/>}
     {tab==='new-customer'&&canRecordSale&&canCustomers&&<section className="rounded-2xl border bg-white p-4 sm:p-5"><FieldCustomerRegistration commercialId={salesEmployee.id} onBusyChange={setRegistrationBusy} onCancel={backToMenu} onSaved={customer=>{setRegistrationBusy(false);onRefresh?.();openSale({customerId:customer.id});}}/></section>}
@@ -83,7 +87,7 @@ export default function CommercialDashboard({ data, actorEmployee, preview = fal
     {tab === 'customers' && canCustomers && <CommercialCustomerList customers={data?.customers} canOpen={!preview}/>}
     {tab === 'stock' && (ownStock ? <EmployeeStock embedded /> : <FieldInventoryCards employeeId={data?.employee?.id} enabled={ready && !preview} />)}
     {tab === 'cash' && <CommercialCashSettlement days={data?.cashDays || []} ready={ready} commercialId={data?.employee?.id} commercialName={data?.employee?.full_name} preview={preview} onRefresh={onRefresh}/>}
-    {tab === 'performance' && <CustomerCommissionReport embedded/>}
+    {tab === 'performance' && <CustomerCommissionReport embedded initialMonth={commissionMonth}/>}
     {giveaway&&central&&canRecordSale&&<CentralDegustationForm onClose={()=>setGiveaway(false)} onSaved={()=>{setGiveaway(false);onRefresh?.();}}/>}
   </div>;
 }

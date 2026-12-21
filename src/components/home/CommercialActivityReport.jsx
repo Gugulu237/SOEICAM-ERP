@@ -1,3 +1,4 @@
+import CommercialEarnings from './CommercialEarnings';
 import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
 import {isInDateRange} from '@/lib/accounting-period';
 import MobileInfo from '@/components/shared/MobileInfo';
@@ -58,6 +59,7 @@ export default function CommercialActivityReport({ data, loading=false, showRead
     <header className={(hideMobileHero ? "hidden sm:block " : "") + "relative rounded-2xl border bg-secondary/50 p-4 pr-12 sm:border-0 sm:bg-transparent sm:p-0"}><p className="text-xs font-semibold uppercase tracking-wide text-emerald-700"><span className="sm:hidden">{ui('Commercial agent')}</span><span className="hidden sm:inline">{ui('Commercial activity report')}</span></p><h1 className="mt-2 text-2xl font-bold">{data?.employee?.full_name || ui('Employee activity')}</h1><MobileInfo title={ui('Commercial activity report')} className="absolute right-1 top-1 sm:static" desktopClassName="mt-2 text-sm text-slate-600"><p>{ui('Recorded sales, customers, stock and cash settlement. This report does not create or change employee activity.')}</p></MobileInfo></header>
     {showReadOnlyNotice && <ReadOnlyWorkspaceNotice employeeName={data?.employee?.full_name}/>}
     {tab==='home'?<DashboardTaskGrid label={ui('Commercial activity report sections')} tasks={tasks.map(([key,label,icon])=>({key,label:ui(label),icon,onSelect:()=>setTab(key)}))}/>:<PageHeader title={ui(tasks.find(([key])=>key===tab)?.[1])} back={{onClick:()=>onBackToMenu?onBackToMenu():setTab('home'),label:ui('Commercial activity report')}}/>}
+    {tab==='performance' && ready && <CommercialEarnings data={data}/>}
     {tab==='performance'&&<div className="grid grid-cols-2 gap-3 xl:grid-cols-4">{[
       ['Recorded sales today',formatXAF(summary.today)],['Recorded sales this month',formatXAF(summary.month)],['Cash awaiting clearance',formatXAF(summary.cash)],['Customers this month',summary.registered],
     ].map(([label,value]) => <div key={label} className="rounded-xl border bg-white p-4"><p className="text-xs text-slate-500">{ui(label)}</p><p className="mt-2 break-words text-lg font-bold sm:text-xl">{ready ? value : '-'}</p></div>)}</div>}

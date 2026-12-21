@@ -28,14 +28,14 @@ import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { RefreshCw,ArrowLeft } from 'lucide-react';
 import SalesVolumeChart from './SalesVolumeChart';
 
-export default function CompanySalesRegister({ readOnly = false, reportPage = false, initialPeriod, onMenu, onPromotions }) {
+export default function CompanySalesRegister({ readOnly = false, reportPage = false, initialPeriod, initialReport = 'summary', onMenu, onPromotions }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const phone=usePhoneLayout(),[params]=useSearchParams();
   const mobileRegister=phone&&!reportPage&&params.get('detailed')!=='1';
   const includeDetails=mobileRegister;
   const [exchanges,setExchanges]=useState([]),[exchangeError,setExchangeError]=useState('');
-  const [reportKind,setReportKind]=useState('summary'),[analysisOpen,setAnalysisOpen]=useState(false),[selection,setSelection]=useState(null);
+  const [reportKind,setReportKind]=useState(initialReport),[analysisOpen,setAnalysisOpen]=useState(false),[selection,setSelection]=useState(null);
   const compact=mobileRegister&&!analysisOpen;
   const includeProducts=reportKind==='products'&&!compact;
   const today = businessDate(), navigate = useNavigate(), { isAdmin, role } = useCurrentUser();

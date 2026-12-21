@@ -159,3 +159,17 @@ test('a GM sees prior wage postings while reviewing and approving the same month
   try{assert.doesNotMatch(cashier.paint(),/Salary expense already posted/);}finally{cashier.close();}
 });
 
+
+test('GM can inspect the same signed sale and credit evidence on open and posted payslips',async()=>{
+  for(const status of ['calculated','posted']){
+    const workspace=data('admin');workspace.run.status=status;
+    workspace.lines[0].sales_earnings={basis:'acquired_revenue',commission:0,eligible_sales:0,commission_rate_percent:5,sources:[
+      {source_key:'sale',type:'invoice',reference:'INV-400000',date:current,journal_reference:'SALE-JRN',journal_id:'sale-journal',eligible_amount:400000,document_amount:477000},
+      {source_key:'credit',type:'sale_credit',reference:'INV-400000',date:current,original_date:current,journal_reference:'CREDIT-JRN',journal_id:'credit-journal',original_journal_id:'sale-journal',eligible_amount:-400000,document_amount:-477000},
+    ]};
+    const f=await setup('admin',{workspace});
+    try{f.action(status==='posted'?'View payslip':'Review payslip');const html=f.paint();
+      assert.match(html,/Bonus calculation details/);assert.match(html,/INV-400000/);assert.match(html,/SALE-JRN/);assert.match(html,/CREDIT-JRN/);assert.match(html,/Original journal/);
+    }finally{f.close();}
+  }
+});

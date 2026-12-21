@@ -1,4 +1,5 @@
 import React,{useEffect,useState} from 'react';
+import {percentageCents} from '@/lib/field-compensation';
 import {Link} from '@/lib/router';
 import {ui,uiMessage,getLocale} from '@/lib/i18n';
 import {businessDate} from '@/lib/business-date';
@@ -14,11 +15,7 @@ export function employeeCustomerCommission(customer,agent){
  if(!agent?.configured||agent.commission_rate_percent==null||customer?.eligible_for_commission!==true)return null;
  const cents=Math.round(Number(customer.net_sales)*100),rate=Number(agent.commission_rate_percent);
  if(!Number.isSafeInteger(cents)||!Number.isFinite(rate)||rate<0||rate>100)return null;
- const [coefficient,exponentText='0']=String(rate).toLowerCase().split('e'),[whole,fraction='']=coefficient.split('.');
- let numerator=BigInt(whole+fraction),denominator=100n;const power=fraction.length-Number(exponentText);
- if(power>=0)denominator*=10n**BigInt(power);else numerator*=10n**BigInt(-power);
- const sign=cents<0?-1n:1n,value=BigInt(Math.abs(cents))*numerator;
- return Number(sign*((value+denominator/2n)/denominator))/100;
+ return percentageCents(cents,rate)/100;
 }
 
 // équipe-et-profil.tsx, connected to checked monthly reports and the existing

@@ -69,7 +69,7 @@ export default function ManagerHome({ data, loading, preview, onRefresh }) {
       ]} /></WorkspacePanel>
         <WorkspacePanel title={ui("Field team follow-up")}><WorkspaceQueue preview={preview} empty="No field checks to display." rows={[
           { id: 'customers', title: 'Customers to verify', value: ready ? source.pendingAcquisitions || 0 : '-', path: '/commercial?section=review' },
-          { id: 'visits', title: 'Outlet reports to review', value: ready ? source.pendingOutletReports || 0 : '—', path: '/outlet-reports' },
+          { id: 'visits', title: ui('Daily sales awaiting confirmation'), value: ready ? source.pendingOutletReports || 0 : '—', path: '/outlet-reports?tab=reports&review=pending' },
         ]} /><WorkspaceButton path="/reports" preview={preview} variant="outline">{ui("Open company reports")}</WorkspaceButton></WorkspacePanel>
       </aside>
     </div>

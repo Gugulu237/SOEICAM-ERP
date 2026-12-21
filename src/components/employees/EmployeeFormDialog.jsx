@@ -1,3 +1,4 @@
+import {fieldCompensation} from '@/lib/field-compensation';
 import EmployeeRemovalAction from './EmployeeRemovalAction';
 import EmployeeSignInAction from './EmployeeSignInAction';
 
@@ -30,6 +31,13 @@ const EMPTY = {
 const CONTRACTS = ["permanent", "temporary", "daily", "intern", "contractor"];
 const STATUSES = ["active", "on_leave", "suspended", "terminated"];
 
+function employeeFormValues(employee, roleDefinitions) {
+  if (!employee) return EMPTY;
+  const role = roleDefinitions.some(def => def.key === employee.role) ? employee.role : normalizeRole(employee.role) || employee.role;
+  const plan = fieldCompensation(employee,roleDefinitions.find(def => def.key === role)?.template_role);
+  return { ...EMPTY, ...employee, role, ...(plan && {base_salary:plan.base_salary, commission_rate_percent:plan.commission_rate_percent}) };
+}
+
 export default function EmployeeFormDialog({ open, onOpenChange, employee, employees, onSaved, roleDefinitions = ROLE_DEFINITIONS }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
@@ -42,13 +50,13 @@ export default function EmployeeFormDialog({ open, onOpenChange, employee, emplo
 
   useEffect(() => {
     if (!open) return;
-    setForm(employee ? { ...EMPTY, ...employee, role: roleDefinitions.some(def => def.key === employee.role) ? employee.role : normalizeRole(employee.role) || employee.role } : EMPTY);
+    setForm(employeeFormValues(employee, roleDefinitions));
     setSendInvitation(usesClerk() && !employee);
     if (employee) { setUsers([]); return; }
     let active=true;erp.entities.User.list().then(res => {if(active)setUsers(Array.isArray(res) ? res : res?.items || []);}).catch(()=>{if(active)setUsers([]);});return()=>{active=false;};
   }, [open, employee?.id]);
 
-  const savedForm = employee ? { ...EMPTY, ...employee, role: roleDefinitions.some(def => def.key === employee.role) ? employee.role : normalizeRole(employee.role) || employee.role } : EMPTY;
+  const savedForm = employeeFormValues(employee, roleDefinitions);
   const profileDirty = !!employee && JSON.stringify(form) !== JSON.stringify(savedForm);
 
   const dutiesOf = (key) => (roleDefinitions.find(def => def.key === key)?.duties || []).join(' · ');
@@ -60,7 +68,12 @@ export default function EmployeeFormDialog({ open, onOpenChange, employee, emplo
   const changeRole = (key) => setForm(f => {
     const previousDefault = f.role ? dutiesOf(f.role) : "";
     const keepCustom = f.responsibilities && f.responsibilities !== previousDefault;
-    return { ...f, role: key, responsibilities: keepCustom ? f.responsibilities : dutiesOf(key),...(!employee&&(key==='hotesse'||definitionOf(key)?.template_role==='hotesse')&&f.contract_type==='permanent'?{contract_type:'temporary'}:{}) };
+    const previous = fieldCompensation({role:f.role},definitionOf(f.role)?.template_role);
+    const next = fieldCompensation({role:key},definitionOf(key)?.template_role);
+    const salary = !Number(f.base_salary) || !employee && Number(f.base_salary) === previous?.base_salary ? next?.base_salary ?? 0 : f.base_salary;
+    const rate = f.commission_rate_percent == null || f.commission_rate_percent === '' || !employee && Number(f.commission_rate_percent) === previous?.commission_rate_percent
+      ? next?.commission_rate_percent ?? '' : f.commission_rate_percent;
+    return { ...f, base_salary:salary, commission_rate_percent:rate, role: key, responsibilities: keepCustom ? f.responsibilities : dutiesOf(key),...(!employee&&(key==='hotesse'||definitionOf(key)?.template_role==='hotesse')&&f.contract_type==='permanent'?{contract_type:'temporary'}:{}) };
   });
 
   // A profile edit must always be saveable: the role is only written when it is a real system role.
@@ -123,6 +136,7 @@ export default function EmployeeFormDialog({ open, onOpenChange, employee, emplo
   };
 
   const currentRole = definitionOf(form.role);
+  const host = (currentRole?.template_role || form.role) === 'hotesse';
   const legacyRole = form.role && !currentRole ? form.role : null;
 
   return (
@@ -168,9 +182,9 @@ export default function EmployeeFormDialog({ open, onOpenChange, employee, emplo
           <div className="col-span-2">
             {form.role === 'commercial' && <div className="mb-4 grid grid-cols-2 gap-3"><label className="space-y-1 text-xs font-medium">{ui("Monthly verified new customers")}<Input type="number" min="0" max="1000000" step="1" value={form.monthly_customer_target ?? ''} onChange={e => set("monthly_customer_target")(e.target.value)} placeholder={ui("No target")} /></label><label className="space-y-1 text-xs font-medium">{ui("Monthly approved supplies (FCFA, incl. tax)")}<Input type="number" min="0" max="1000000000000" step="0.01" value={form.monthly_supply_target ?? ''} onChange={e => set("monthly_supply_target")(e.target.value)} placeholder={ui("No target")} /></label></div>}
             <Label htmlFor="commercial-bonus-plan">{ui("Agreed bonus plan")}</Label>
-            <div className="mb-4 grid grid-cols-2 gap-3"><label className="space-y-1 text-xs font-medium">{ui("Commission on net sales to acquired customers (%)")}<Input type="number" min="0" max="100" step="0.01" value={form.commission_rate_percent ?? ''} onChange={e => set('commission_rate_percent')(e.target.value)} placeholder={ui("Not configured")} /></label><label className="space-y-1 text-xs font-medium">{ui("Bonus per verified new customer (FCFA)")}<Input type="number" min="0" max="1000000000" step="0.01" value={form.new_customer_bonus ?? ''} onChange={e => set('new_customer_bonus')(e.target.value)} placeholder={ui("Not configured")} /></label></div>
+            <div className="mb-4 grid grid-cols-2 gap-3"><label className="space-y-1 text-xs font-medium">{ui(host ? "Commission on confirmed reported sales (%)" : "Commission on net sales to acquired customers (%)")}<Input type="number" min="0" max="100" step="0.01" value={form.commission_rate_percent ?? ''} onChange={e => set('commission_rate_percent')(e.target.value)} placeholder={ui("Not configured")} /></label>{!host && <label className="space-y-1 text-xs font-medium">{ui("Bonus per verified new customer (FCFA)")}<Input type="number" min="0" max="1000000000" step="0.01" value={form.new_customer_bonus ?? ''} onChange={e => set('new_customer_bonus')(e.target.value)} placeholder={ui("Not configured")} /></label>}</div>
             <Textarea id="commercial-bonus-plan" value={form.bonus_plan || ''} maxLength={2000} rows={3} onChange={e => set("bonus_plan")(e.target.value)} placeholder={ui("Record the agreed rates, targets, qualifying sales and review period.")} />
-            <p className="mt-1 text-xs text-slate-500">{ui("Dashboard estimates use current rates and monthly posted net sales, including credit, plus verified acquisitions. Free replacements and tax are excluded. Payment requires management review; changing rates recalculates the estimate.")}</p>
+            <p className="mt-1 text-xs text-slate-500">{ui(host ? "The monthly bonus uses confirmed daily sales reports from assigned points of sale." : "Dashboard estimates use current rates and monthly posted net sales, including credit, plus verified acquisitions. Free replacements and tax are excluded. Payment requires management review; changing rates recalculates the estimate.")}</p>
           </div>
           {employee ? <div className="col-span-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3"><div className="min-w-0 text-sm"><p className="text-xs text-slate-500">{ui("Current sign-in email")}</p><p className="break-all">{employee.user_email || ui("Not linked")}</p></div><EmployeeSignInAction employee={employee} disabled={saving || profileDirty} onSaved={() => { onOpenChange(false); onSaved?.(); }} />{profileDirty && <p className="w-full text-xs text-slate-500">{ui("Save profile changes before changing sign-in.")}</p>}</div> : <>
           <div className="col-span-2">

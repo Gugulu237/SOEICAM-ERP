@@ -10,7 +10,7 @@ import { usePhoneLayout } from '@/hooks/usePhoneLayout';
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { usePageState } from '@/lib/navigation-context';
 import { erp } from "@/api/erpClient";
-import { useNavigate,useSearchParams } from "@/lib/router";
+import { Link,useNavigate,useSearchParams } from "@/lib/router";
 import { useMenuBack } from '@/hooks/useMenuBack';
 import dynamic from 'next/dynamic';
 import { readAll } from '@/lib/field-pos';
@@ -18,6 +18,12 @@ import { readAll } from '@/lib/field-pos';
 import PageHeader from "@/components/shared/PageHeader";
 
 
+import {directoryIndex,matchingCustomers} from '@/lib/customer-directory';
+import useCustomerDirectoryIndex from '@/components/customers/useCustomerDirectoryIndex';
+import CustomerDirectoryFilters from '@/components/customers/CustomerDirectoryFilters';
+import HotesseCustomerDirectory from '@/components/customers/HotesseCustomerDirectory';
+import HotesseAssignments from '@/components/outlets/HotesseAssignments';
+import CustomerBranchSwitcher from '@/components/customers/CustomerBranchSwitcher';
 import CustomerGroupedList from "@/components/customers/CustomerGroupedList";
 import CustomerCollectionDialog from "@/components/customers/CustomerCollectionDialog";
 import CustomerGpsDialog from "@/components/customers/CustomerGpsDialog";
@@ -34,19 +40,28 @@ import PartnerDetail from "@/components/customers/PartnerDetail";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Plus, Users, MapPin, Map as MapIcon, UserPlus, Search, Pencil } from "lucide-react";
+import { Plus, Users, MapPin, Map as MapIcon, UserPlus, Search, Pencil, BarChart3 } from "lucide-react";
 const CustomerTasks=dynamic(()=>import('@/components/customers/CustomerTasks'));
 
 const CustomerDeliveryZones=dynamic(()=>import('@/components/customers/CustomerDeliveryZones'));
 const CustomerMapWorkspace=dynamic(()=>import('@/components/customers/CustomerMapWorkspace'));
 const viewOptions=[{value:'list',icon:Users,get label(){return ui('View customers');}},{value:'zones',icon:MapPin,get label(){return ui('Delivery zones');}},{value:'map',icon:MapIcon,get label(){return ui('Map');}}];
 
+function CustomerSalesReportLink({ session }) {
+  const role = session.principalRole || session.role;
+  if (session.loading || role === 'commercial' || !(session.allowedModules?.includes('sales_reports') ?? (role === 'admin'))) return null;
+  return <Link to="/sales-reports?report=customers" className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-medium text-primary hover:underline">
+    <BarChart3 size={17} aria-hidden="true"/>{ui('Sales by customer')}
+  </Link>;
+}
+
 export default function Customers() {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const phone=usePhoneLayout();
   const [params,setParams]=useSearchParams(),navigate=useNavigate();
-  const {role,employee,loading}=useCurrentUser();
+  const session=useCurrentUser();
+  const {role,employee,loading}=session;
   const backToMenu=useMenuBack('/customers');
   const options=role==='commercial'?viewOptions.filter(option=>option.value!=='zones'):viewOptions;
   const requested=params.get('view');
@@ -57,6 +72,7 @@ export default function Customers() {
   const canRegister=role!=='commercial'||Boolean(employee?.id&&(!employee.status||employee.status==='active'));
   const addCustomer=()=>role==='commercial'?setParams(new URLSearchParams({view:'list',new:'1'})):navigate('/customers/new');
   if(loading)return <p role="status">{ui('Loading customers...')}</p>;
+  if((session.principalRole||role)==='hotesse')return <HotesseCustomerDirectory session={session}/>;
   if(view==='home')return <div className="min-w-0 space-y-5">
     <PageHeader title={ui('Customers')}/>
     <nav aria-label={ui('Customer sections')} className="mx-auto grid max-w-5xl grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4">
@@ -65,6 +81,7 @@ export default function Customers() {
         <span className="break-words text-sm font-semibold text-slate-900 sm:text-base">{option.label}</span>
       </button>;})}
     </nav>
+    <div className="mx-auto max-w-5xl"><CustomerSalesReportLink session={session}/></div>
   </div>;
   return <div className="min-w-0 space-y-4">
     {view==='map'?<>{phone?<MobileCustomerHeader title={ui('Customer map')} subtitle={ui('Delivery zones')} back={{onClick:backToMenu,label:ui('Back to customers')}} actions={<nav aria-label={ui('Customer views')} className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1"><button type="button" aria-current="page" className="min-h-10 rounded-lg border bg-white px-3 text-xs font-semibold">{ui('Map')}</button><button type="button" onClick={()=>setView('list')} className="min-h-10 rounded-lg px-3 text-xs font-semibold text-muted-foreground">{ui('List')}</button></nav>}/>:<PageHeader title={ui('Map')} back={{onClick:backToMenu,label:ui('Customers menu')}}/>}<CustomerMapWorkspace onClose={backToMenu} onOpenCustomer={openCustomer}/></>:role==='commercial'?<CustomerTasks directory back={{onClick:backToMenu,label:ui('Customers menu')}}/>:view==='list'?<CustomerDirectory selectedId={params.get('customer')} back={phone?undefined:{onClick:backToMenu,label:ui('Customers menu')}}/>:<><PageHeader back={{onClick:backToMenu,label:ui('Customers menu')}} title={ui('Delivery zones')} subtitle={<CustomerInfo title={ui('Delivery zones')}>{ui('Delivery zones, outlet locations and GPS coverage')}</CustomerInfo>}/><CustomerDeliveryZones onOpenCustomer={openCustomer}/></>}
@@ -75,7 +92,9 @@ export function CustomerDirectory({selectedId,back}) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const phone=usePhoneLayout();
-  const [zone,setZone]=useState('');
+  const [zone,setZone]=usePageState('customer-directory:zone','',{scope:'path'});
+  const [host,setHost]=usePageState('customer-directory:host','',{scope:'path'});
+  const [agent,setAgent]=usePageState('customer-directory:agent','',{scope:'path'});
   const zoneOptions=useDeliveryZoneOptions();
   const [params,setParams]=useSearchParams();
   const backToList=useMenuBack('/customers?view=list');
@@ -85,10 +104,19 @@ export function CustomerDirectory({selectedId,back}) {
   const [loading, setLoading] = useState(true);
   const [error,setError]=useState('');
   const [selected, setSelected] = useState(null);
-  const selectCustomer=customer=>{setSelected(customer);const next=new URLSearchParams(params);next.set('view','list');next.delete('tab');customer?next.set('customer',customer.id):next.delete('customer');setParams(next);};
+  const selectCustomer=(customer, keepTab = false)=>{
+    setSelected(customer);
+    const next=new URLSearchParams(params);
+    next.set('view','list');
+    if (!keepTab) next.delete('tab');
+    customer ? next.set('customer',customer.id) : next.delete('customer');
+    setParams(next);
+  };
+  const switchBranch=customer=>selectCustomer(customer,true);
   const [search, setSearch] = usePageState("customer-directory:search", "");
   const navigate = useNavigate();
   const session = useCurrentUser();
+  const metadata=useCustomerDirectoryIndex(session);
   const { isAdmin, isCommercial, role } = session;
   const canCollect=['admin','employee','commercial','cashier'].includes(role)&&!session.loading;
   const canReport=['admin','employee','commercial'].includes(role)&&!session.loading;
@@ -139,11 +167,9 @@ export function CustomerDirectory({selectedId,back}) {
     if(useHeadquarters)query.set('location',selected.id);
     navigate((isCommercial?'/commercial':'/sales/new')+'?'+query);
   };
-  const query=search.trim().toLocaleLowerCase();
   const zones=zoneOptions.data?.zones||[];
-  const zoneName=customer=>zones.find(zone=>zone.id===customer.delivery_zone_id)?.name||'';
-  const customerZone=customer=>customer.delivery_zone_id||'unassigned';
-  const filtered=customers.filter(customer=>(!zone||customerZone(customer)===zone)&&[customer.business_name,customer.customer_number,customer.phone,customer.contact_person,customer.acquired_by_name,zoneName(customer),customer.town,customer.neighbourhood,customerById.get(customer.parent_id)?.business_name,...(locationsByCustomer[customer.id]||[]).flatMap(location=>[location.name,location.town])].join(' ').toLocaleLowerCase().includes(query)).sort((a,b)=>(a.business_name||'').localeCompare(b.business_name||''));
+  const index=directoryIndex(customers,locations,metadata.data?.people,zones);
+  const filtered=matchingCustomers(index,{search,zone,host,agent});
 
   if (loading) return <div><PageHeader title={ui('Customers')} back={selectedId?{onClick:backToList,label:ui('Back to customers')}:back}/><div role="status" aria-label={ui('Loading customers...')} className="flex justify-center py-20"><div className="w-8 h-8 border-4 border-slate-200 border-t-primary rounded-full animate-spin" /></div></div>;
 
@@ -168,14 +194,21 @@ export function CustomerDirectory({selectedId,back}) {
       {notice&&<p role="status" className="mb-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
       {gpsTarget&&<CustomerGpsDialog key={gpsTarget.location?.id||gpsTarget.customer.id} {...gpsTarget} onClose={()=>setGpsTarget(null)} onSaved={savedGps}/>}
       {!selected?<div className="mx-auto max-w-4xl space-y-3">
-        <div className="relative"><Search size={17} className="pointer-events-none absolute left-3 top-3.5 text-slate-400"/><Input aria-label={ui('Find a customer')} placeholder={ui('Name, phone, agent or zone')} value={search} onChange={event=>setSearch(event.target.value)} className="h-11 bg-white pl-10"/></div>
+        <div className="relative"><Search size={17} className="pointer-events-none absolute left-3 top-3.5 text-slate-400"/><Input aria-label={ui('Find a customer')} placeholder={ui('Search customer, branch or location')} value={search} onChange={event=>setSearch(event.target.value)} className="h-11 bg-white pl-10"/></div>
         {phone&&<nav aria-label={ui('Filter customers by zone')} className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">{[{id:'',name:ui('All zones')},{id:'unassigned',name:ui('Unassigned')},...zones].map(item=><button type="button" key={item.id} aria-pressed={zone===item.id} onClick={()=>setZone(item.id)} className={'min-h-11 shrink-0 rounded-xl border px-3 text-xs font-semibold '+(zone===item.id?'border-primary bg-primary text-white':'bg-white text-slate-600')}>{item.name}</button>)}</nav>}
         {phone&&zoneOptions.isError&&<p role="alert" className="text-xs text-muted-foreground">{ui('Zone names could not load. ')}<button type="button" className="underline" onClick={()=>zoneOptions.refetch()}>{ui('Retry')}</button></p>}
-        <CustomerGroupedList key={search} customers={customers} matchingIds={filtered.map(c=>c.id)} search={search} showBilling={canCollect} onOpen={selectCustomer} mapPointFor={customer=>(locationsByCustomer[customer.id]||[]).find(hasCustomerLocation)||customer}/>
+        <CustomerDirectoryFilters index={index} zones={zones} zone={zone} onZone={phone?null:setZone} host={host} onHost={setHost} agent={agent} onAgent={setAgent}/>
+        {metadata.isError&&<p role="alert" className="text-xs">{ui('Staff filters could not load.')} <button className="underline" onClick={()=>metadata.refetch()}>{ui('Retry')}</button></p>}
+        <CustomerSalesReportLink session={session}/>
+        <CustomerGroupedList key={[search,zone,host,agent].join('|')} strictMatches={Boolean(zone||host||agent)} customers={customers} matchingIds={filtered.map(c=>c.id)} search={search} showBilling={canCollect} onOpen={selectCustomer} mapPointFor={customer=>(locationsByCustomer[customer.id]||[]).find(hasCustomerLocation)||customer}/>
       </div>:<div className="min-w-0">
             {selected ? (
               <>
-              {isAdmin && selected.acquired_by_name && <section className="mb-4 hidden rounded-xl border bg-white p-4 text-sm sm:block"><p>{ui("Acquired by ")}<strong>{selected.acquired_by_name}</strong> / {selected.acquisition_date}</p>{selected.registered_by_name && <p className="mt-1 text-xs text-slate-500">{ui("Registered by ")}{selected.registered_by_name}</p>}<p className="mt-1 text-xs text-slate-500">{ui("Acquisition: ")}{(selected.acquisition_verified || 'pending').replaceAll('_', ' ')}</p></section>}
+              <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                <CustomerBranchSwitcher customer={selected} customers={customers} onSelect={switchBranch}/>
+                {session.user?.role==='admin'&&<HotesseAssignments key={selected.id} customerId={selected.id} onSaved={()=>{load();metadata.refetch();}}/>}
+              </div>
+              {isAdmin && selected.acquired_by_name && <section className="mb-4 rounded-xl border bg-white p-4 text-sm"><p>{ui("Acquired by ")}<strong>{selected.acquired_by_name}</strong> / {selected.acquisition_date}</p>{selected.registered_by_name && <p className="mt-1 text-xs text-slate-500">{ui("Registered by ")}{selected.registered_by_name}</p>}<p className="mt-1 text-xs text-slate-500">{ui("Acquisition: ")}{(selected.acquisition_verified || 'pending').replaceAll('_', ' ')}</p></section>}
 
               <PartnerDetail
                 key={selected.id}
@@ -189,7 +222,7 @@ export function CustomerDirectory({selectedId,back}) {
                 subPartners={childrenByParent[selected.id] || []}
                 parentPartner={selectedParent}
                 locationsByCustomer={locationsByCustomer}
-                onSelect={selectCustomer}
+                onSelect={switchBranch}
               />
               </>
             ) : null}

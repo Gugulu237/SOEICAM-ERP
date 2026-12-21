@@ -2,6 +2,7 @@
 /* localized-interface */
 import { ui, uiMessage } from '@/lib/i18n';
 import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
+import CustomerActivityReport,{useCustomerReportPeriod} from './CustomerActivityReport';
 import { usePhoneLayout } from '@/hooks/usePhoneLayout';
 import MobileCustomerOverview from './MobileCustomerOverview';
 import CustomerBillingSummary from './CustomerBillingSummary';
@@ -43,7 +44,7 @@ export default function PartnerDetail({ partner, onChanged, subPartners = [], pa
     setParams(next,{replace:true});
   };
   const phone=usePhoneLayout(),today=businessDate();
-  const [period,setPeriod]=useState(()=>({from:phone?today.slice(0,7)+'-01':'',to:phone?today:''}));
+  const [period,setPeriod]=useCustomerReportPeriod(partner);
   const [mobileSales,setMobileSales]=useState({loading:true,invoices:[],total:null,error:''});
   const [salesReload,setSalesReload]=useState(0);
   const [locations, setLocations] = useState([]);
@@ -52,6 +53,7 @@ export default function PartnerDetail({ partner, onChanged, subPartners = [], pa
   const [spoilOpen, setSpoilOpen] = useState(false),[reportVersion,setReportVersion]=useState(0);
   const headquarters = parentPartner?.id === partner.parent_id && !parentPartner?.parent_id ? parentPartner : null;
   const headquartersId = headquarters?.id;
+  const branchIds = JSON.stringify(subPartners.map(branch => branch.id).sort());
 
   const load = useCallback(async () => {
     const sequence=++loadSequence.current;
@@ -75,14 +77,16 @@ export default function PartnerDetail({ partner, onChanged, subPartners = [], pa
     if(!phone)return;
     let active=true;
     setMobileSales({loading:true,invoices:[],total:null,error:''});
-    const query={...customerInvoiceQuery(partner.id,headquartersId),...(period.from||period.to?{invoice_date:dateRangeQuery(period)}:{})};
+    const branches=JSON.parse(branchIds);
+    const customerScope=!partner.parent_id&&branches.length ? {$in:[partner.id,...branches]} : partner.id;
+    const query={...customerInvoiceQuery(customerScope,headquartersId),...(period.from||period.to?{invoice_date:dateRangeQuery(period)}:{})};
     Promise.all([
       erp.entities.Invoice.aggregate({query,groupBy:'status',sum:['total']}),
       erp.entities.Invoice.filter(query,{sort:'-invoice_date',limit:6,include_total:false}),
     ]).then(([summary,recent])=>{if(active)setMobileSales({period,loading:false,invoices:recent.items,total:summary.rows.reduce((sum,row)=>sum+Number(row.sum_total||0),0),error:''});})
       .catch(error=>{if(active)setMobileSales({period,loading:false,invoices:[],total:null,error:error.message});});
     return()=>{active=false;};
-  },[phone,partner.id,headquartersId,salesReload,period]);
+  },[phone,partner.id,partner.parent_id,headquartersId,branchIds,salesReload,period]);
   const Tools=phone?'details':'div';
   const current=activity?.period===period?activity:null,spoilage=current?.spoilage||[];
   const deliveredCount=current?.orders.reduce((sum,row)=>sum+Number(row.count||0),0);
@@ -120,15 +124,20 @@ export default function PartnerDetail({ partner, onChanged, subPartners = [], pa
         </section>
         {billingSummary}
       </div>}
-      <Tabs value={tab==='sales'||tab==='stock'?tab:'overview'} onValueChange={selectTab}>
+      <Tabs value={tab==='sales'||tab==='stock'||(tab==='payments'&&paymentSummary)?tab:'overview'} onValueChange={selectTab}>
         <TabsList data-customer-tabs aria-label={ui("Customer details")}>
           <TabsTrigger value="overview">{ui("Overview")}</TabsTrigger>
           <TabsTrigger value="stock">{ui("Stock & Expiry")}</TabsTrigger>
           <TabsTrigger value="sales">{ui("Sales")}</TabsTrigger>
+          {paymentSummary&&<TabsTrigger value="payments">{ui("Payments")}</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="overview" className="mt-4 space-y-5">
       <AccountingPeriodPicker {...period} allowOpen maxDate={today} onChange={setPeriod}/>
+      <CustomerActivityReport customer={partner} period={period} onSelect={id=>{
+        const branch=subPartners.find(row=>row.id===id);
+        if(branch)onSelect?.(branch);
+      }}/>
       {phone&&<MobileCustomerOverview invoiceLabel={period.from===today.slice(0,7)+'-01'&&period.to===today?'Invoiced this month':'Invoiced'} partner={partner} balanceLabel={balanceLabel} balance={balance} deliveryBalances={deliveryBalances} billingSummary={billingSummary} sales={mobileSales.invoices} monthlySales={mobileSales.total} loading={mobileSales.loading||mobileSales.period!==period} salesError={mobileSales.error} onRetrySales={()=>setSalesReload(n=>n+1)} subPartners={subPartners} locationsByCustomer={locationsByCustomer} onSelect={onSelect} onEditGps={onEditGps} onSale={onSale}/>}
       {!partner.parent_id && subPartners.length>0 && (
         <PartnerGroupPanel partner={partner} subPartners={subPartners} period={period} deliveryBalances={deliveryBalances} locationsByCustomer={locationsByCustomer} onSelect={onSelect} />
@@ -164,13 +173,13 @@ export default function PartnerDetail({ partner, onChanged, subPartners = [], pa
         <TabsContent value="sales" className="mt-4">
           <PartnerSalesPanel partner={partner} subPartners={subPartners} headquartersId={headquartersId} />
         </TabsContent>
+        {paymentSummary&&<TabsContent value="payments" className="mt-4 space-y-4">{paymentSummary}</TabsContent>}
       </Tabs>
       <Tools className={phone?'rounded-xl border bg-white':'space-y-5'}>
       {phone&&<summary className="min-h-12 cursor-pointer p-3 text-sm font-semibold">{ui('Customer tools and details')}</summary>}
       <div className={phone?'space-y-5 border-t p-3':'space-y-5'}>
       {phone&&canReportSpoilage&&<Button variant="outline" onClick={()=>navigate('/customers/new?parent='+encodeURIComponent(partner.parent_id||partner.id))}><Plus size={15}/>{ui('Add branch')}</Button>}
       <CustomerActionGrid onSale={phone?undefined:onSale} onReceive={onReceive} onSpoilage={canReportSpoilage?()=>setSpoilOpen(true):undefined} onEdit={canReportSpoilage?()=>navigate('/customers/'+partner.id):undefined} disabled={partner.is_active===false}/>
-      {paymentSummary}
       {loadError&&<p role="alert" className="text-sm text-red-700">{uiMessage(loadError)} <button className="underline" onClick={load}>{ui('Retry')}</button></p>}
       <section aria-label={ui("Customer delivery location")} className="hidden sm:block space-y-3 rounded-xl border bg-white p-4">
         <h3 className="text-sm font-semibold">{ui("Customer delivery location")}</h3>

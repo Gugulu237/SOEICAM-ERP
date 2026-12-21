@@ -156,6 +156,7 @@ test('submitting an outlet report derives attribution, changes no stock and reus
   assert.equal(first.report.employee_id, staff.id); assert.equal(first.report.recorded_by, user.id); assert.notEqual(first.report.visit_date, args.visit_date);
   const retry = await outletAction(client, user, args);
   assert.equal(retry.reused, true); assert.deepEqual(writes, ['report']);
+  await assert.rejects(outletAction(client,user,{...args,lines:[{...args.lines[0],observed_price:1000}]}),/reference/);
 });
 
 test('Hotesse cannot assign outlets or review reports and cannot request another employee history', async () => {
@@ -179,12 +180,17 @@ test('a cashier cannot choose the manager dashboard or read invoice/customer ent
 
 test('Hotesse dashboard restricts supplies to assigned outlets and hides supply prices', async () => {
   const entities = { ...outletSupplies(), CustomerLocation: { filter: async query => { assert.deepEqual(query.assigned_hotesse_ids, { $in: [staff.id] }); return [location, { ...location, id: 'other', assigned_hotesse_ids: ['other'] }]; } },
-    OutletVisit: { filter: async query => { if (query.employee_id) assert.equal(query.employee_id, staff.id); else assert.equal(query.location_id, location.id); return []; } }, Product: { filter: async () => [product] } };
+    OutletVisit: { filter: async query => { if(query.$or) {
+      assert.equal(query.report_type,'daily_sales'); assert.deepEqual(query.status,{$in:['reviewed','submitted','draft','returned']});
+      assert.deepEqual(query.$or,[{employee_id:{$in:[staff.id]}},{commission_employee_ids:{$in:[staff.id]}},{last_confirmed_employee_ids:{$in:[staff.id]}}]);
+    } else if(query.report_type==='retail_sale')assert.deepEqual(query.employee_id,{$in:[staff.id]});
+    else if (query.employee_id) assert.equal(query.employee_id, staff.id); else assert.equal(query.location_id, location.id); return []; } }, Product: { filter: async () => [product] } };
   entities.SpoilageRecord = { filter: async () => [] };
+  entities.PayrollRun = {filter:async()=>[]};
   const data = await employeeWorkspaceAction(clientFor(staff, entities), user, { action: 'employeeDashboard', mode: 'admin' });
   assert.equal(data.mode, 'hotesse'); assert.equal(data.locations.length, 1); assert.equal(data.products[0].selling_price, undefined);
   assert.equal(data.outletProducts[location.id][0].opening_quantity, 12);
-  assert.equal(data.outletProducts.other, undefined);
+  assert.equal(data.outletProducts.other, undefined); assert.equal(data.earnings.base_salary,30000); assert.equal(data.earnings.commission,0);
 });
 
 test('General Manager home works without a linked Employee and reports remain service-only', async () => {

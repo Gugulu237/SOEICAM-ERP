@@ -8,6 +8,7 @@ import { erp } from "@/api/erpClient";
 import { formatXAF, formatDate } from "@/lib/formatters";
 import { CUSTOMER_SALE_STATUSES, customerActivityScope, customerInvoiceDetailPath, customerInvoiceQuery } from '@/lib/customer-mobile-summary';
 import { Link } from '@/lib/router';
+import {useCustomerReportPeriod} from './CustomerActivityReport';
 import {dateRangeQuery} from '@/lib/record-period-query';
 import StatusBadge from "@/components/shared/StatusBadge";
 import { ShoppingCart, Receipt } from "lucide-react";
@@ -46,7 +47,7 @@ function Table({ head, children, empty }) {
 export default function PartnerSalesPanel({ partner, subPartners = [], headquartersId }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
-  const [period, setPeriod] = useState({from:'', to:''});
+  const [period, setPeriod] = useCustomerReportPeriod(partner);
   const [result, setResult] = useState(null);
   const [attempt, setAttempt] = useState(0);
   const idsKey = [partner.id, ...subPartners.map(s => s.id)].join(",");

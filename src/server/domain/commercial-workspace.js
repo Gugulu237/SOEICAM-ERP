@@ -1,3 +1,4 @@
+import {customerAcquisitionOwner} from '../../lib/customer-acquisition.js';
 import { requireStaff, audit } from './field-ops.js';
 import { COMMERCIAL_REPORT_ROLES, canViewAllCommercialReports } from '../../lib/operations-access.js';
 import { registrationData, customerGpsData, normalizedPhone, reportScope, periodDates, commercialReport } from './commercial-rules.js';
@@ -26,19 +27,22 @@ export async function readRecords(entity, query = {}) {
   }
 }
 
-const customerView = (c) => Object.fromEntries(['id', 'customer_number', 'parent_id', 'parent_name', 'business_name', 'phone', 'contact_person', 'address', 'town', 'neighbourhood',
-  'gps_lat', 'gps_lng', 'gps_accuracy_m', 'gps_captured_at', 'delivery_instructions', 'acquired_by_id', 'acquired_by_name', 'acquisition_date',
-  'acquisition_verified', 'acquisition_notes', 'acquisition_source', 'registered_by_id', 'registered_employee_id', 'registered_by_name', 'registered_at', 'is_active','delivery_zone_id','delivery_days','route_id','gps_capture_source','delivery_revision'].map((key) => [key, c[key]]));
+const customerView = (c) => ({...Object.fromEntries(['id', 'customer_number', 'parent_id', 'parent_name', 'business_name', 'phone', 'contact_person', 'address', 'town', 'neighbourhood',
+  'gps_lat', 'gps_lng', 'gps_accuracy_m', 'gps_captured_at', 'delivery_instructions', 'acquired_by_name', 'acquisition_date',
+  'acquisition_verified', 'acquisition_notes', 'acquisition_source', 'registered_by_id', 'registered_employee_id', 'registered_by_name', 'registered_at', 'is_active','delivery_zone_id','delivery_days','route_id','gps_capture_source','delivery_revision'].map((key) => [key, c[key]])), acquired_by_id:customerAcquisitionOwner(c)});
 
 // Older attributed customers can have only a registration timestamp. Include
 // those candidates even when they had no sales in the reporting period.
 export async function customerAcquisitions(entity, period, agentId) {
   const scope = agentId ? agentId : {$exists:true,$ne:''};
-  const rows = await readRecords(entity, {acquired_by_id:scope, $or:[
-    {acquisition_date:{$gte:period.from,$lte:period.to}},
-    {acquisition_date:{$in:[null,'']},registered_at:{$exists:true}},
+  const rows = await readRecords(entity, {$and:[
+    {$or:[{acquired_by_id:scope},{registered_employee_id:scope}]},
+    {$or:[{acquisition_date:{$gte:period.from,$lte:period.to}},{acquisition_date:{$in:[null,'']},registered_at:{$exists:true}}]},
   ]});
-  return rows.filter(row => isInDateRange(row.acquisition_date || row.registered_at, period));
+  return rows.filter(row => {
+    const owner = customerAcquisitionOwner(row);
+    return owner && (!agentId || owner === agentId) && isInDateRange(row.acquisition_date || row.registered_at, period);
+  }).map(row => ({...row, acquired_by_id:customerAcquisitionOwner(row)}));
 }
 
 export async function rowsByIds(entity, field, ids, filters = {}) {
@@ -67,7 +71,7 @@ export async function commercialAction(base44, user, body) {
   if (body.action === 'updateCustomerGps') {
     await commercialActor(base44,user,body.commercialId,'update field customer GPS');
     const customer = await svc.entities.Customer.get(body.customerId);
-    if (!customer || customer.is_active === false || (role !== 'admin' && customer.acquired_by_id !== employee?.id && customer.salesperson_id !== employee?.id)) throw new Error('You may update only an active customer registered by or assigned to you');
+    if (!customer || customer.is_active === false || (role !== 'admin' && customerAcquisitionOwner(customer) !== employee?.id && customer.salesperson_id !== employee?.id)) throw new Error('You may update only an active customer registered by or assigned to you');
     const changes=await prepareDeliveryDefinition(svc.entities,customerGpsData(body.location || {}),customer,{user});
     const saved = await svc.entities.Customer.update(customer.id, changes);
     return { customer: customerView(saved) };
@@ -104,10 +108,11 @@ export async function commercialAction(base44, user, body) {
     if (role !== 'admin') throw new Error('Only an administrator can verify customer acquisition');
     if (!['pending', 'verified_unique', 'duplicate', 'rejected'].includes(body.status)) throw new Error('Invalid verification status');
     const customer = await svc.entities.Customer.get(body.customerId);
-    if (!customer?.acquired_by_id) throw new Error('This customer has no recorded acquisition agent');
+    const owner = customerAcquisitionOwner(customer);
+    if (!owner) throw new Error('This customer has no recorded acquisition agent');
     const notes = String(body.notes || '').trim().slice(0, 1000);
     if (['duplicate', 'rejected'].includes(body.status) && !notes) throw new Error('Add a review reason');
-    await svc.entities.Customer.update(customer.id, { acquisition_verified: body.status, acquisition_notes: notes,
+    await svc.entities.Customer.update(customer.id, { acquired_by_id:owner, acquisition_verified: body.status, acquisition_notes: notes,
       acquisition_verified_by: user.id, acquisition_verified_at: new Date().toISOString() });
     await audit(svc, { action: 'verify_customer_acquisition', module: 'customers', entityType: 'Customer', entityId: customer.id,
       userId: user.id, description: `Customer acquisition marked ${body.status}`, reason: notes });
@@ -137,10 +142,14 @@ export async function commercialAction(base44, user, body) {
       products: products.map(product => view(product, ['id', 'name', 'inventory_type', 'image_url', 'size', 'flavor'])) };
   }
   if (body.action === 'fieldCustomers') {
-    const query = commercialId ? { $or: [{ acquired_by_id: commercialId }, { salesperson_id: commercialId }] }
-      : { acquired_by_id: { $exists: true, $ne: '' } };
-    const customers = await readRecords(svc.entities.Customer, query);
-    return { customers: customers.filter(customer => !customer.customer_removed_at).map(customerView) };
+    const scope = commercialId || {$exists:true,$ne:''};
+    const customers = await readRecords(svc.entities.Customer, {$or:[
+      {acquired_by_id:scope}, {registered_employee_id:scope}, ...(commercialId ? [{salesperson_id:commercialId}] : []),
+    ]});
+    return {customers:customers.filter(customer => {
+      const owner = customerAcquisitionOwner(customer);
+      return !customer.customer_removed_at && (commercialId ? owner === commercialId || customer.salesperson_id === commercialId : owner);
+    }).map(customerView)};
   }
 
   if (body.action === 'commercialPerformance') {

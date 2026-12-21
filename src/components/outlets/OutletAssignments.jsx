@@ -40,7 +40,7 @@ export default function OutletAssignments() {
     setDirect(false);setSelected(''); setIds([]); setCreating(true); requestKey.current = crypto.randomUUID();
     setForm({ name: row.business_name || '', address: row.address || '', town: row.town || '', neighbourhood: row.neighbourhood || '' });
   };
-  const chooseOutlet = row => { setDirect(false);setSelected(row.id); setIds(row.assigned_hotesse_ids || []); setCreating(false); setSuccess(''); setError(''); };
+  const chooseOutlet = row => { requestKey.current=crypto.randomUUID(); setDirect(false);setSelected(row.id); setIds(row.assigned_hotesse_ids || []); setCreating(false); setSuccess(''); setError(''); };
   const chooseCustomer = row => {
     setCustomerId(row.id); setSuccess(''); setError('');
     const assigned=locations.find(outlet=>outlet.customer_id===row.id&&outlet.customer_reporting_point);
@@ -53,9 +53,9 @@ export default function OutletAssignments() {
     submitting.current = true; setBusy(true); setError(''); setSuccess('');
     const wasCreating = creating;
     try {
-      const res = await invokeFieldOps(direct?{action:'assignCustomerHotesse',customerId,employeeIds:ids,expectedEmployeeIds:location?.assigned_hotesse_ids||[],requestKey:requestKey.current}:wasCreating
+      const res = await invokeFieldOps(direct?{action:'assignCustomerHotesse',customerId,employeeIds:ids,expectedEmployeeIds:location?.assigned_hotesse_ids||[],expectedAssignmentVersion:location?.hotesse_assignment_version||null,requestKey:requestKey.current}:wasCreating
         ? { action: 'createAssignedOutlet', customerId, employeeIds: ids, requestKey: requestKey.current, ...form }
-        : { action: 'assignHotesse', customerId, locationId: selected, employeeIds: ids,expectedEmployeeIds:location?.assigned_hotesse_ids||[] });
+        : { action: 'assignHotesse', customerId, locationId: selected, employeeIds: ids,expectedEmployeeIds:location?.assigned_hotesse_ids||[],expectedAssignmentVersion:location?.hotesse_assignment_version||null,requestKey:requestKey.current });
       if (res.data.error) throw new Error(res.data.error);
       const saved = res.data.location;
       setLocations(rows => rows.some(row => row.id === saved.id) ? rows.map(row => row.id === saved.id ? saved : row) : [...rows, saved]);

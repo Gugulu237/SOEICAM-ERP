@@ -113,8 +113,9 @@ test('an ongoing run stays saleable for its agent while GM sale and customer-reg
     const deniedRegistration=await handler(request(registration));
     assert.equal(deniedRegistration.status,403); assert.match((await deniedRegistration.json()).error,/read-only/); assert.deepEqual(tables,before);
     client.auth.me=agentLogin;client.entities.Employee.filter=agentStaff;
+    tables.Customer[0].acquired_by_id='another-prospector';
     const response = await handler(request(validSupply({ commercialId: staff.id }))), result = await response.json();
-    assert.equal(response.status, 200, result.error); assert.equal(result.sale.commercial_id, staff.id); assert.equal(result.sale.recorded_by, staff.user_id);
+    assert.equal(response.status, 200, result.error); assert.equal(result.sale.commercial_id, staff.id); assert.equal(result.sale.recorded_by, staff.user_id);assert.equal(result.sale.sales_supply_acquisition_agent_id,'another-prospector');
     assert.equal(tables.CashCollection[0].commercial_id, staff.id); assert.equal(tables.StockBalance[0].quantity, 8);
     const customer = await handler(request(registration));
     const registered = await customer.json(); assert.equal(customer.status, 200, registered.error);
@@ -122,13 +123,12 @@ test('an ongoing run stays saleable for its agent while GM sale and customer-reg
   } finally { delete globalThis.__dailySupplyClient; }
 });
 
-test('monthly commission estimates use configured rates, net posted sales to acquired customers and verified acquisitions only', () => {
+test('monthly commercial activity counts verified acquisitions and keeps stock corrections in their checked workflows', () => {
   const data = { date: '2026-10-18', monthStart: '2026-10-01', employee: { commission_rate_percent: 5, new_customer_bonus: 1000 },
     customers: [{ id: 'own', acquisition_date: '2026-10-01', acquisition_verified: 'verified_unique' }, { id: 'pending', acquisition_date: '2026-10-02', acquisition_verified: 'pending' }, { id: 'older', acquisition_date: '2026-09-01', acquisition_verified: 'verified_unique' }],
     sales: [{ customer_id: 'own', status: 'approved_posted', transaction_date: '2026-10-18', subtotal: 10000, total: 11925 }, { customer_id: 'older', status: 'approved_posted', transaction_date: '2026-10-18', subtotal: 2000 }, { customer_id: 'other', status: 'approved_posted', transaction_date: '2026-10-18', subtotal: 90000 }, { customer_id: 'own', status: 'draft', transaction_date: '2026-10-18', subtotal: 90000 }] };
   const summary = commercialSnapshot(data); assert.equal(summary.registered, 2); assert.equal(summary.verified, 1);
-  assert.equal(summary.commission.eligibleNet, 12000); assert.equal(summary.commission.estimate, 1600);
-  assert.equal(commercialSnapshot({ ...data, employee: {} }).commission.configured, false);
+  assert.equal(summary.today, 11925); assert.equal(summary.drafts.length, 1);
   for (const role of ['admin', 'warehouse_manager']) {
     const context = { user: { id: 'login', role: role === 'admin' ? role : 'user' }, employee: { id: 'staff', role, status: 'active' } };
     assert.throws(() => guardMutation(context, 'SpoilageRecord', 'create', { record_type: 'field_expired_return' }), /checked/);

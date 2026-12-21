@@ -33,6 +33,14 @@ test('immutable registrar employee snapshots link new customers without borrowin
  assert.equal(model.agents.find(a=>a.id==='owner-a').net_sales,100);assert.equal(model.agents.find(a=>a.id==='owner-b').net_sales,100);assert.equal(model.unassigned_customers,1);
 });
 
+test('company customers and their administrative registrars earn no commission even on legacy registrar snapshots',()=>{
+ const companies=[acquired('managed',{acquired_by_id:'',acquisition_source:'management_entry',registered_employee_id:'owner-a',salesperson_id:'owner-a'}),acquired('reviewed',{acquired_by_id:'owner-b',acquisition_source:'management_assignment',registered_employee_id:'owner-a',customer_acquisition_assigned_at:'2026-11-04T12:00:00Z'})];
+ const sales=[sale('ordinary','managed',100),sale('copied-registrar','managed',200,200,{acquisition_agent_id:'owner-a'}),sale('before','reviewed',300),sale('old-registrar','reviewed',400,400,{acquisition_agent_id:'owner-a'}),sale('later-reversal','reviewed',-100,-100,{original_date:'2026-11-03',date:'2026-11-06',is_reversal:true}),sale('after','reviewed',500,500,{date:'2026-11-05'})];
+ const model=customerCommissionModel({employees:staff,customers:companies,sales,...period});
+ assert.deepEqual(model.sales.map(row=>[row.id,row.agent_id]),[['after','owner-b']]);
+ assert.equal(model.agents.find(row=>row.id==='owner-a').eligible_net_sales,0);
+});
+
 test('frozen per-sale acquisition snapshots preserve the original beneficiary including an explicit unassigned snapshot',()=>{
  const customer=acquired('a',{acquired_by_id:'owner-b'}),model=customerCommissionModel({employees:staff,customers:[customer],sales:[sale('frozen','a',100,100,{acquisition_agent_id:'owner-a'}),sale('blank','a',500,500,{acquisition_agent_id:''}),sale('legacy','a',200)],...period});
  const a=model.agents.find(r=>r.id==='owner-a'),b=model.agents.find(r=>r.id==='owner-b');assert.equal(a.net_sales,100);assert.equal(a.registered_customers,0);assert.equal(a.total_customers,0);assert.equal(b.net_sales,200);assert.equal(b.registered_customers,1);
@@ -121,6 +129,23 @@ test('the scoped backend finds frozen acquisition sales after a customer changes
  const before=structuredClone(f.rows),report=await customerCommissionAction(f.client,user,{action:'customerCommissions',month:currentDate.slice(0,7)}),a=report.agents[0];
  assert.equal(a.id,'cashier');assert.equal(a.total_customers,0);assert.equal(a.net_sales,100);assert.equal(a.commission_estimate,5);assert.equal(a.customer_bonus_estimate,0);assert.equal(report.sales[0].salesperson_id,other.id);assert.equal(report.sales[0].agent_id,'cashier');assert.equal(report.customers[0].historical_only,true);assert.deepEqual(f.rows,before);
  const all=await customerCommissionAction(f.client,{id:'gm',role:'admin'},{action:'customerCommissions',month:currentDate.slice(0,7)});assert.equal(all.agents.find(a=>a.id===other.id).net_sales,0);assert.equal(all.agents.find(a=>a.id==='cashier').net_sales,100);
+});
+
+test('parent-billed branch invoices credit only the acquired branch, with one scoped and inspectable source per invoice',async()=>{
+ const f=await backend(),other=await f.s.Employee.create({role:'commercial',status:'active',full_name:'Other agent'});
+ await f.s.Customer.update('customer-a',{acquired_by_id:other.id});
+ const owned=await f.s.Customer.create({parent_id:'customer-a',business_name:'Acquired branch',acquired_by_id:'cashier'});
+ const evidence=sourceFixture();
+ document(evidence,'branch-invoice',{day:currentDate,net:400000,total:400000,tax:0,location_id:owned.id,location_name:'Acquired branch',sales_supply_acquisition_agent_id:other.id});
+ document(evidence,'company-invoice',{day:currentDate,net:100000,total:100000,tax:0});
+ for(const [name,values] of [['Invoice',evidence.invoices],['JournalEntry',evidence.journals],['JournalLine',evidence.journalLines]])f.rows[name].push(...values);
+ f.rows.Account.push({id:'cash',account_type:'asset'});
+ f.rows.InvoiceLine.push({id:'l',invoice_id:'branch-invoice',product_name:'Yogurt',quantity:1000,unit_price:400,total:400000,unit_cost:170});
+ const params={action:'customerCommissions',month:currentDate.slice(0,7)},result=await customerCommissionAction(f.client,user,params),a=result.agents[0];
+ assert.equal(a.eligible_net_sales,400000);assert.equal(a.commission_estimate,20000);assert.equal(75000+a.commission_estimate,95000);assert.equal(result.sales.length,1);assert.equal(result.sales[0].customer_id,owned.id);
+ const source=await customerCommissionAction(f.client,user,{...params,sourceEntryId:'Invoice:branch-invoice'});
+ assert.equal(source.document.lines[0].product_name,'Yogurt');assert.equal(source.document.billing_customer_id,'customer-a');assert.equal('unit_cost' in source.document.lines[0],false);
+ await assert.rejects(customerCommissionAction(f.client,user,{...params,sourceEntryId:'Invoice:company-invoice'}),{status:403});
 });
 
 test('server registration links the actual employee and rejects forged or changed registration snapshots',()=>{

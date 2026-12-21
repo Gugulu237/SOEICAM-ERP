@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
+import {businessDate} from '../src/lib/business-date.js';
 import {createRequire} from 'node:module';
 import {hookRuntime} from './helpers/commercial-ui.mjs';
 const require=createRequire(import.meta.url);
@@ -13,15 +14,16 @@ const output=await build({stdin:{contents:`
   import Zones from './src/components/customers/CustomerDeliveryZones.jsx';
   import MobileOverview from './src/components/customers/MobileCustomerOverview.jsx';
   import PartnerSales from './src/components/customers/PartnerSalesPanel.jsx';
-  const screens={zones:Zones,tasks:Tasks,directory:CustomerDirectory,customers:Customers,mobileOverview:MobileOverview,partnerSales:PartnerSales};
+  import ActivityReport from './src/components/customers/CustomerActivityReport.jsx';
+  const screens={profileActivity:ActivityReport,zones:Zones,tasks:Tasks,directory:CustomerDirectory,customers:Customers,mobileOverview:MobileOverview,partnerSales:PartnerSales};
   export const render=(kind,props)=>renderToStaticMarkup(React.createElement(screens[kind]||List,props));
 `,resolveDir:process.cwd(),loader:'jsx'},bundle:true,platform:'node',format:'cjs',write:false,plugins:[{name:'compact-customers',setup(b){
-  b.onResolve({filter:/^react$/},a=>/(Customers|CustomerQuickList|CustomerMapLinks|CustomerTasks|CustomerActionGrid|CustomerDeliveryZones|MobileCustomerHeader|PartnerSalesPanel)\.jsx$/.test(a.importer)?{path:a.importer.split(/[\\/]/).at(-1),namespace:'hooks'}:undefined);
+  b.onResolve({filter:/^react$/},a=>/(CustomerActivityReport|CustomerBranchSwitcher|Customers|CustomerQuickList|CustomerMapLinks|CustomerTasks|CustomerActionGrid|CustomerDeliveryZones|MobileCustomerHeader|PartnerSalesPanel)\.jsx$/.test(a.importer)?{path:a.importer.split(/[\\/]/).at(-1),namespace:'hooks'}:undefined);
   b.onLoad({filter:/.*/,namespace:'hooks'},({path:key})=>({resolveDir:process.cwd(),contents:"import React from "+JSON.stringify(require.resolve('react'))+";export default {...React,createElement:(tag,props,...children)=>{globalThis.__clients.capture(tag,props,children);return React.createElement(tag,props,...children);}};export const useState=v=>globalThis.__clients.state("+JSON.stringify(key)+",v),useEffect=(fn,deps)=>globalThis.__clients.effect("+JSON.stringify(key)+",fn,deps),useMemo=fn=>fn(),useCallback=fn=>fn;"}));
   const mocks={
     '@/hooks/usePhoneLayout':"export const usePhoneLayout=()=>Boolean(globalThis.__clients.phone);",
     '@/lib/customer-delivery-client':"export const customerDeliveryRequest=body=>globalThis.__clients.deliveryRequest(body);",
-    '@tanstack/react-query':"export const useQuery=options=>options.queryKey?.[0]==='customer-headquarters-delivery-balances'?{data:globalThis.__clients.headquartersBalances}:{data:{zones:[]}};",
+    '@tanstack/react-query':"export const useQuery=options=>options.queryKey?.[0]==='customer-profile-activity'?(globalThis.__clients.activityQuery=options,{data:globalThis.__clients.activity}):options.queryKey?.[0]==='customer-headquarters-delivery-balances'?{data:globalThis.__clients.headquartersBalances}:{data:{zones:[]}};",
     '@/lib/field-ops':"export const invokeFieldOps=async ()=>({data:{customers:globalThis.__clients.customers}}),errorMessage=e=>e.message;",
     '@/components/field/FieldCustomerRegistration':"export default ()=>null;",
     '@/components/customers/CustomerDeliveryPlanner':"export default ()=>null;",
@@ -38,6 +40,7 @@ const output=await build({stdin:{contents:`
     '@/components/customers/CustomerPaymentBadge':"export default ()=>null;",
     '@/components/customers/CustomerPaymentSummary':"export default ()=>null;",
     '@/components/customers/CustomerReceivePayment':"export default ()=>null;",
+    '@/components/outlets/HotesseAssignments':"export default props=>{globalThis.__clients.assignment=props;return null;};",
     '@/components/customers/PartnerDetail':"export default props=>{globalThis.__clients.profile=props;return null;};",
     './GoogleCustomerMap':"export default props=>{globalThis.__clients.map=props;return null;};",
     'next/dynamic':"export default ()=>()=>null;",
@@ -100,7 +103,7 @@ test('customer sales history recovers from a failed read and totals only posted 
     assert.match(loaded,/1[\s\u00a0\u202f,.]?200/);
     assert.doesNotMatch(loaded,/role="alert"|animate-spin/);
     assert.deepEqual(queries.at(-1),{
-      query:{$or:[{customer_id:'east'},{customer_id:'shop',location_id:'east'}],accounting_source:{$ne:'opening_balances'},status:{$in:['posted','partially_paid','paid','overdue']}},
+      query:{$or:[{customer_id:'east'},{customer_id:'shop',location_id:'east'}],accounting_source:{$ne:'opening_balances'},status:{$in:['posted','partially_paid','paid','overdue']},invoice_date:{$gte:businessDate().slice(0,7)+'-01',$lte:businessDate()}},
       groupBy:'status',sum:['total'],
     });
   }finally{state.cleanup();delete globalThis.__clients;}
@@ -166,6 +169,80 @@ test('direct-open customer profiles keep GPS mutation unavailable to drivers and
     try{draw();await state.flush();draw();state.buttons.find(b=>b['aria-label']==='Shop A').onClick();draw();assert.equal(state.profile.partner.id,'shop');assert.equal(state.profile.onEditGps,undefined);}
     finally{state.cleanup();delete globalThis.__clients;}
   }
+});
+
+test('customer activity cards open the supporting records for the same branch, point and date range',()=>{
+  const state=hookRuntime();globalThis.__clients=state;
+  const active={from:'2025-01-01',to:'2025-01-31'};
+  state.activity={branches:[{id:'shop',name:'Shop A',address:'Main road',points:[]},{id:'east',name:'Branch East',points:[]}],
+    totals:{sales:999,outstanding:300,deliveries:1,confirmed_retail:100},finance:{sales:[{id:'s',reference:'INV-7',date:active.from,customer_id:'east',source:'Invoice',amount:999,invoice_id:'inv7'}],
+    invoices:[{id:'inv7',reference:'INV-7',date:active.from,customer_id:'east',amount:999,balance:300,printable:true}]},
+    deliveries:[{id:'d',reference:'DEL-5',date:active.to,customer_id:'east',lines:[{name:'Milk',quantity:10,unit:'cups'}]}],
+    delivered_products:[{id:'milk',name:'Milk',quantity:10,unit:'cups'}],
+    daily:[{id:'retail1',employee:'Alice',confirmed:true,amount:100,date:active.to,customer_id:'east',lines:[]}]};
+  let chosen;
+  const draw=()=>{state.beforeRender();return render('profileActivity',{customer,period:active,locationId:'point-a',onSelect:id=>{chosen=id;}});};
+  try {
+    assert.match(draw(),/href="\/customers\/shop\/invoices\/inv7\?from=activity"/);
+    assert.deepEqual(state.activityQuery.queryKey,['customer-profile-activity','shop','point-a',active.from,active.to]);
+    state.buttons.find(b=>b['aria-label']?.startsWith('Deliveries')).onClick();
+    assert.match(draw(),/DEL-5/);assert.match(draw(),/Quantities delivered by product/);
+    state.buttons.find(b=>b['aria-label']?.startsWith('Confirmed retail sales')).onClick();
+    assert.match(draw(),/Alice/);assert.doesNotMatch(draw(),/DEL-5/);
+    state.buttons.find(b=>b.label==='Branch East').onClick();assert.equal(chosen,'east');
+  }finally{state.cleanup();delete globalThis.__clients;}
+});
+
+test('customer profiles switch between visible branches and headquarters while retaining the selected report',async()=>{
+  const state=hookRuntime();globalThis.__clients=state;
+  const east={id:'east',parent_id:'shop',business_name:'East branch'};
+  const west={id:'west',parent_id:'shop',business_name:'West branch'};
+  state.customers=[customer,east,west,{id:'elsewhere',business_name:'Unrelated shop'},
+    {...west,id:'removed',business_name:'Removed branch',customer_removed_at:'2026-10-01'}];
+  state.session={role:'admin',user:{role:'admin'},isAdmin:true};
+  state.query='view=list&customer=east&tab=sales';
+  const draw=()=>{state.beforeRender();return render('directory',{selectedId:new URLSearchParams(state.query).get('customer')});};
+  try{
+    draw();await state.flush();draw();await state.flush();const html=draw();
+    assert.match(html,/Shop A/);assert.match(html,/West branch/);assert.doesNotMatch(html,/Unrelated shop|Removed branch/);
+    let switcher=state.controls.find(c=>c['aria-label']==='Customer and branches');
+    assert.equal(switcher.value,'east');
+    switcher.onChange({target:{value:'west'}});draw();
+    assert.equal(state.profile.partner.id,'west');assert.equal(state.assignment.customerId,'west');
+    assert.equal(new URLSearchParams(state.query).get('tab'),'sales');
+    switcher=state.controls.find(c=>c['aria-label']==='Customer and branches');
+    switcher.onChange({target:{value:'shop'}});draw();
+    assert.equal(state.profile.partner.id,'shop');assert.equal(state.assignment.customerId,'shop');
+  }finally{state.cleanup();delete globalThis.__clients;}
+});
+
+test('commercial branch navigation uses only the customer records returned for the agent',async()=>{
+  const state=hookRuntime();globalThis.__clients=state;
+  state.session={role:'commercial',employee:{id:'agent',status:'active'}};
+  state.query='customer=east';
+  state.customers=[{id:'west',parent_id:'hidden-hq',business_name:'West branch'},
+    {id:'east',parent_id:'hidden-hq',business_name:'East branch'},
+    {id:'elsewhere',parent_id:'other-group',business_name:'Unrelated shop'}];
+  const draw=()=>{state.beforeRender();return render('tasks',{});};
+  try{
+    draw();await state.flush();const html=draw();
+    assert.match(html,/West branch/);assert.doesNotMatch(html,/hidden-hq|Unrelated shop/);
+    const switcher=state.controls.find(c=>c['aria-label']==='Customer and branches');
+    switcher.onChange({target:{value:'hidden-hq'}});assert.equal(new URLSearchParams(state.query).get('customer'),'east');
+    switcher.onChange({target:{value:'west'}});draw();assert.equal(new URLSearchParams(state.query).get('customer'),'west');
+  }finally{state.cleanup();delete globalThis.__clients;}
+});
+
+test('customer menu shows the sales by customer report to staff with reporting access',()=>{
+  const state=hookRuntime();globalThis.__clients=state;
+  const draw=session=>{state.session=session;state.beforeRender();return render('customers',{});};
+  try{
+    assert.match(draw({role:'admin'}),/href="\/sales-reports\?report=customers"/);
+    assert.match(draw({role:'employee',allowedModules:['customers','sales_reports']}),/Sales by customer/);
+    assert.doesNotMatch(draw({role:'employee',allowedModules:['customers']}),/Sales by customer/);
+    assert.doesNotMatch(draw({role:'commercial',employee:{id:'agent'}}),/Sales by customer/);
+    assert.doesNotMatch(draw({role:'admin',principalRole:'employee',allowedModules:['customers']}),/Sales by customer/);
+  }finally{state.cleanup();delete globalThis.__clients;}
 });
 
 test('customer names open immediately without exposing preview details or a GPS action',()=>{

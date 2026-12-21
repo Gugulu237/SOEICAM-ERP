@@ -88,6 +88,20 @@ function withJournalProof(register,invoices,fields,journals,corrections){
  })};
 }
 
+export async function verifiedRegisterDocuments(stores,invoices,fieldSales,from,to) {
+  const inPeriod=date=>typeof date==='string'&&date>=from&&date<=to;
+  const vatCandidates=invoices.filter(row=>!row.field_sale_id&&Object.hasOwn(row,'invoice_vat_correction')&&(inPeriod(row.invoice_date)||inPeriod(row.sale_reversal?.date)));
+  const journalIds=[...invoices,...fieldSales].flatMap(row=>[row.journal_id,row.sale_reversal?.journal_id]);
+  const journals=new Map((await rowsByIds(stores.JournalEntry,'id',[...journalIds,...vatCandidates.map(row=>row.invoice_vat_correction?.journal_id)])).map(row=>[row.id,row]));
+  const valid=(row,type)=>{const journal=journals.get(row.journal_id),reversal=row.sale_reversal?journals.get(row.sale_reversal.journal_id):null;return journal?.status==='posted' && journal.source_document_type===type && journal.source_document_id===(row.field_sale_id || row.id)&&(!row.sale_reversal||reversal?.status==='posted'&&reversal.source_document_type==='SaleReversal'&&reversal.source_document_id===journal.id&&reversal.reversal_of===journal.id);};
+  const checkedInvoices=invoices.filter(row=>valid(row,row.field_sale_id?'FieldSale':'Invoice')),checkedFields=fieldSales.filter(row=>valid(row,'FieldSale'));
+  const warnings=invoices.length+fieldSales.length-checkedInvoices.length-checkedFields.length;
+  const checkedInvoiceIds=new Set(checkedInvoices.map(row=>row.id));
+  const {corrections,warnings:vatWarnings}=await verifiedVatCorrections(stores,vatCandidates.filter(row=>checkedInvoiceIds.has(row.id)),journals);
+  const effectiveInvoices=checkedInvoices.map(invoice=>corrections.get(invoice.id)?.invoice||invoice);
+  return {checkedInvoices,checkedFields,effectiveInvoices,journals,corrections,warnings,vatWarnings};
+}
+
 export async function companySalesAction(base44, user, body) {
   const { role, employee } = await requireStaff(base44, user, ROLE_KEYS, 'company sales register');
   const catalogue=role==='admin'?await base44.auth?.roleCatalogue?.():null;
@@ -102,16 +116,8 @@ export async function companySalesAction(base44, user, body) {
     readRecords(stores.Invoice, { status: { $in: [...postedInvoiceStatuses,'credited'] }, $or:[{invoice_date: { $gte: from, $lte: to }},{sale_reversal_date:{$gte:from,$lte:to}},{payment_type:{$ne:'cash'},balance:{$gt:0}}] }),
     readRecords(stores.FieldSale, { status: 'approved_posted', supply_kind:{$ne:'exchange'}, $or:[{transaction_date: { $gte: from, $lte: to }},{sale_reversal_date:{$gte:from,$lte:to}},{amount_due:{$gt:0}}] }),
   ]);
-  const inPeriod=date=>typeof date==='string'&&date>=from&&date<=to;
-  const vatCandidates=invoices.filter(row=>!row.field_sale_id&&Object.hasOwn(row,'invoice_vat_correction')&&(inPeriod(row.invoice_date)||inPeriod(row.sale_reversal?.date)));
-  const journalIds=[...invoices,...fieldSales].flatMap(row=>[row.journal_id,row.sale_reversal?.journal_id]);
-  const journals=new Map((await rowsByIds(stores.JournalEntry,'id',[...journalIds,...vatCandidates.map(row=>row.invoice_vat_correction?.journal_id)])).map(row=>[row.id,row]));
-  const valid=(row,type)=>{const journal=journals.get(row.journal_id),reversal=row.sale_reversal?journals.get(row.sale_reversal.journal_id):null;return journal?.status==='posted' && journal.source_document_type===type && journal.source_document_id===(row.field_sale_id || row.id)&&(!row.sale_reversal||reversal?.status==='posted'&&reversal.source_document_type==='SaleReversal'&&reversal.source_document_id===journal.id&&reversal.reversal_of===journal.id);};
-  const checkedInvoices=invoices.filter(row=>valid(row,row.field_sale_id?'FieldSale':'Invoice')),checkedFields=fieldSales.filter(row=>valid(row,'FieldSale'));
-  const warnings=invoices.length+fieldSales.length-checkedInvoices.length-checkedFields.length;
-  const checkedInvoiceIds=new Set(checkedInvoices.map(row=>row.id));
-  const {corrections,warnings:vatWarnings}=await verifiedVatCorrections(stores,vatCandidates.filter(row=>checkedInvoiceIds.has(row.id)),journals);
-  const effectiveInvoices=checkedInvoices.map(invoice=>corrections.get(invoice.id)?.invoice||invoice);
+  const {checkedInvoices,checkedFields,effectiveInvoices,journals,corrections,warnings,vatWarnings} =
+    await verifiedRegisterDocuments(stores,invoices,fieldSales,from,to);
   const includeReport=body.includeReport===true,includeProducts=includeReport&&body.includeProducts===true;
   let register=companySalesRegister({invoices:effectiveInvoices,fieldSales:checkedFields,from,to});
   if(includeReport)register=withJournalProof(register,checkedInvoices,checkedFields,journals,corrections);

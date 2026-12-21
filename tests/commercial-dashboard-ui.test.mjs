@@ -28,12 +28,12 @@ test('own Commercial dashboard exposes entry while management reports remain rea
     } }] });
   const module = { exports: {} };
   new Function('require', 'module', 'exports', output.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports);
-  const data = { employee: { id: 'agent-a', full_name: 'Agent A' }, date: '2026-10-18', monthStart: '2026-10-01', runs: [{ id: 'run-a', driver_name: 'Driver A', vehicle_name: 'Van A', dispatch_number: 'RUN-A', dispatch_date: '2026-10-17', status: 'in_transit', can_supply: true }] };
+  const data = { earnings:{base_salary:75000,eligible_sales:12000,commission_rate_percent:5,commission:600}, employee: { id: 'agent-a', full_name: 'Agent A' }, date: '2026-10-18', monthStart: '2026-10-01', runs: [{ id: 'run-a', driver_name: 'Driver A', vehicle_name: 'Van A', dispatch_number: 'RUN-A', dispatch_date: '2026-10-17', status: 'in_transit', can_supply: true }] };
   const label = children => (Array.isArray(children) ? children : [children]).filter(child => typeof child === 'string').join('');
   try {
     globalThis.__commercialButtons = [];
     const own = module.exports.render({ data, managing:false });
-    assert.match(own, /Record sale/); assert.match(own, /Acquired customers/);
+    assert.match(own, /Record sale/); assert.match(own, /Revenue from customers you acquired/); assert.match(own, /Sales commission \(5%\)/); assert.match(own, /600/); assert.match(own, /Acquired customers/);
     assert.match(own, /Exchanges/); assert.match(own, /Performance &amp; rewards/); assert.doesNotMatch(own, /Commission estimate this month|Cash awaiting clearance|Your day in the field/);
     assert.doesNotMatch(own, /Driver A|Van A|Supply date/);
     const sale = globalThis.__commercialButtons.find(button => label(button.children) === 'Record sale');

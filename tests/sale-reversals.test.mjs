@@ -115,7 +115,7 @@ test('reversing a reclassified and VAT-corrected invoice cancels its effective r
  const report={invoices:await s.Invoice.list(),journals:await s.JournalEntry.list(),journalLines:await s.JournalLine.list(),accounts:await s.Account.list(),from:date,to:date};
  const verified=verifiedCommissionSales(report);
  assert.equal(verified.unverified_sales,0);
- assert.deepEqual(verified.sales.map(sale=>sale.net),[total,-total]);
+ assert.deepEqual(verified.sales.map(sale=>sale.net),[subtotal,-subtotal]);
  const missingCorrection=verifiedCommissionSales({...report,journals:report.journals.filter(journal=>journal.id!==vat.id)});
  assert.equal(missingCorrection.unverified_sales,1);
  assert.deepEqual(missingCorrection.sales,[]);
@@ -287,7 +287,7 @@ test('Commercial sales, product quantities and commission estimates recognize co
  const report=commercialReport(input);assert.equal(report.agents[0].total,-1000);assert.equal(report.supplies[0].products[0].quantity,-2);assert.equal(report.agents[0].deliveries,0);
  assert.equal(commercialReport({...input,from:past,to:past}).agents[0].total,1000);
  assert.equal(dailySupplySummary([sale],correction).approved,-1000);assert.equal(dailySupplySummary([sale],correction).credit,-1000);
- const dashboard=commercialSnapshot({sales:[sale],customers:[{id:'customer'}],date:correction,monthStart:'2026-11-01'});assert.equal(dashboard.month,-1000);assert.equal(dashboard.commission.eligibleNet,-1000);
+ const dashboard=commercialSnapshot({sales:[sale],customers:[{id:'customer'}],date:correction,monthStart:'2026-11-01'});assert.equal(dashboard.month,-1000);assert.equal(dashboard.today,-1000);
 });
 
 test('the sales report flags missing reversal journals instead of accepting an unproven negative sale',async()=>{

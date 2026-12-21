@@ -1,3 +1,5 @@
+import {customerDirectoryIndex} from '../domain/customer-directory-index.js';
+import {commissionSaleOwner} from '../../lib/customer-acquisition.js';
 import {employeeStockAction,EMPLOYEE_STOCK_ACTIONS} from '../domain/employee-stock.js';
 import {centralInventoryMode} from '../domain/centralized-inventory-policy.js';
 import {centralDegustationAction,CENTRAL_DEGUSTATION_ACTIONS} from '../domain/central-degustation.js';
@@ -182,6 +184,7 @@ export default async function (req) {
     if(action==='reviewOutletReplacement')return Response.json(await reviewOutletReplacement(base44,user,body));
     if(action==='accountantStockRegister')return Response.json(await accountantStockRegister(base44,user,body));
     if(action==='promotionExchangeReport')return Response.json(await promotionExchangeReport(base44,user,body));
+    if(action==='customerDirectoryIndex')return Response.json(await customerDirectoryIndex(base44,user));
     if(CUSTOMER_COMMISSION_ACTIONS.includes(action))return Response.json(await customerCommissionAction(base44,user,body));
     // Report-only Supply Chain grants use sales_reports, without opening the
     // agent's operational Commercial module. The report handler checks both.
@@ -203,14 +206,14 @@ export default async function (req) {
       : inActions(['batchCatalogue','batchTrace','reviewStockLot']) ? 'quality'
       : action === 'businessOverview' ? 'reports'
       : ['accountPosition', 'cashFlowReport'].includes(action) ? 'accounting'
-      : inActions(['recordOutletRetailSale','submitOutletVisit','submitDeliveryShelfCheck','outletShelfOverview','outletReports','outletRoster','assignCustomerHotesse','assignHotesse','createAssignedOutlet','reviewOutletVisit']) ? 'outlets'
+      : inActions(['recordOutletRetailSale','prepareOutletVisit','saveOutletVisitDraft','submitOutletVisit','submitDeliveryShelfCheck','outletShelfOverview','outletReports','outletRoster','assignCustomerHotesse','assignHotesse','createAssignedOutlet','returnOutletVisit','reviewOutletVisit']) ? 'outlets'
       : inActions(['commercialDepositCash','commercialCashiers','registerCustomer','fieldCustomers','commercialPerformance','verifyFieldCustomer','commercialDailySupplies','updateCustomerGps','commercialReturns','recordExpiredReturn','replaceExpiredReturn','saveSale','proposedJournal','approveSale','returnSale','rejectSale']) ? 'commercial'
       : null;
     if (!module && !['employeeDashboard','companySales'].includes(action)) throw new Error('Unknown function action.');
     if(approvalActionTargets[action]&&(await base44.auth.staff?.())?.full_access_modules?.includes('approvals'))module='approvals';
     if(module){
       const ownCommercial=['saveSale','commercialDepositCash','commercialCashiers','registerCustomer','updateCustomerGps','commercialDailySupplies','submitHandover'].includes(action);
-      const ownOutlet=['recordOutletRetailSale','submitOutletVisit','submitDeliveryShelfCheck'].includes(action);
+      const ownOutlet=['recordOutletRetailSale','prepareOutletVisit','saveOutletVisitDraft','submitOutletVisit','submitDeliveryShelfCheck'].includes(action);
       await selectFeature(module,ownCommercial?'commercial':ownOutlet?'hotesse':['driverActivity','driverReceiveLoad','driverSaveDeliveryPlan'].includes(action)?'driver':'admin');
       base44.auth.assertModule?.(module);
     }
@@ -241,7 +244,7 @@ export default async function (req) {
       return Response.json(await dispatchAction(base44, user, body));
     }
 
-    if (['recordOutletRetailSale','submitOutletVisit', 'submitDeliveryShelfCheck', 'outletShelfOverview', 'outletReports', 'outletRoster', 'assignCustomerHotesse','assignHotesse', 'createAssignedOutlet', 'reviewOutletVisit'].includes(action)) {
+    if (['recordOutletRetailSale','prepareOutletVisit','saveOutletVisitDraft','submitOutletVisit', 'submitDeliveryShelfCheck', 'outletShelfOverview', 'outletReports', 'outletRoster', 'assignCustomerHotesse','assignHotesse', 'createAssignedOutlet', 'returnOutletVisit', 'reviewOutletVisit'].includes(action)) {
       return Response.json(await outletAction(base44, user, body));
     }
 
@@ -406,6 +409,9 @@ export default async function (req) {
         location_id: location?.id || '',
         location_name: location?.name || '',
         transaction_date: transactionDate,
+        sales_supply_acquisition_customer_id: customer.id,
+        sales_supply_acquisition_agent_id: commissionSaleOwner({date:transactionDate}, customer),
+        sales_supply_registration_user_id: customer.registered_by_id || '',
         payment_type: paymentType,
         supply_kind: exchangeOnly ? 'exchange' : replacements.length ? 'sale_exchange' : 'sale',
         price_includes_vat:true,

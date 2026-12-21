@@ -1,5 +1,7 @@
+import {fieldCompensation} from '@/lib/field-compensation';
 import {usePhoneLayout} from '@/hooks/usePhoneLayout';
 import MobileEmployeeOverview from '@/components/employees/MobileEmployeeOverview';
+import HotesseAssignments from '@/components/outlets/HotesseAssignments';
 import { usesClerk } from '@/lib/auth-provider';
 import { staffInvitationStatuses } from '@/lib/staff-invitations-client';
 
@@ -27,7 +29,7 @@ export default function EmployeeProfile() {
 
   const { id } = useParams();
   const phone=usePhoneLayout();
-  const { role } = useCurrentUser();
+  const { role,user } = useCurrentUser();
   const [employee, setEmployee] = useState(null);
   const [catalogue, setCatalogue] = useState(null);
   const [period,setPeriod]=useState({from:'',to:''});
@@ -68,11 +70,14 @@ export default function EmployeeProfile() {
   const definition = catalogue?.roles?.[employee.role];
   const pending = records.requests.filter(request => pendingRequest(request.status));
   const accountLabel=usesClerk()?(accountInfo?.employeeId===id?({linked:ui('Login linked'),invited:ui('Invitation sent'),ready:ui('Ready to invite'),unlinked:ui('Not invited')})[accountInfo.status]||ui('Not linked'):accountError?ui('Not available'):ui('Checking...')):employee.user_id?ui('Login linked'):ui('Login not linked');
+  const assignments = user?.role==='admin'&&employee.role==='hotesse'&&employee.status==='active'&&!employee.employee_removed_at&&<HotesseAssignments key={id} employeeId={id}/>;
   return <div className="space-y-5">
     {phone&&<MobileEmployeeOverview employee={employee} roleName={definition?.label||roleLabel(employee.role)} onEdit={()=>setEditing(true)} accountLabel={accountLabel}/>}
+    {phone&&assignments}
     <details className={phone?'rounded-xl border bg-white p-4':'contents'} open={!phone}><summary className={phone?'cursor-pointer text-sm font-semibold':'hidden'}>{ui('All employment records')}</summary>
     <Link to="/team-workspaces?section=people" className="text-sm font-medium text-primary hover:underline">{ui("← All employees")}</Link>
     <header className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border bg-white p-5"><div><p className="text-xs font-semibold uppercase tracking-wider text-green-700">{ui("GM employee overview")}</p><h1 className="mt-1 text-2xl font-bold">{employee.full_name}</h1><p className="mt-1 text-sm text-slate-600">{employee.job_title || ui("No job title")} · {definition?.label || roleLabel(employee.role)} · {employee.employee_number || ui("No employee number")}</p><div className="mt-3"><StatusBadge status={employee.status || 'active'} /></div></div><Button onClick={() => setEditing(true)}>{ui("Edit employee")}</Button></header>
+    {!phone&&assignments}
     <AccountingPeriodPicker {...period} allowOpen onChange={setPeriod}/>
     <p className="text-xs text-muted-foreground">{ui('Showing the latest 50 records per activity in this period.')}</p>
     {loading && <p role="status">{ui("Loading...")}</p>}
@@ -80,7 +85,7 @@ export default function EmployeeProfile() {
     {reportError && <p role="alert" className="rounded-lg bg-slate-50 p-3 text-sm text-slate-800">{reportError}</p>}
     <section className="rounded-xl border bg-white p-5"><h2 className="font-semibold">{ui("Profile and assignment")}</h2><dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2"><div><dt className="text-slate-500">{ui("Role")}</dt><dd>{definition?.label || roleLabel(employee.role)}</dd></div><div><dt className="text-slate-500">{ui("Department")}</dt><dd>{employee.department_name || ui("Not assigned")}</dd></div><div><dt className="text-slate-500">{ui("Contact")}</dt><dd>{employee.email || ui("No email")}{employee.phone ? ` · ${employee.phone}` : ''}</dd></div><div><dt className="text-slate-500">{ui("Start date")}</dt><dd>{employee.start_date ? formatDate(employee.start_date) : ui("Not recorded")}</dd></div><div className="sm:col-span-2"><dt className="text-slate-500">{ui("Responsibilities")}</dt><dd>{employee.responsibilities || definition?.summary || ui("Not recorded")}</dd></div></dl></section>
     <section className="rounded-xl border bg-white p-5"><h2 className="font-semibold">{ui('Employment and account')}</h2><dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
-      {[[ui('Employee number'),employee.employee_number||'—'],[ui('Job Title'),employee.job_title||'—'],[ui('Contract'),statusLabel(employee.contract_type)],[ui('Status'),statusLabel(employee.status)],[ui('Salary'),formatXAF(employee.base_salary)],[ui('Payment method'),statusLabel(employee.payment_method)]].map(([label,value])=><div key={label}><dt className="text-slate-500">{label}</dt><dd className="mt-1 break-words">{value}</dd></div>)}
+      {[[ui('Employee number'),employee.employee_number||'—'],[ui('Job Title'),employee.job_title||'—'],[ui('Contract'),statusLabel(employee.contract_type)],[ui('Status'),statusLabel(employee.status)],[ui('Salary'),formatXAF(fieldCompensation(employee,definition?.template_role)?.base_salary??employee.base_salary)],[ui('Payment method'),statusLabel(employee.payment_method)]].map(([label,value])=><div key={label}><dt className="text-slate-500">{label}</dt><dd className="mt-1 break-words">{value}</dd></div>)}
       <div><dt className="text-slate-500">{ui('Account')}</dt><dd className="mt-1">{usesClerk()?(accountInfo?.employeeId===id?({linked:ui('Login linked'),invited:ui('Invitation sent'),ready:ui('Ready to invite'),unlinked:ui('Not invited')})[accountInfo.status]||ui('Not linked'):accountError?ui('Not available'):ui('Checking...')):employee.user_id?ui('Linked'):ui('Not linked')}</dd></div><div><dt className="text-slate-500">{ui('Account email')}</dt><dd className="mt-1 break-all">{employee.user_email||employee.email||'—'}</dd></div>
     </dl><div className="mt-4"><EmployeeSignInAction employee={employee} onSaved={load} /></div>{accountError&&<p role="alert" className="mt-3 text-sm text-slate-800">{uiMessage(accountError)}</p>}</section>
     <section className="rounded-xl border bg-white p-5"><h2 className="font-semibold">{ui("Expense requests")}</h2><p className="mt-1 text-xs text-slate-500">{pending.length}{ui(" draft, awaiting approval or approved for payment. Latest 50 shown.")}</p><div className="mt-3 divide-y">{records.requests.map(request => <div key={request.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"><div><p className="font-medium">{request.title || request.request_number}</p><p className="text-xs text-slate-500">{request.request_number} · {request.request_date ? formatDate(request.request_date) : ui("No date")}</p></div><div className="flex items-center gap-3"><span>{formatXAF(request.amount)}</span><StatusBadge status={request.status} /></div></div>)}{!records.requests.length && <p className="py-4 text-sm text-slate-500">{ui("No expense requests recorded.")}</p>}</div></section>

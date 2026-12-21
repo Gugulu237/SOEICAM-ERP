@@ -28,6 +28,11 @@ async function period(stores,date) {
   if(!periods.length || periods.some(p=>p.status!=='open'))throw Error('An open accounting period is required for this payroll date.');
 }
 const total=lines=>({employee_count:lines.length,total_gross:round2(lines.reduce((n,l)=>n+Number(l.gross_pay || 0),0)),total_deductions:round2(lines.reduce((n,l)=>n+Number(l.statutory_deductions || 0)+Number(l.other_deductions || 0)+Number(l.loan_repayment || 0)+Number(l.salary_advance || 0)+Number(l.employee_advance_recovery || 0),0)),total_net:round2(lines.reduce((n,l)=>n+Number(l.net_pay || 0),0))});
+function requestedPay(snapshot){
+  const amounts=payslipAmounts({base_salary:snapshot.employee_source_base_salary,variable_pay:snapshot.sales_earnings?.commission||0});
+  return {amounts,requested:{requested_base_salary:amounts.base_salary,requested_gross_pay:amounts.gross_pay,requested_net_pay:amounts.net_pay}};
+}
+
 async function paymentsFor(stores,runId) {return readRecords(stores.Payment,{payment_type:'salary_payment',payroll_run_id:runId,status:'posted'});}
 function settlement(lines,payments) {
   const result=lines.map(line=>{
@@ -45,17 +50,22 @@ export async function payrollWorkspace(stores,context,runId='') {
   const [lines,payments,treasury,accounts,history,staff,advances]=await Promise.all([
     run?readRecords(stores.PayrollLine,{payroll_id:run.id}):[],run?paymentsFor(stores,run.id):[],
     readRecords(stores.TreasuryAccount),readRecords(stores.Account),
-    run?readRecords(stores.AuditLog,{module:'payroll',entity_id:run.id}):[],payrollEmployeeData(stores),payrollAdvances(stores),
+    run?readRecords(stores.AuditLog,{module:'payroll',entity_id:run.id}):[],payrollEmployeeData(stores,role==='admin'&&run&&openStatuses.includes(run.status)?run.period_name:''),payrollAdvances(stores),
   ]);
   const paid=settlement(lines,payments),treasuryIds=new Set(treasury.map(t=>t.gl_account_id));
-  paid.lines=paid.lines.map(line=>{const current=staff.byId.get(line.employee_id)?.snapshot;return {...line,employee_role:current?.employee_role||line.employee_role,employee_role_label:current?.employee_role_label||line.employee_role_label,employee_role_rank:current?.employee_role_rank??line.employee_role_rank,employee_current_name:current?.employee_name||line.employee_name,employee_current_base_salary:current?.employee_source_base_salary??line.employee_source_base_salary,employee_current_fingerprint:current?.employee_source_fingerprint,employee_data_changed:employeePayrollChanged(line,current)};}).sort(payrollHierarchy);
+  paid.lines=paid.lines.map(line=>{const current=staff.byId.get(line.employee_id)?.snapshot;return {...line,employee_role:current?.employee_role||line.employee_role,employee_role_label:current?.employee_role_label||line.employee_role_label,employee_role_rank:current?.employee_role_rank??line.employee_role_rank,employee_current_name:current?.employee_name||line.employee_name,employee_current_base_salary:current?.employee_source_base_salary??line.employee_source_base_salary,employee_current_fingerprint:current?.employee_source_fingerprint,employee_data_changed:openStatuses.includes(run.status)&&employeePayrollChanged(line,current)};}).sort(payrollHierarchy);
 
   const visibleAdvances=visibleTreasuryDocuments(role,advances,treasury);
   const available=new Map();
   for(const advance of visibleAdvances)if(advance.status==='posted')available.set(advance.party_id,round2((available.get(advance.party_id)||0)+advanceBalance(advance)));
   const employeeList=staff.rows.filter(({employee})=>employee.status==='active' && (role==='admin'||visibleAdvances.some(p=>p.party_id===employee.id)));
   const priorPostings=role==='admin' && run && run.status!=='posted' ? await priorSalaryPostings(stores,accounts,run.period_name) : null;
-  return {role,runs,employee_count:staff.rows.length,run:run?{...run,total_paid:paid.total_paid,total_outstanding:paid.total_outstanding}:null,lines:paid.lines.map(line=>({...line,available_advance:available.get(line.employee_id)||0})),payments:visibleTreasuryDocuments(role,payments,treasury).map(p=>role==='admin'?p:({...p,receipt_posting_snapshot:undefined})),
+  const visibleLines=paid.lines.map(line=>{
+    const visible={...line,available_advance:available.get(line.employee_id)||0};
+    if(role!=='admin'&&line.sales_earnings){const {sources,...amounts}=line.sales_earnings;visible.sales_earnings=amounts;}
+    return visible;
+  });
+  return {role,runs,employee_count:staff.rows.length,run:run?{...run,total_paid:paid.total_paid,total_outstanding:paid.total_outstanding}:null,lines:visibleLines,payments:visibleTreasuryDocuments(role,payments,treasury).map(p=>role==='admin'?p:({...p,receipt_posting_snapshot:undefined})),
     advance_employees:employeeList.map(({employee})=>({id:employee.id,name:employee.full_name,outstanding_advance:available.get(employee.id)||0})),
     prior_salary_postings:priorPostings,
     advances:visibleAdvances.map(p=>({id:p.id,party_id:p.party_id,party_name:p.party_name,payroll_advance_kind:p.payroll_advance_kind,status:p.status,amount:Number(p.amount),payment_date:p.payment_date||'',reference:p.reference||p.payroll_advance_authorization_reference,treasury_account_name:p.treasury_account_name||'',remaining_amount:advanceBalance(p)})),
@@ -77,7 +87,7 @@ async function bookPayroll(stores,context,run,body) {
   const lines=await readRecords(stores.PayrollLine,{payroll_id:run.id});
   if(!lines.length || lines.length!==Number(run.employee_count) || lines.some(l=>!l.payroll_reviewed_by || !l.payroll_reviewed_at || l.payroll_review_revision!==l.payroll_line_revision))throw Error('Open, review and save every employee payslip before approval.');
   for(const l of lines){const calculated=payslipAmounts(l);if(calculated.gross_pay!==Number(l.gross_pay) || calculated.net_pay!==Number(l.net_pay) || Number(l.loan_repayment || 0) || Number(l.salary_advance || 0))throw Error('The reviewed payslip amounts do not reconcile.');}
-  const currentStaff=await payrollEmployeeData(stores);
+  const currentStaff=await payrollEmployeeData(stores,run.period_name);
   if(lines.some(line=>employeePayrollChanged(line,currentStaff.byId.get(line.employee_id)?.snapshot)))throw conflict('Employee information changed. Update this payroll from employees and review the affected payslips before approval.');
   const totals=total(lines);
   if(['employee_count','total_gross','total_deductions','total_net'].some(k=>Number(run[k])!==totals[k]) || totals.total_gross<=0)throw Error('Payroll totals changed. Review the employee payslips again.');
@@ -178,9 +188,12 @@ export async function payrollAction(stores,context,body) {
     const reused=!existing && (await stores.PayrollRun.filter({payroll_request_key:body.requestKey},'id',1))[0];
     if(reused){if(reused.period_name!==period_name)throw conflict('This save reference belongs to another payroll period.');return reused;}
     if(!existing && (await stores.PayrollRun.filter({period_name},'id',1)).length)throw conflict('A payroll run already exists for this period. Open that run instead.');
-    const staff=await payrollEmployeeData(stores),employees=staff.rows.filter(row=>row.employee.status==='active').map(row=>row.employee);
+    const staff=await payrollEmployeeData(stores,period_name),employees=staff.rows.filter(row=>row.employee.status==='active').map(row=>row.employee);
     if(!employees.length)throw Error('Add active employees before calculating payroll.');
-    const lines=employees.map(e=>{const base=payrollMoney(e.base_salary ?? 0),values=payslipAmounts({base_salary:base});return {...values,...staff.byId.get(e.id).snapshot,employee_id:e.id,employee_name:e.full_name,requested_base_salary:base,requested_gross_pay:base,requested_net_pay:base,payroll_line_revision:0,status:'calculated'};});
+    const lines=employees.map(employee=>{
+      const {snapshot}=staff.byId.get(employee.id),{amounts,requested}=requestedPay(snapshot);
+      return {...amounts,...requested,...snapshot,employee_id:employee.id,payroll_line_revision:0,status:'calculated'};
+    });
     const changes={period_name,month,year,status:'calculated',...total(lines),payroll_workflow_version:2,payroll_revision:Number(existing?.payroll_revision || 0)+1,approved_by:'',approved_at:'',...(existing?{}:{payroll_request_key:body.requestKey,created_by:context.user.email})};
     const run=existing?await stores.PayrollRun.update(existing.id,changes):await stores.PayrollRun.create(changes);
     if(existing)await stores.PayrollLine.deleteMany({payroll_id:existing.id});
@@ -191,14 +204,28 @@ export async function payrollAction(stores,context,body) {
   if(body.action==='syncEmployees'){
     if(!openStatuses.includes(run.status))throw Error('Approved payroll and salary payments keep their recorded employee information.');
     revision(run,body);
-    const staff=await payrollEmployeeData(stores),lines=await readRecords(stores.PayrollLine,{payroll_id:run.id});
+    const staff=await payrollEmployeeData(stores,run.period_name),lines=await readRecords(stores.PayrollLine,{payroll_id:run.id});
     let added=0,updated=0;
     for(const row of staff.rows){
-      const {employee,snapshot}=row,line=lines.find(line=>line.employee_id===employee.id),base=payrollMoney(employee.base_salary??0);
-      if(!line){if(employee.status!=='active')continue;const values=payslipAmounts({base_salary:base});await stores.PayrollLine.create({...values,...snapshot,employee_id:employee.id,payroll_id:run.id,requested_base_salary:base,requested_gross_pay:base,requested_net_pay:base,payroll_line_revision:0,status:'calculated'});added++;continue;}
+      const {employee,snapshot}=row,line=lines.find(line=>line.employee_id===employee.id);
+      const {amounts,requested}=requestedPay(snapshot);
+      if(!line){
+        if(employee.status!=='active')continue;
+        await stores.PayrollLine.create({...amounts,...requested,...snapshot,employee_id:employee.id,payroll_id:run.id,payroll_line_revision:0,status:'calculated'});
+        added++;continue;
+      }
       if(line.employee_source_fingerprint===snapshot.employee_source_fingerprint)continue;
-      const adjusted=!!(line.payroll_reviewed_by||line.adjustment_reason),values=adjusted?{}:payslipAmounts({base_salary:base});
-      await stores.PayrollLine.update(line.id,{...values,...snapshot,requested_base_salary:base,requested_gross_pay:base,requested_net_pay:base,payroll_reviewed_by:'',payroll_reviewed_at:'',payroll_review_revision:null,payroll_line_revision:Number(line.payroll_line_revision||0)+1,status:'calculated'});updated++;
+      let values=amounts;
+      if(line.payroll_reviewed_by||line.adjustment_reason){
+        // Preserve documented adjustments. Refresh the sales portion only if the
+        // reviewer used the calculated amount; never add a second commission.
+        const autoVariable=Number(line.variable_pay||0)===Number(line.sales_earnings?.commission||0);
+        const delta=Math.round((amounts.variable_pay-Number(line.variable_pay||0))*100);
+        values=autoVariable&&delta&&Math.round(Number(line.net_pay)*100)+delta>=0
+          ? {variable_pay:amounts.variable_pay,gross_pay:round2(Number(line.gross_pay)+delta/100),net_pay:round2(Number(line.net_pay)+delta/100)} : {};
+      }
+      await stores.PayrollLine.update(line.id,{...values,...requested,...snapshot,payroll_reviewed_by:'',payroll_reviewed_at:'',payroll_review_revision:null,payroll_line_revision:Number(line.payroll_line_revision||0)+1,status:'calculated'});
+      updated++;
     }
     if(!added&&!updated)return {run,reused:true,added,updated};
     const all=await readRecords(stores.PayrollLine,{payroll_id:run.id}),saved=await stores.PayrollRun.update(run.id,{...total(all),status:'calculated',payroll_workflow_version:2,payroll_revision:Number(run.payroll_revision||0)+1});
@@ -209,9 +236,10 @@ export async function payrollAction(stores,context,body) {
     if(!openStatuses.includes(run.status))throw Error('Approved payslip amounts are locked. Retain their accounting and payment history.');
     revision(run,body);
     const line=await stores.PayrollLine.get(String(body.lineId || ''));
-    const staff=await payrollEmployeeData(stores),source=staff.byId.get(line?.employee_id)?.snapshot;
+    const staff=await payrollEmployeeData(stores,run.period_name),source=staff.byId.get(line?.employee_id)?.snapshot;
     if(body.expectedEmployeeFingerprint&&body.expectedEmployeeFingerprint!==source?.employee_source_fingerprint)throw conflict('This employee record changed while the payslip was open. Refresh payroll before reviewing it.');
     if(!line || line.payroll_id!==run.id)throw Error('Choose a payslip belonging to this payroll run.');
+    if((source?.sales_earnings||line.sales_earnings)&&source?.employee_source_fingerprint!==line.employee_source_fingerprint)throw conflict('Update payroll from employees to review the current sales commission.');
     const input=body.changes,fields=[...PAYSLIP_MONEY_FIELDS,'employee_advance_recovery','statutory_payable_account_id','other_deduction_account_id','deduction_basis','adjustment_reason','adjustment_reference','attendance_notes','performance_notes','unpaid_days','late_minutes','unpaid_time_eligible','statutory_reviewed'];
     if(!input || typeof input!=='object' || Array.isArray(input) || PAYSLIP_MONEY_FIELDS.some(k=>!Object.hasOwn(input,k)) || Object.keys(input).some(k=>!fields.includes(k)))throw Error('Change only editable payslip details.');
     const values=payslipAmounts(input),reason=text(input.adjustment_reason,'a payslip review or adjustment explanation'),reference=text(input.adjustment_reference,'a contract, attendance or payroll evidence reference',200);
