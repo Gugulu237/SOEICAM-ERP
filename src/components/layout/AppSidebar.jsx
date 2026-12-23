@@ -9,7 +9,7 @@ import {
   LayoutDashboard, BookOpen, ShoppingCart, Users, Package, Factory,
   Receipt, UserCheck, Truck, Wallet, BarChart3,
   Settings, ChevronLeft, ChevronRight, LogOut, Menu, Banknote,
-  ShoppingBag, Loader2, MoreHorizontal
+  ShoppingBag, Loader2, MoreHorizontal, Search
 } from "lucide-react";
 import { useAuth } from "@/lib/AuthContext";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
@@ -18,6 +18,7 @@ import { INVENTORY_PATH, INVENTORY_ROLES, isInventoryPath } from "@/lib/inventor
 import { QUALITY_ROLES, isQualityPath } from '@/lib/quality-workspace';
 import { PURCHASE_ROLES,canRecordPurchaseOrders } from '@/lib/purchase-workspace';
 import { permitsWorkspace,workspacePath,hasWorkspaceGrant } from '@/lib/workspace-navigation';
+import {canReadManagementAccounting} from '@/lib/management-access';
 import {InstallAppButton} from '@/components/pwa/PwaProvider';
 import {mobileNavigationItems,groupNavigationItems,navigationGroup} from '@/lib/ui-navigation';
 
@@ -47,6 +48,7 @@ export default function AppSidebar() {
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [menuSearch,setMenuSearch] = useState('');
   const [pendingHref,setPendingHref] = useState('');
   const mobileTrigger = useRef(null);
   useEffect(()=>{try{setCollapsed(window.localStorage.getItem('soeicam:sidebar-collapsed')==='1');}catch{/* Optional preference storage. */}},[]);
@@ -57,6 +59,7 @@ export default function AppSidebar() {
 
   const openMobileMenu = event => {
     mobileTrigger.current = event?.currentTarget || null;
+    setMenuSearch('');
     setMobileOpen(true);
   };
 
@@ -65,7 +68,7 @@ export default function AppSidebar() {
   // Keep the drawer's Back entry until Next commits the selected route. Closing
   // it on click rewinds history while a slower page is still loading and cancels
   // that transition. Replacing the drawer entry leaves one Back step to this page.
-  useEffect(()=>{setMobileOpen(false);setPendingHref('');},[location.pathname,location.search]);
+  useEffect(()=>{setMobileOpen(false);setPendingHref('');setMenuSearch('');},[location.pathname,location.search]);
   const onMenuLinkClick=event=>{
     if(!mobileOpen || event.defaultPrevented || event.button!==0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)return;
     const href=event.currentTarget.getAttribute('href');
@@ -86,7 +89,7 @@ export default function AppSidebar() {
     if (path === INVENTORY_PATH) return isInventoryPath(location.pathname);
     if (path === '/commercial') return ['/commercial', '/commercial-performance', '/field-sales'].some(root => location.pathname === root || location.pathname.startsWith(root + '/'));
     if (path === '/manufacturing') return location.pathname.startsWith('/manufacturing') || isQualityPath(location.pathname);
-    if (path === '/sales') return location.pathname.startsWith('/sales') || location.pathname === '/outlet-reports';
+    if (path === '/sales') return location.pathname === '/sales' || location.pathname.startsWith('/sales/') || location.pathname === '/outlet-reports';
     if (path === '/reports') return location.pathname.startsWith('/reports') || location.pathname === '/cockpit';
     if (path === '/customers') return location.pathname.startsWith('/customers') || location.pathname === '/field-customers';
     if (path === '/purchases') return location.pathname.startsWith('/purchases') || location.pathname === '/suppliers';
@@ -97,12 +100,25 @@ export default function AppSidebar() {
   };
 
   const mobileTabs = mobileNavigationItems(role,visibleItems);
-  const groupedItems = groupNavigationItems(visibleItems);
+  const showJournalShortcut = permits('/accounting?tab=journals') && (canReadManagementAccounting(principalRole||role,employee||{}) || employee?.full_access_modules?.includes('accounting'));
+  const groupedItems = groupNavigationItems(visibleItems.map(item => item.path==='/accounting' && showJournalShortcut
+    ? {...item, children:[{label:ui('Journal Entries'),path:'/accounting?tab=journals',roles:item.roles}]} : item));
   const mobilePath = path => {
     const target=targetPath(path,true);
     return target === '/sales' ? '/sales?tab=all' : target === INVENTORY_PATH ? '/inventory?section=items&filter=finished&area=all' : target;
   };
-  const sidebar = (mobile=false) => { const compact=collapsed&&!mobile; return (
+  const sidebar = (mobile=false) => {
+    const compact=collapsed&&!mobile;
+    const searchable=!compact && groupedItems.length>=6;
+    const words=searchable ? menuSearch.trim().normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase().split(/\s+/).filter(Boolean) : [];
+    const visibleChildren=item=>(item.children||[]).filter(child=>child.path!==targetPath(item.path)
+      && (hasRoleAccess(role,child.roles)||hasWorkspaceGrant(role,child.path,allowedModules,employee)) && permits(child.path));
+    const menuItems=words.length ? groupedItems.filter(item=>{
+      const childLabels=visibleChildren(item).map(child=>child.label);
+      const label=[item.label,...childLabels,ui(navigationGroup(item.path))].join(' ').normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase();
+      return words.every(word=>label.includes(word));
+    }) : groupedItems;
+    return (
     <div className={`flex h-full flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-all duration-200 ${mobile ? "w-full" : compact ? "w-16" : "w-60"}`}>
       <div className={`flex min-h-20 items-center gap-2 border-b border-sidebar-border bg-sidebar ${compact ? 'justify-center px-2 py-4' : 'justify-between px-3 py-3'}`}>
         {compact ? <Link to="/" replaceOverlay={mobile&&mobileOpen} onClick={onMenuLinkClick} aria-label={ui("SOEICAM home")} className="flex h-10 w-10 items-center justify-center rounded-lg"><img src="/brand/soeicam-logo.png" alt="SOEICAM" width="40" height="32" className="h-8 w-10 object-contain"/></Link> :
@@ -111,11 +127,17 @@ export default function AppSidebar() {
           {compact ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
         </button>
       </div>
+      {searchable&&<label className="relative mx-3 mt-3 block">
+        <Search aria-hidden="true" size={16} className="pointer-events-none absolute left-3 top-3.5 text-muted-foreground"/>
+        <input type="search" value={menuSearch} onChange={event=>setMenuSearch(event.target.value)}
+          placeholder={ui('Find a section')} aria-label={ui('Find a section')} className="h-11 w-full rounded-lg border bg-background pl-9 pr-2 text-sm"/>
+      </label>}
       {mobile&&pendingHref&&<p role="status" className="flex items-center gap-2 border-b px-4 py-2 text-sm text-green-800"><Loader2 size={16} className="animate-spin"/>{ui('Opening section...')}</p>}
       <nav className="flex-1 space-y-0.5 overflow-y-auto py-3">
-        {groupedItems.map((item,index) => (
+        {!menuItems.length&&<p role="status" className="px-4 py-2 text-sm text-muted-foreground">{ui('No matching sections.')}</p>}
+        {menuItems.map((item,index) => (
           <React.Fragment key={item.path}>
-          {!compact&&(index===0||navigationGroup(groupedItems[index-1].path)!==navigationGroup(item.path))&&<p className="erp-nav-group">{ui(navigationGroup(item.path))}</p>}
+          {!compact&&(index===0||navigationGroup(menuItems[index-1].path)!==navigationGroup(item.path))&&<p className="erp-nav-group">{ui(navigationGroup(item.path))}</p>}
           {
           <Link
             key={item.path}
@@ -135,7 +157,7 @@ export default function AppSidebar() {
             {!compact && <span>{item.label}</span>}
           </Link>
           }
-          {(item.children || []).filter(child => child.path !== targetPath(item.path) && (hasRoleAccess(role, child.roles)||hasWorkspaceGrant(role,child.path,allowedModules)) && permits(child.path)).map(child => <Link key={child.path} to={child.path} aria-current={isActive(child.path) ? 'page' : undefined} replaceOverlay={mobile&&mobileOpen} onClick={onMenuLinkClick} className={'mx-2 flex min-h-10 items-center rounded-lg py-2 text-sm font-medium ' + (compact ? 'justify-center px-2' : 'gap-2 pl-10 pr-3') + (isActive(child.path) ? ' bg-sidebar-primary text-sidebar-primary-foreground shadow-sm' : ' text-slate-600 hover:bg-sidebar-accent hover:text-primary')}><Receipt size={15} />{!compact && child.label}</Link>)}
+          {visibleChildren(item).map(child => <Link key={child.path} to={child.path} title={compact?child.label:undefined} aria-label={compact?child.label:undefined} aria-current={isActive(child.path) ? 'page' : undefined} replaceOverlay={mobile&&mobileOpen} onClick={onMenuLinkClick} className={'mx-2 flex min-h-10 items-center rounded-lg py-2 text-sm font-medium ' + (compact ? 'justify-center px-2' : 'gap-2 pl-10 pr-3') + (isActive(child.path) ? ' bg-sidebar-primary text-sidebar-primary-foreground shadow-sm' : ' text-slate-600 hover:bg-sidebar-accent hover:text-primary')}><Receipt size={15} />{!compact && child.label}</Link>)}
           </React.Fragment>
         ))}
       </nav>
@@ -158,7 +180,7 @@ export default function AppSidebar() {
       <button type="button" aria-label={ui("Open navigation")} aria-haspopup="dialog" aria-expanded={mobileOpen} aria-controls="mobile-navigation" onClick={openMobileMenu} className="fixed left-2 top-2 z-40 hidden sm:flex h-10 w-10 items-center justify-center rounded-xl bg-sidebar-primary text-sidebar-primary-foreground shadow-sm xl:hidden"><Menu size={21}/></button>
       <nav aria-label={ui('Navigation')} className="sleek-bottom-nav sm:hidden">
         {mobileTabs.map(item => <Link key={item.path} to={mobilePath(item.path)} resume={item.path !== '/customers'} replaceOverlay={mobileOpen} onClick={onMenuLinkClick} aria-current={!mobileOpen && isActive(item.path) ? 'page' : undefined} className="sleek-bottom-item"><item.icon size={23} strokeWidth={1.7}/><span>{item.path===INVENTORY_PATH?ui('Stock'):item.path==='/commercial'?ui('Sales'):role==='cashier'&&item.path==='/team-workspaces'?ui('Payroll'):role==='hotesse'&&item.path==='/sales'?ui('Reports'):item.path==='/manufacturing'?ui('Production'):item.path==='/sales-reports'?ui('Reports'):item.label}</span></Link>)}
-        <button type="button" aria-haspopup="dialog" aria-expanded={mobileOpen} aria-controls="mobile-navigation" onClick={openMobileMenu} className="sleek-bottom-item"><MoreHorizontal size={23}/><span>{ui('More')}</span></button>
+        <button type="button" data-current-section={!mobileOpen&&!mobileTabs.some(item=>isActive(item.path))||undefined} aria-haspopup="dialog" aria-expanded={mobileOpen} aria-controls="mobile-navigation" onClick={openMobileMenu} className="sleek-bottom-item"><MoreHorizontal size={23}/><span>{ui('More')}</span></button>
       </nav>
       <Sheet open={mobileOpen} onOpenChange={open=>{setMobileOpen(open);if(!open)setPendingHref('');}}><SheetContent id="mobile-navigation" side="left" onCloseAutoFocus={event=>{if(mobileTrigger.current?.isConnected){event.preventDefault();mobileTrigger.current.focus({preventScroll:true});}}} className="w-[min(20rem,88vw)] border-0 p-0 [&>button]:h-10 [&>button]:w-10"><SheetTitle className="sr-only">{ui('Navigation')}</SheetTitle><SheetDescription className="sr-only">{ui('Choose a workspace')}</SheetDescription>{sidebar(true)}</SheetContent></Sheet>
       <div className="sticky top-0 hidden h-dvh xl:block">{sidebar()}</div>

@@ -57,6 +57,7 @@ test('manager launcher omits personal Commercial tools and exposes a separate Qu
     const overview=ui.render('manager',{data:{date:'2026-10-21'}});
     assert.doesNotMatch(overview,/aria-label="Management roles"/);
     assert.match(overview,/Record sale/);assert.match(overview,/Open company reports/);
+    assert.match(overview,/Customer directory/);assert.match(overview,/Journal Entries/);
     globalThis.__reportParams='section=quick-reports';
     const report=ui.render('manager',{data:{date:'2026-10-21'}});
     assert.match(report,/Employee reports/);
@@ -84,6 +85,16 @@ test('Hotesse management preview preserves shelf facts without daily-report or p
   const data={date:'2026-10-21',locations:[{id:'outlet',customer_name:'Recorded outlet',name:'Main shelf'}],outletProducts:{outlet:[{id:'product',name:'YOLA stock',display_quantity:7,opening_quantity:7,supplied_quantity:9}]}};
   const report=ui.render('hotesse',{data,activeTab:'today',preview:true});
   assert.match(report,/Recorded outlet/);assert.match(report,/YOLA stock/);assert.match(report,/View reported stock for/);
-  assert.doesNotMatch(report,/Record daily report|Record daily report for|<form/);
-  assert.match(ui.render('hotesse',{data,activeTab:'today',preview:false}),/Record daily report/);
+  assert.doesNotMatch(report,/Record today’s sales|Record daily report for|<form/);
+  assert.match(ui.render('hotesse',{data,activeTab:'today',preview:false}),/Record today’s sales/);
+});
+
+test('manager overdue follow-up shows the snapshot date and links only eligible invoice details',async()=>{
+  const ui=await uiBundle(),date='2026-10-21';
+  const due=(id,balance,options={})=>({id,invoice_number:id,customer_name:'Shop '+id,due_date:'2026-10-20',status:'posted',balance,...options});
+  const data={date,receivables:[due('small',200,{detail_path:'/customers/east/invoices/small'}),due('large',3000,{detail_path:'/customers/west/invoices/large'}),due('opening',500),due('future',10000,{due_date:'2026-10-28'})]};
+  const html=ui.render('manager',{data});
+  assert.match(html,/3 overdue as of/);assert.ok(html.indexOf('Shop large')<html.indexOf('Shop small'));
+  assert.match(html,/href="\/customers\/west\/invoices\/large"/);assert.doesNotMatch(html,/Shop future|href="[^"]*invoices\/opening"/);
+  const preview=ui.render('manager',{data,preview:true});assert.doesNotMatch(preview,/href="\/customers\/west\/invoices\/large"/);
 });

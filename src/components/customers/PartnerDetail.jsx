@@ -124,6 +124,7 @@ export default function PartnerDetail({ partner, onChanged, subPartners = [], pa
         </section>
         {billingSummary}
       </div>}
+      <CustomerActionGrid onSale={phone?undefined:onSale} onReceive={onReceive} onSpoilage={canReportSpoilage?()=>setSpoilOpen(true):undefined} onEdit={canReportSpoilage?()=>navigate('/customers/'+partner.id):undefined} disabled={partner.is_active===false}/>
       <Tabs value={tab==='sales'||tab==='stock'||(tab==='payments'&&paymentSummary)?tab:'overview'} onValueChange={selectTab}>
         <TabsList data-customer-tabs aria-label={ui("Customer details")}>
           <TabsTrigger value="overview">{ui("Overview")}</TabsTrigger>
@@ -179,7 +180,6 @@ export default function PartnerDetail({ partner, onChanged, subPartners = [], pa
       {phone&&<summary className="min-h-12 cursor-pointer p-3 text-sm font-semibold">{ui('Customer tools and details')}</summary>}
       <div className={phone?'space-y-5 border-t p-3':'space-y-5'}>
       {phone&&canReportSpoilage&&<Button variant="outline" onClick={()=>navigate('/customers/new?parent='+encodeURIComponent(partner.parent_id||partner.id))}><Plus size={15}/>{ui('Add branch')}</Button>}
-      <CustomerActionGrid onSale={phone?undefined:onSale} onReceive={onReceive} onSpoilage={canReportSpoilage?()=>setSpoilOpen(true):undefined} onEdit={canReportSpoilage?()=>navigate('/customers/'+partner.id):undefined} disabled={partner.is_active===false}/>
       {loadError&&<p role="alert" className="text-sm text-red-700">{uiMessage(loadError)} <button className="underline" onClick={load}>{ui('Retry')}</button></p>}
       <section aria-label={ui("Customer delivery location")} className="hidden sm:block space-y-3 rounded-xl border bg-white p-4">
         <h3 className="text-sm font-semibold">{ui("Customer delivery location")}</h3>

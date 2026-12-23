@@ -14,6 +14,12 @@ export const JOURNAL_STATUSES = [
   { value: "reversed", get label(){return ui("Reversed");} },
 ];
 
+export const JOURNAL_ORDER = {
+  newest: '-entry_date,-created_date',
+  oldest: 'entry_date,created_date',
+  recorded: '-created_date',
+};
+
 const PAGE_SIZE = 50;
 
 export function buildJournalQuery(filters) {
@@ -33,6 +39,8 @@ export function buildJournalQuery(filters) {
       { journal_number: { $regex: rx, $options: "i" } },
       { description: { $regex: rx, $options: "i" } },
       { source_document_type: { $regex: rx, $options: "i" } },
+      { source_document_id: { $regex: rx, $options: "i" } },
+      { source_module: { $regex: rx, $options: "i" } },
     ];
   }
   return query;
@@ -71,7 +79,7 @@ export async function loadJournalReport(filters) {
 }
 
 export async function loadJournalPage(filters, cursor) {
-  const options = { sort: "-created_date", limit: PAGE_SIZE };
+  const options = { sort: JOURNAL_ORDER[filters.order] || JOURNAL_ORDER.recorded, limit: PAGE_SIZE };
   if (cursor) options.cursor = cursor;
   const page=await erp.entities.JournalEntry.filter(buildJournalQuery(filters),options);
   if(Array.isArray(page))return {items:page,has_more:false,next_cursor:null};
@@ -123,7 +131,7 @@ export async function exportJournalsCsv(filters) {
   return rows.length;
 }
 
-export const loadJournalExport = filters => readAll(erp.entities.JournalEntry, buildJournalQuery(filters), "-created_date");
+export const loadJournalExport = filters => readAll(erp.entities.JournalEntry, buildJournalQuery(filters), JOURNAL_ORDER[filters.order] || JOURNAL_ORDER.recorded);
 
 export async function loadJournalExportLines(journals) {
   const ids=journals.map(journal=>journal.id),lines=[];

@@ -9,6 +9,7 @@ import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
 import {usePhoneLayout} from '@/hooks/usePhoneLayout';
 import React, { useEffect, useState, useRef } from "react";
 import { useNavigate } from "@/lib/router";
+import { usePageState } from "@/lib/navigation-context";
 import { useToast } from "@/components/ui/use-toast";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { Button } from "@/components/ui/button";
@@ -26,8 +27,7 @@ import JournalTable from "@/components/accounting/JournalTable";
 import JournalActivityFeed from "@/components/accounting/JournalActivityFeed";
 import JournalEntryForm from '@/views/JournalEntryForm';
 
-const EMPTY_FILTERS = { q: "", status: "all", source: "all", from: "", to: "" };
-const EMPTY_REPORT = { counts: { draft: 0, posted: 0, reversed: 0 }, total: 0, debit: 0, credit: 0, difference: 0 };
+const EMPTY_FILTERS = { q: "", status: "all", source: "all", from: "", to: "", order: "newest" };
 
 export default function JournalRegister({readOnly=false}) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
@@ -36,8 +36,10 @@ export default function JournalRegister({readOnly=false}) {
   const phone=usePhoneLayout();
   const { toast } = useToast();
   const { user, isAdmin } = useCurrentUser();
-  const [term, setTerm] = useState("");
-  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [filters, setFilters] = usePageState('journal-register:filters',EMPTY_FILTERS,{scope:'path'});
+  const [pendingTerm, setTerm] = useState(null);
+  const term = pendingTerm ?? filters.q;
+  const [periodReset,setPeriodReset]=useState(0);
   const [rows, setRows] = useState([]);
   const [cursor, setCursor] = useState(null);
   const [hasMore, setHasMore] = useState(false);
@@ -51,11 +53,13 @@ export default function JournalRegister({readOnly=false}) {
   const [reverseTarget,setReverseTarget]=useState(null);
   const [deleteTarget,setDeleteTarget]=useState(null),[deleteReason,setDeleteReason]=useState(""),[deleteNumber,setDeleteNumber]=useState(""),[deleteError,setDeleteError]=useState("");
   const deleteFlight=useRef(false);
-  const [report, setReport] = useState(EMPTY_REPORT);
+  const [report, setReport] = useState(null);
+  const [loadedFilters, setLoadedFilters] = useState(null);
+  const [moreError, setMoreError] = useState('');
   const [ledger, setLedger] = useState(null);
   const [sources, setSources] = useState([]);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [composerKey,setComposerKey]=useState(0);
+  const [composing,setComposing]=useState(false);
 
   useEffect(() => {
     let active=true;setSourceError("");loadJournalSources().then(v=>{if(active)setSources(v);}).catch(e=>{if(active)setSourceError(e.message);});return()=>{active=false;};
@@ -67,26 +71,26 @@ export default function JournalRegister({readOnly=false}) {
     let active=true;setLedger(null);setLedgerError("");loadAccountBalances().then(balances=>{if(active)setLedger(ledgerTotals(balances));}).catch(e=>{if(active)setLedgerError(e.message);});return()=>{active=false;};
   }, [refreshKey]);
 
-  // The search box is debounced so typing never fires a report query per keystroke.
+  // Keep the restored search until the user types a replacement.
   useEffect(() => {
+    if (pendingTerm === null) return;
     const timer = setTimeout(() => {
-      setFilters((f) => (f.q === term ? f : { ...f, q: term }));
+      setFilters(f => f.q === pendingTerm ? f : {...f, q: pendingTerm});
+      setTerm(null);
     }, 400);
-
-
-  return () => clearTimeout(timer);
-  }, [term]);
+    return () => clearTimeout(timer);
+  }, [pendingTerm, setFilters]);
 
   useEffect(() => {
     let alive = true;sequence.current++;moreFlight.current=false;setLoadingMore(false);
-    setLoading(true);setError('');
+    setLoading(true);setError('');setMoreError('');
     Promise.all([loadJournalPage(filters), loadJournalReport(filters)])
       .then(([page, rep]) => {
         if (!alive) return;
         setRows(page.items);
         setCursor(page.next_cursor || null);
         setHasMore(!!page.has_more);
-        setReport(rep);
+        setReport(rep);setLoadedFilters(filters);
       })
       .catch(e=>{if(alive)setError(e.message);})
       .finally(() => { if (alive) setLoading(false); });
@@ -94,7 +98,6 @@ export default function JournalRegister({readOnly=false}) {
   }, [filters, refreshKey]);
 
   const applyFilters = (next) => {
-    if (next.q !== filters.q) setTerm(next.q);
     setFilters(next);
   };
 
@@ -102,14 +105,14 @@ export default function JournalRegister({readOnly=false}) {
 
   async function loadMore() {
     if (!cursor||moreFlight.current) return;
-    const requestSequence=sequence.current;moreFlight.current=true;setLoadingMore(true);
+    const requestSequence=sequence.current;moreFlight.current=true;setLoadingMore(true);setMoreError('');
     try {
       const page = await loadJournalPage(filters, cursor);
       if(requestSequence!==sequence.current)return;
       setRows(prev=>[...new Map([...prev,...page.items].map(row=>[row.id,row])).values()]);
       setCursor(page.next_cursor || null);
       setHasMore(!!page.has_more);
-    } catch(e){if(requestSequence===sequence.current)setError(e.message);} finally {
+    } catch(e){if(requestSequence===sequence.current)setMoreError(e.message);} finally {
       if(requestSequence===sequence.current){moreFlight.current=false;setLoadingMore(false);}
     }
   }
@@ -149,14 +152,23 @@ export default function JournalRegister({readOnly=false}) {
     }
   }
 
-  const hasActiveFilters = !!(filters.q || filters.from || filters.to || filters.status !== "all" || filters.source !== "all");
+  const hasActiveFilters = !!(filters.q || filters.from || filters.to || filters.status !== "all" || filters.source !== "all" || filters.order !== "newest");
 
-  const exportDisabled=!periodValid||loading||working||!!error||term!==filters.q||!!(filters.from&&filters.to&&filters.from>filters.to);
+  const resultsReady=loadedFilters===filters && !loading && !error && term===filters.q && periodValid;
+  const exportDisabled=!resultsReady || working;
+  function clearFilters(){
+    setTerm(null);
+    setFilters(EMPTY_FILTERS);
+    setPeriodReset(n=>n+1);
+    setPeriodValid(true);
+  }
   const journalExport=(<div className="mb-4"><ReportExport disabled={exportDisabled} getReport={async format=>{
       const entries=await loadJournalExport(filters);
       const lines=format==='xlsx'?await loadJournalExportLines(entries):undefined;
       return journalRegisterDocument(filters,entries,lines);
     }}/></div>);
+
+  if(composing && !readOnly)return <JournalEntryForm embedded onSaved={()=>{setComposing(false);refresh();}} onCancel={()=>setComposing(false)}/>;
 
   return (
     <div data-sleek-journal-register>
@@ -171,31 +183,17 @@ export default function JournalRegister({readOnly=false}) {
           <DialogFooter><Button type="button" variant="outline" disabled={working} onClick={()=>setDeleteTarget(null)}>{ui("Cancel")}</Button><Button type="submit" variant="destructive" disabled={working||deleteReason.trim().length<3||deleteNumber!==deleteTarget?.journal_number}>{ui("Delete draft journal")}</Button></DialogFooter>
         </form>
       </DialogContent></Dialog>
-      {!phone&&<>      <JournalStats report={report} ledger={ledger} error={ledgerError} />
-      <div className="mb-3 flex flex-wrap items-center gap-2"><Button type="button" variant="outline" disabled={loading} onClick={refresh}>{ui(error||ledgerError||sourceError?"Retry journal loading":"Refresh journals")}</Button>{[error,ledgerError,sourceError].filter(Boolean).map((message,i)=><p key={i} role="alert" className="text-sm text-red-700">{uiMessage(message)}</p>)}</div>
-</>}
-      {phone&&[error,ledgerError,sourceError].filter(Boolean).map((message,i)=><p key={i} role="alert" className="text-sm text-red-700">{uiMessage(message)}</p>)}
-      <JournalFilters
-        term={term}
-        onTermChange={setTerm}
-        filters={filters}
-        onChange={applyFilters}
-        sources={sources}
-        onExport={handleExport}
-        exporting={exporting}
-        exportDisabled={exportDisabled}
-        onPeriodValidityChange={setPeriodValid}
-        onNew={readOnly||phone?undefined:() => navigate("/accounting/journals/new")}
-        showClear={hasActiveFilters}
-      />
-
-      {!phone&&journalExport}
-      {phone&&<h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-primary">{ui('Recent entries')}</h2>}
-
-      {loading ? (
-        <div className="flex justify-center py-16">
-          <div className="h-8 w-8 animate-spin rounded-full border-4 border-slate-200 border-t-primary" />
-        </div>
+      <JournalFilters term={term} onTermChange={setTerm} filters={filters} onChange={applyFilters} sources={sources}
+        periodReset={periodReset} onPeriodValidityChange={setPeriodValid} onClear={clearFilters} showClear={hasActiveFilters || !!term || !periodValid}
+        onNew={readOnly?undefined:()=>phone?setComposing(true):navigate('/accounting/journals/new')}/>
+      <JournalStats report={resultsReady?report:null} ledger={ledger} error={ledgerError}/>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">{ui('Journal entries')}</h2>
+        <Button type="button" variant="outline" size="sm" disabled={loading} onClick={refresh}>{ui(error||ledgerError||sourceError?'Retry journal loading':'Refresh journals')}</Button>
+      </div>
+      {[error,ledgerError,sourceError].filter(Boolean).map((message,i)=><p key={i} role="alert" className="mb-2 text-sm text-red-700">{uiMessage(message)}</p>)}
+      {error || !periodValid ? null : !resultsReady ? (
+        <p role="status" className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">{ui('Loading journals…')}</p>
       ) : (
         <>
           <JournalTable
@@ -211,6 +209,7 @@ export default function JournalRegister({readOnly=false}) {
           />
           <div className="mt-3 flex items-center justify-between text-sm text-slate-500">
             <span>{rows.length}{ui(" of ")}{report.total}{ui(" journals shown")}</span>
+            {moreError&&<p role="alert" className="text-red-700">{uiMessage(moreError)}</p>}
             {hasMore && (
               <Button variant="outline" disabled={loadingMore} onClick={loadMore}>
                 {loadingMore ? ui("Loadingâ€¦") : ui("Load more")}
@@ -220,9 +219,15 @@ export default function JournalRegister({readOnly=false}) {
         </>
       )}
 
-      {phone?<><div className="mt-5">{!readOnly&&<JournalEntryForm key={composerKey} embedded onSaved={()=>{setComposerKey(k=>k+1);refresh();}} onCancel={()=>setComposerKey(k=>k+1)}/>}</div><details className="mt-4 rounded-xl border bg-white p-3"><summary className="min-h-8 cursor-pointer text-xs font-semibold">{ui('Journal controls & export')}</summary><div className="mt-3 space-y-3"><JournalStats report={report} ledger={ledger} error={ledgerError}/><Button variant="outline" disabled={loading} onClick={refresh}>{ui('Refresh journals')}</Button>{journalExport}      {isAdmin&&<AccountingIntegrityCheck onCorrected={refresh}/>}
-      <JournalActivityFeed key={[filters.from,filters.to,refreshKey].join('|')} from={filters.from} to={filters.to} /></div></details></>:<>      {isAdmin&&<AccountingIntegrityCheck onCorrected={refresh}/>}
-      <JournalActivityFeed key={[filters.from,filters.to,refreshKey].join('|')} from={filters.from} to={filters.to} /></>}
+      <details className="mt-4 rounded-xl border bg-white p-3">
+        <summary className="cursor-pointer py-2 text-sm font-semibold">{ui('Journal controls & export')}</summary>
+        <div className="mt-3 space-y-3">
+          <Button variant="outline" disabled={exporting||exportDisabled} onClick={handleExport}>{ui('Export CSV')}</Button>
+          {journalExport}
+          {isAdmin&&!readOnly&&<AccountingIntegrityCheck onCorrected={refresh}/>}
+          <JournalActivityFeed key={[filters.from,filters.to,refreshKey].join('|')} from={filters.from} to={filters.to}/>
+        </div>
+      </details>
 
     </div>
   );

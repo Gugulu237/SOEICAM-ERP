@@ -2,17 +2,24 @@ import React from 'react';
 import {Save} from 'lucide-react';
 import {ui,uiMessage} from '@/lib/i18n';
 import {Input} from '@/components/ui/input';
+import CustomerInputError,{issueAttributes} from './CustomerInputError';
+import {customerContactFields} from '@/lib/customer-profile-input';
 import GpsCapture from './GpsCapture';
 import {DeliveryZoneSelect,DeliveryDayPicker,useDeliveryZoneOptions} from './DeliverySetupFields';
 
-export default function MobileCustomerForm({form,setForm,partnerType,setPartnerType,mainPartners,agents,acquiredById,setAcquiredById,isAdmin,isEdit,acquisition,saving,disabled,locating,onBusyChange,onSave,saveError}) {
+export default function MobileCustomerForm({issue,phoneRequired,form,setForm,partnerType,setPartnerType,mainPartners,agents,acquiredById,setAcquiredById,isAdmin,isEdit,acquisition,saving,disabled,locating,onBusyChange,onSave,saveError}) {
   const zones=useDeliveryZoneOptions();
   const set=(key,value)=>setForm(previous=>({...previous,[key]:value}));
-  const field=(key,label,type='text')=><label className="block space-y-1 text-xs font-semibold text-muted-foreground" key={key}>{ui(label)}<Input id={'mobile-customer-'+key} type={type} value={form[key]??''} onChange={event=>set(key,type==='number'?Number(event.target.value):event.target.value)} className="h-12 bg-white text-foreground"/></label>;
+  const field=(key,label,type='text')=><label className="block space-y-1 text-xs font-semibold text-muted-foreground" key={key}>{ui(label)}{key==='phone'&&phoneRequired&&' *'}
+    <Input id={'mobile-customer-'+key} type={type} required={key==='business_name'||(key==='phone'&&phoneRequired)} {...customerContactFields[key]} {...issueAttributes(issue,key)}
+      {...(key==='credit_limit' && {min:0,max:1e12,inputMode:'decimal'})} {...(key==='payment_terms_days' && {min:0,max:3650,step:1,inputMode:'numeric'})}
+      value={form[key]??''} onChange={event=>set(key,type==='number'?Number(event.target.value):event.target.value)} className="h-12 bg-white text-foreground"/>
+    <CustomerInputError field={key} issue={issue}/>
+  </label>;
   return <div data-mobile-customer-form className="space-y-4 pb-24">
     <div role="group" aria-label={ui('Customer type')} className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1">{[['main','Main customer'],['branch','Branch']].map(([value,label])=><button type="button" key={value} aria-pressed={partnerType===value} onClick={()=>{setPartnerType(value);if(value==='main')set('parent_id','');}} className={'min-h-11 rounded-lg text-sm font-semibold '+(partnerType===value?'border bg-white text-foreground':'text-muted-foreground')}>{ui(label)}</button>)}</div>
-    {partnerType==='branch'&&<label className="block space-y-1 text-xs font-semibold text-muted-foreground">{ui('Main / parent customer')}<select id="mobile-customer-main-partner" value={form.parent_id} onChange={event=>set('parent_id',event.target.value)} className="h-12 w-full rounded-xl border bg-white px-3 text-sm text-foreground"><option value="">{ui('Choose the parent customer')}</option>{mainPartners.map(customer=><option key={customer.id} value={customer.id}>{customer.business_name}</option>)}</select></label>}
-    {field('business_name','Business Name *')}{field('phone','Phone','tel')}
+    {partnerType==='branch'&&<label className="block space-y-1 text-xs font-semibold text-muted-foreground">{ui('Main / parent customer')}<select id="mobile-customer-main-partner" required {...issueAttributes(issue,'parent_id')} value={form.parent_id} onChange={event=>set('parent_id',event.target.value)} className="h-12 w-full rounded-xl border bg-white px-3 text-sm text-foreground"><option value="">{ui('Choose the parent customer')}</option>{mainPartners.map(customer=><option key={customer.id} value={customer.id}>{customer.business_name}</option>)}</select><CustomerInputError field="parent_id" issue={issue}/></label>}
+    {field('business_name',partnerType==='branch'?'Branch name *':'Business Name *')}{field('phone','Phone','tel')}
     <div className="grid grid-cols-2 items-start gap-3"><DeliveryZoneSelect value={form.delivery_zone_id||''} onChange={value=>set('delivery_zone_id',value)} disabled={disabled}/>{field('neighbourhood','Neighbourhood')}</div>
     <section><GpsCapture compact value={form} onChange={changes=>setForm(previous=>({...previous,...changes}))} maxAccuracy={zones.data?.policy.maxAccuracy||30} disabled={disabled} onBusyChange={onBusyChange}/></section>
     {!isEdit&&isAdmin&&<label className="block space-y-1 text-xs font-semibold text-muted-foreground">{ui('Acquired by (employee)')}<select id="mobile-customer-acquired-by" value={acquiredById} onChange={event=>setAcquiredById(event.target.value)} className="h-12 w-full rounded-xl border bg-white px-3 text-sm text-foreground"><option value="">{ui('No employee acquisition credit')}</option>{agents.map(agent=><option key={agent.id} value={agent.id}>{agent.full_name}</option>)}</select><span className="block text-[11px] font-normal leading-5">{ui('Select the Commercial employee who found this customer. Their acquisition and configured commission are tracked on their account after verification. Your administrator account remains the registrar.')}</span></label>}

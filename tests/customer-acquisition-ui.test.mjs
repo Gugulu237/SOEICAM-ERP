@@ -39,13 +39,19 @@ test('GM selects the finder on the real customer form; a failed save retains det
   try {
     draw(); await runtime.flush(); draw(); await runtime.flush(); let html = draw();
     assert.match(html, /Acquired by \(employee\)/); assert.match(html, /Agent A/); assert.match(html, /No employee acquisition credit/);
-    runtime.inputs[0].onChange({ target: { value: 'Admin registered partner' } }); runtime.inputs[2].onChange({ target: { value: '699123456' } });
+    runtime.inputs[0].onChange({ target: { value: 'Admin registered partner' } });
+    runtime.selects.find(select=>select.id==='customer-acquired-by').onChange({target:{value:staff.id}});draw();
+    await runtime.buttons.find(button=>button.label.trim()==='Save').onClick();
+    assert.match(draw(),/Enter a valid contact phone number/);
+    assert.equal(runtime.inputs.find(input=>input.name==='phone')['aria-invalid'],true);
+    assert.equal(calls.some(body=>body.action==='registerManagedCustomer'),false);
+    runtime.inputs[2].onChange({target:{value:'699123456'}});
     runtime.selects.find(select => select.id === 'customer-acquired-by').onChange({ target: { value: staff.id } }); draw();
     await runtime.buttons.find(button => button.label.trim() === 'Save').onClick();
     html = draw(); assert.match(html, /Connection interrupted/); assert.equal(runtime.inputs[0].value, 'Admin registered partner');
     assert.equal(runtime.selects[0].value, staff.id); assert.equal(tables.Customer.length, 1);
     fail = false; const save = runtime.buttons.find(button => button.label.trim() === 'Save'); await Promise.all([save.onClick(), save.onClick()]);
-    assert.deepEqual(runtime.navigation, ['/customers']); assert.equal(tables.Customer.length, 2);
+    assert.deepEqual(runtime.navigation, ['/customers?view=list&customer='+encodeURIComponent(tables.Customer[1].id)]); assert.equal(tables.Customer.length, 2);
     const writes = calls.filter(body => body.action === 'registerManagedCustomer'); assert.equal(writes.length, 2); assert.equal(writes[0].requestKey, writes[1].requestKey);
     assert.equal(writes[1].acquiredById, staff.id); assert.equal(writes[1].customer.acquired_by_id, undefined);
     assert.equal(tables.Customer[1].registered_by_id, 'gm-login'); assert.equal(tables.Customer[1].acquired_by_id, staff.id);
@@ -55,12 +61,15 @@ test('GM selects the finder on the real customer form; a failed save retains det
 test('editing a customer displays acquisition history without allowing the finder to be overwritten by a routine edit', async () => {
   const runtime = hookRuntime(), render = await renderer(), { client, tables } = fixture();
   Object.assign(tables.Customer[0], { acquired_by_id: staff.id, acquired_by_name: staff.full_name, acquisition_verified: 'verified_unique', registered_by_name: 'Original admin', acquisition_date: '2026-10-21' });
-  tables.Invoice = []; client.asServiceRole.entities.Invoice = { filter: async () => [] }; client.asServiceRole.entities.Payment = { filter: async () => [] };
+  let financialReads=0;
+  const history={filter:async()=>{financialReads++;throw Error('History is unavailable');}};
+  client.asServiceRole.entities.Invoice=history;client.asServiceRole.entities.Payment=history;
   runtime.params = { id: 'customer-a' }; runtime.client = { entities: client.asServiceRole.entities };
   globalThis.__customerFormUI = runtime;
   const draw = () => { runtime.beforeRender(); runtime.inputs = []; runtime.selects = []; return render(); };
   try {
     draw(); await runtime.flush(); const html = draw(); assert.match(html, /Agent A/); assert.match(html, /Original admin/); assert.match(html, /Acquisition history is preserved/);
+    assert.equal(financialReads,0);
     assert.equal(runtime.selects.some(select => select.id === 'customer-acquired-by'), false);
     runtime.inputs[0].onChange({ target: { value: 'Updated business name' } }); draw(); await runtime.buttons.find(button => button.label.trim() === 'Save').onClick();
     assert.equal(tables.Customer[0].acquired_by_id, staff.id); assert.equal(tables.Customer[0].registered_by_name, 'Original admin'); assert.equal(tables.Customer[0].business_name, 'Updated business name');
@@ -81,6 +90,6 @@ test('Add branch query opens the parent selector and saves a linked customer wit
   runtime.inputs.find(i=>i.id==='customer-phone').onChange({target:{value:'699123456'}});
   draw();await runtime.buttons.find(b=>b.label.trim()==='Save').onClick();
   const branch=tables.Customer.find(c=>c.business_name==='Branch from detail');assert.ok(branch);assert.equal(branch.parent_id,'customer-a');assert.equal(branch.parent_name,'Customer A');assert.equal(tables.CustomerLocation.length,0);
-  assert.deepEqual(runtime.navigation,['/customers?view=visual&customer=customer-a']);
+  assert.deepEqual(runtime.navigation,['/customers?view=list&customer='+encodeURIComponent(branch.id)]);
  }finally{runtime.cleanup();globalThis.window=previousWindow;delete globalThis.__customerFormUI;delete globalThis.__dailySupplyClient;}
 });

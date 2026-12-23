@@ -99,6 +99,8 @@ export default function JournalDetail() {
             : <p className="font-medium">{journal.source_document_type || "—"}</p>}
         </div>
         {journal.posted_at && <div><p className="text-slate-500">{ui("Posted At")}</p><p className="font-medium">{formatDateTime(journal.posted_at)}</p></div>}
+        {journal.created_date&&<div><p className="text-slate-500">{ui('Recorded')}</p><p className="font-medium">{formatDateTime(journal.created_date)}</p></div>}
+        {journal.source_document_id&&<div className="min-w-0 sm:col-span-2"><p className="text-slate-500">{ui('Source document reference')}</p><p className="break-all font-mono text-xs">{journal.source_document_id}</p></div>}
         {journal.reversed_by_journal && (
           <div><p className="text-slate-500">{ui("Reversed By")}</p>
             <Link to={`/accounting/journals/${journal.reversed_by_journal}`} className="font-medium text-blue-600 hover:underline">{ui("View reversal")}</Link>

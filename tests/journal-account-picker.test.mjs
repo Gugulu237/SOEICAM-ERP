@@ -10,6 +10,7 @@ async function loadUI() {
     b.onResolve({ filter: /^react$/ }, args => /(JournalEntryForm|JournalAccountPicker)\.jsx$/.test(args.importer) ? { path: args.importer, namespace: 'journal-hooks' } : undefined);
     b.onLoad({ filter: /.*/, namespace: 'journal-hooks' }, ({ path }) => ({ contents: `import React from ${JSON.stringify(require.resolve('react'))};export default {...React,createElement:(tag,props,...children)=>{globalThis.__journalPicker.capture(tag,props,children);return React.createElement(tag,props,...children);}};export const useState=v=>globalThis.__journalPicker.state(${JSON.stringify(path)},v);export const useCallback=(fn,deps)=>{const r=globalThis.__journalPicker.ref("callback",{});if(!r.current.deps||deps.some((v,i)=>v!==r.current.deps[i]))r.current={fn,deps};return r.current.fn;};export const useRef=v=>globalThis.__journalPicker.ref(${JSON.stringify(path)},v);export const useEffect=(fn,deps)=>globalThis.__journalPicker.effect(${JSON.stringify(path)},fn,deps);`, resolveDir: process.cwd() }));
     const mocks = {
+      '@/hooks/usePhoneLayout': 'export const usePhoneLayout=()=>Boolean(globalThis.__journalPicker.phone);',
       '@/lib/router': `export const useNavigate=()=>path=>globalThis.__journalPicker.navigation.push(path);`,
       '@/hooks/useCurrentUser': `export const useCurrentUser=()=>({role:'admin'});`,
       '@/api/erpClient': `export const erp=new Proxy({},{get:(_,key)=>globalThis.__journalPicker.client[key]});`,
@@ -140,5 +141,28 @@ test('posted correction editor reviews prefilled replacement values without crea
  const props={embedded:true,correctionJournal:{id:'posted',journal_number:'JV-POSTED',entry_date:'2026-10-01',description:'Wrong amount',status:'posted'},correctionLines:[{id:'a',account_id:'cash',account_number:'1000',account_name:'Cash',debit:100,credit:0},{id:'b',account_id:'sales',account_number:'4000',account_name:'Product sales',debit:0,credit:100}],onReviewCorrection:review=>reviews.push(review)};
  const draw=()=>{r.beforeRender();return render('form',props);};
  try{draw();for(let i=0;i<3;i++){await r.flush();draw();}assert.match(draw(),/posted original stays unchanged/i);change(r,'Debit line 1','250');change(r,'Credit line 2','250');draw();r.buttons.find(button=>button.label==='Review correction').onClick();assert.equal(reviews.length,1);assert.equal(reviews[0].lines[0].debit,'250');assert.equal(reviews[0].lines[1].credit,'250');assert.match(reviews[0].expectedFingerprint,/^[a-f0-9]{64}$/);assert.ok(reviews[0].requestKey);assert.match(reviews[0].description,/JV-POSTED/);
+ }finally{r.cleanup();delete globalThis.__journalPicker;}
+});
+
+test('mobile journal form labels required fields, identifies the short side and balances the entered lines',async()=>{
+ const {render}=await loadUI(),r=runtime();
+ r.phone=true;
+ globalThis.__journalPicker=r;
+ r.client={entities:{Account:{filter:async()=>accounts}},accounting:{saveJournal:async()=>assert.fail('Missing headers must not save a draft')}};
+ const draw=()=>{r.beforeRender();return render('form',{embedded:true});};
+ try{
+  draw();await r.flush();let html=draw();
+  assert.doesNotMatch(html,/short by|aria-invalid="true"/);assert.match(html,/Account for line 1/);
+  change(r,'Transaction Date','');draw();
+  await r.buttons.find(b=>b.label==='Save as Draft').onClick();html=draw();
+  assert.match(html,/Select a valid journal date/);assert.match(html,/Description required/);
+  change(r,'Transaction Date','2026-10-01');draw();change(r,'Description','Daily transfer');draw();
+  r.buttons.find(b=>b['aria-label']==='Choose account for line 1').onClick({currentTarget:null});draw();await r.flush();draw();
+  change(r,'Search accounts','Cash');draw();r.buttons.find(b=>b.label==='1000Cash').onClick();draw();
+  change(r,'Debit line 1','75.25');html=draw();assert.match(html,/Credits are short by 75.25 FCFA/);
+  r.buttons.find(b=>b['aria-label']==='Choose account for line 2').onClick({currentTarget:null});draw();await r.flush();draw();
+  change(r,'Search accounts','Product sales');draw();r.buttons.find(b=>b.label==='4000Product sales').onClick();
+  html=draw();assert.match(html,/Balanced at 75.25 FCFA/);assert.equal(field(r,'Credit line 2').value,75.25);
+  assert.equal(r.buttons.find(b=>b.label==='Post Journal').disabled,false);
  }finally{r.cleanup();delete globalThis.__journalPicker;}
 });

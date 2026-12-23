@@ -1,3 +1,4 @@
+import {customerInvoiceDetailPath} from '../../lib/customer-mobile-summary.js';
 import {isOpeningRecord} from '../../lib/opening-records.js';
 import {canUseTreasury,visibleTreasuryDocuments} from '../../lib/treasury-access.js';
 import { readRecords } from './commercial-workspace.js';
@@ -96,7 +97,8 @@ export async function managerData(svc, date) {
   return { ...cash, ...production,
     invoices: view(invoices.filter(i=>!isOpeningRecord(i)), ['id', 'invoice_date', 'status', 'total']),
     recordedFieldSales: view(recordedFieldSales.filter(sale => sale.status === 'approved_posted' && typeof sale.journal_id === 'string' && sale.journal_id.trim() && sale.transaction_date >= since && sale.transaction_date <= date), ['id', 'transaction_date', 'status', 'total', 'journal_id']),
-    receivables: view(receivables, ['id', 'invoice_number', 'customer_name', 'due_date', 'status', 'balance']),
+    receivables: receivables.map(invoice => ({...pick(invoice, ['id', 'invoice_number', 'customer_name', 'due_date', 'status', 'balance']),
+      detail_path:customerInvoiceDetailPath(invoice.customer_id, invoice)})),
     dispatches: view(dispatches, ['id', 'dispatch_number', 'driver_name', 'vehicle_name', 'route_name', 'status']),
     approvalQueues: [
       queue('field', 'Field sales', fieldSales.length, '/field-review'),

@@ -1,7 +1,7 @@
 'use client';
 import React from 'react';
 import {ui} from '@/lib/i18n';
-import {branchTotalDue,customerGroupBalance,headquartersDueForBranch} from '@/lib/customer-billing-summary';
+import {branchTotalDue,customerAccountBalance,customerGroupBalance,headquartersDueForBranch} from '@/lib/customer-billing-summary';
 import CustomerQuickList from './CustomerQuickList';
 import useHeadquartersDeliveryBalances from './useHeadquartersDeliveryBalances';
 
@@ -40,7 +40,8 @@ export default function CustomerGroupedList({customers,matchingIds,search='',sho
   }
   const balanceFor=customer=>{
     const branches=groupBranches.get(customer.id);
-    return branches?.length ? {label:ui('Group Balance'),amount:customerGroupBalance(customer,branches)} : null;
+    if (!showBilling) return null;
+    return branches?.length ? {label:ui('Group Balance'),amount:customerGroupBalance(customer,branches)} : {label:ui('Account balance due'),amount:customerAccountBalance(customer)};
   };
   return <CustomerQuickList {...props} customers={roots} balanceFor={balanceFor} initialExpandedId={firstMatch} branchCounts={Object.fromEntries([...children].map(([id,rows])=>[id,rows.length]))} renderBranches={customer=>{
     const branches=children.get(customer.id);

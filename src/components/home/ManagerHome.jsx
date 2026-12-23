@@ -4,13 +4,14 @@ import { ui } from '@/lib/i18n';
 import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
 import React from 'react';
 import {usePhoneLayout} from '@/hooks/usePhoneLayout';
+import ManagerReceivables from './ManagerReceivables';
 import MobileManagerHome from './MobileManagerHome';
 import dynamic from 'next/dynamic';
 import { useSearchParams } from '@/lib/router';
-import { BriefcaseBusiness, CheckSquare, Users, Store, ArrowUpRight } from 'lucide-react';
+import { BriefcaseBusiness, CheckSquare, Users, Store, ArrowUpRight, BookOpen, Contact } from 'lucide-react';
 import { APP_MODULES } from '@/lib/appModules';
 import ManagementQuickReports from './ManagementQuickReports';
-import { formatXAF } from '@/lib/formatters';
+import { formatXAF, formatDate } from '@/lib/formatters';
 import { managerSnapshot, cashierSnapshot, productionSnapshot } from '@/lib/staff-dashboard';
 import { WorkspaceHero, WorkspaceButton, WorkspaceMetrics, WorkspaceActions, WorkspacePanel, WorkspaceQueue, ProductRange } from './WorkspaceParts';
 
@@ -36,7 +37,7 @@ export default function ManagerHome({ data, loading, preview, onRefresh }) {
       {[['overview', 'Overview'], ['approvals', 'Approvals'], ['quick-reports', 'Quick reports']].map(([value, label]) => <button key={value} type="button" aria-current={section === value ? 'page' : undefined} onClick={() => selectSection(value)} className={'rounded-lg px-4 py-2 text-sm font-semibold ' + (section === value ? 'bg-primary text-primary-foreground' : 'bg-white text-slate-700 hover:bg-sky-50')}>{ui(label)}</button>)}
     </nav>
     {section === 'approvals' ? <Approvals embedded preview={preview} onDecision={onRefresh} /> : section === 'quick-reports' ? <ManagementQuickReports preview={preview}/> : <>
-    <WorkspaceHero eyebrow="General Manager" title={ui("A clear view of SOEICAM")} description={ui("Full administration of every ERP dashboard and department. Review decisions, manage employee access and oversee cash, production and field teams.")} icon={BriefcaseBusiness}>
+    <WorkspaceHero eyebrow="General Manager" title={ui('Management overview')} description={ready ? ui('As of {0}', formatDate(source.date)) : undefined} icon={BriefcaseBusiness}>
       <WorkspaceButton path="/sales/new" preview={preview}>{ui("Record sale")}<ArrowUpRight size={17} className="ml-3" /></WorkspaceButton><WorkspaceButton path="/reports" preview={preview} variant="outline">{ui("Open company reports")}</WorkspaceButton>
       <WorkspaceButton path="/manufacturing?section=assembly-history" preview={preview} variant="outline">{ui("Assembly history")}</WorkspaceButton>
     </WorkspaceHero>
@@ -46,21 +47,23 @@ export default function ManagerHome({ data, loading, preview, onRefresh }) {
       { label: 'Field supplies today', value: formatXAF(summary.fieldSalesToday), note: 'Posted Commercial supplies including tax' },
       { label: 'Field supplies this month', value: formatXAF(summary.fieldSalesMonth), note: 'Posted separately from invoice sales' },
       { label: 'Company treasury', value: formatXAF(cash.balance), note: 'Active cash, bank and mobile accounts' },
-      { label: 'Outstanding invoice balances', value: formatXAF(summary.receivables), note: ready ? formatXAF(summary.overdueAmount) + ' overdue' : 'Open posted customer invoices' },
-    ]} />
+      { label: 'Outstanding invoice balances', value: formatXAF(summary.receivables), note: 'Open posted customer invoices' },
+    ].map(metric => ({...metric,label:ui(metric.label),note:ui(metric.note)}))} />
     <WorkspaceActions preview={preview} actions={[
+      { title: 'Customer directory', detail: 'Branches and account balances', path: '/customers?view=list', icon: Contact, color: 'bg-green-50 text-green-800' },
+      { title: 'Journal Entries', detail: 'Find an entry or review its posting', path: '/accounting?tab=journals', icon: BookOpen, color: 'bg-sky-50 text-sky-800' },
       { title: 'Approval inbox', detail: 'Purchases, production and payments', path: '/?section=approvals', icon: CheckSquare, color: 'bg-sky-50 text-sky-800' },
       { title: 'Employee dashboard', detail: 'Staff, roles and workspace previews', path: '/team-workspaces?section=people', icon: Users, color: 'bg-blue-50 text-blue-700' },
       { title: 'Outlet reports', detail: 'Daily Hotesse sales, stock and assignments', path: '/outlet-reports', icon: Store, color: 'bg-cyan-50 text-cyan-700' },
-    ]} />
+    ].map(action=>({...action,title:ui(action.title),detail:ui(action.detail)}))} />
     <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
-      <div className="space-y-5"><WorkspacePanel title={ui("Decisions waiting")} subtitle={ready ? summary.approvalCount + ' items in operational approval queues' : ui("Your decision queues will appear when data loads.")}><WorkspaceQueue preview={preview} empty={ready ? 'No pending items in these approval queues.' : 'Waiting for workspace data.'} rows={queues.map(q => ({ id: q.key, title: q.title, value: q.count, path: q.path }))} /></WorkspacePanel>
+      <div className="space-y-5"><ManagerReceivables summary={summary} date={source.date} ready={ready} preview={preview}/>
+        <WorkspacePanel title={ui("Decisions waiting")} subtitle={ready ? summary.approvalCount + ' items in operational approval queues' : ui("Your decision queues will appear when data loads.")}><WorkspaceQueue preview={preview} empty={ready ? 'No pending items in these approval queues.' : 'Waiting for workspace data.'} rows={queues.map(q => ({ id: q.key, title: q.title, value: q.count, path: q.path }))} /></WorkspacePanel>
         <WorkspacePanel title={ui("Invoiced sales over 7 days")} subtitle={ui("Tax-inclusive posted invoices, by invoice date. This is sales value, not cash received.")}>
           {!ready ? <p className="py-8 text-sm text-slate-500">{ui("Waiting for sales data.")}</p> : <div className="flex h-48 items-end gap-2 pt-5 sm:gap-4">{summary.trend.map(day => <div key={day.date} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-2"><span className="sr-only">{day.date}: {formatXAF(day.value)}</span><div title={day.date + ': ' + formatXAF(day.value)} className="w-full max-w-12 rounded-t-lg bg-[#0089CF]" style={{ height: day.value > 0 ? Math.max(3, day.value / maximum * 100) + '%' : '2px' }} /><span className="text-[10px] text-slate-500">{day.date.slice(5)}</span></div>)}</div>}
         </WorkspacePanel>
-        <WorkspacePanel title={ui("Customers to follow up")}><WorkspaceQueue preview={preview} empty={ready ? 'No overdue posted invoices.' : 'Waiting for receivables.'} rows={[...(summary.overdue || [])].sort((a, b) => (b.balance || 0) - (a.balance || 0)).slice(0, 6).map(i => ({ id: i.id, title: i.customer_name || i.invoice_number, detail: i.invoice_number + ' · Due ' + i.due_date, value: formatXAF(i.balance), path: '/accounting/receivables' }))} /></WorkspacePanel>
       </div>
-      <aside className="space-y-5"><WorkspacePanel title={ui("Operations today")}><WorkspaceQueue preview={preview} empty="No operations to display." rows={[
+      <aside className="space-y-5"><WorkspacePanel title={ui("Open operations")}><WorkspaceQueue preview={preview} empty="No operations to display." rows={[
         { id: 'production', title: 'Batches in progress', value: ready ? production.running.length : '—', path: '/manufacturing' },
         { id: 'qc', title: 'Batches awaiting QC', value: ready ? production.awaitingQC.length : '—', path: '/manufacturing?section=quality' },
         { id: 'dispatch', title: 'Runs on the road', value: ready ? (source.dispatches || []).filter(d => d.status === 'in_transit').length : '-', path: '/distribution?tab=deliveries' },

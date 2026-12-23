@@ -59,6 +59,47 @@ test('mobile Customers always targets the directory from the bottom tab and the 
   }
 });
 
+test('drawer search matches group and child labels and selects the journal query on commit',async()=>{
+  const f=await drawer(undefined,'more');
+  try{
+    const search=()=>f.state.controls.find(control=>control['aria-label']==='Find a section');
+    const visible=path=>f.state.links.find(link=>link.replaceOverlay && link.to===path);
+    search().onChange({target:{value:' Fínance   JOUR '}});
+    f.paint();
+    assert.ok(visible('/accounting'));
+    assert.equal(visible('/manufacturing'),undefined);
+    const journal=visible('/accounting?tab=journals');
+    assert.ok(journal);
+    assert.equal(journal['aria-current'],undefined);
+    journal.onClick(f.click(journal.to));
+    assert.match(f.paint(),/Opening section/);
+    f.state.location={pathname:'/accounting',search:'?from=2026-12-01&tab=journals',hash:''};
+    f.paint();await f.state.flush();f.paint();
+    assert.equal(f.state.sheet.open,false);
+    assert.equal(search().value,'');
+    assert.equal(f.link('/accounting?tab=journals')['aria-current'],'page');
+    f.state.location.search='?tab=statements';
+    f.paint();await f.state.flush();f.paint();
+    assert.equal(f.link('/accounting?tab=journals')['aria-current'],undefined);
+  }finally{f.cleanup();}
+});
+
+test('searching a restricted drawer cannot expose a journal shortcut and clearing restores its modules',async()=>{
+  const f=await drawer({role:'cashier',principalRole:'cashier',allowedModules:['accounting','employees','expenses','cashier','reports','distribution','inventory']},'more');
+  try{
+    const search=value=>{
+      f.state.controls.find(control=>control['aria-label']==='Find a section').onChange({target:{value}});
+      return f.paint();
+    };
+    assert.ok(f.link('/accounting'));
+    assert.match(search('journal'),/No matching sections/);
+    assert.equal(f.link('/accounting?tab=journals'),undefined);
+    assert.equal(f.link('/accounting'),undefined);
+    assert.doesNotMatch(search(''),/No matching sections/);
+    assert.ok(f.link('/accounting'));
+  }finally{f.cleanup();}
+});
+
 test('phone More opens the same module drawer instead of changing to the profile page',async()=>{
   const f=await drawer(undefined,'more');try{
     assert.equal(f.state.sheet.open,true);
@@ -90,10 +131,10 @@ test('modified links retain browser new-tab behavior and query-only commits clos
 
 
 test('consuming the drawer entry keeps the previous page available in navigation history',async()=>{
-  const output=await build({stdin:{contents:"import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import {Link} from './src/lib/router.jsx';export const render=()=>renderToStaticMarkup(React.createElement(Link,{to:'/manufacturing',replaceOverlay:true},'Manufacturing'));",loader:'jsx',resolveDir:process.cwd()},bundle:true,write:false,platform:'node',format:'cjs',plugins:[{name:'router-delivery',setup(b){
+  const output=await build({stdin:{contents:"import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import {Link,useNavigate} from './src/lib/router.jsx';function CommandFixture(){globalThis.__linkDelivery.go=useNavigate();return null;}export const renderCommand=()=>renderToStaticMarkup(React.createElement(CommandFixture));export const render=()=>renderToStaticMarkup(React.createElement(Link,{to:'/manufacturing',replaceOverlay:true},'Manufacturing'));",loader:'jsx',resolveDir:process.cwd()},bundle:true,write:false,platform:'node',format:'cjs',plugins:[{name:'router-delivery',setup(b){
     const fixtures={
       'next/link':"import React from 'react';export default function NextLink(props){globalThis.__linkDelivery.props=props;return React.createElement('a',{href:props.href},props.children);}",
-      'next/navigation':"export const useRouter=()=>({}),usePathname=()=>'/inventory',useSearchParams=()=>new URLSearchParams(),useParams=()=>({});",
+      'next/navigation':"export const useRouter=()=>globalThis.__linkDelivery.router,usePathname=()=>'/inventory',useSearchParams=()=>new URLSearchParams(),useParams=()=>({});",
       './navigation-context':"export const useNavigationHistory=()=>({}),useNavigationSession=()=>null;",
       './navigation-session':"export const menuReturnTarget=()=>({}),nativeTraversalAllowed=()=>false,NAVIGATION_MARKER='soeicamNavigation';export const announceNavigation=(href,options)=>globalThis.__linkDelivery.navigation.push({href,options});",
     };
@@ -101,11 +142,17 @@ test('consuming the drawer entry keeps the previous page available in navigation
     b.onLoad({filter:/.*/,namespace:'router-fixture'},a=>({contents:fixtures[a.path],resolveDir:process.cwd()}));
   }}]});
   const module={exports:{}};new Function('require','module','exports',output.outputFiles[0].text)(require,module,module.exports);
-  const previousWindow=globalThis.window;globalThis.window={location:{pathname:'/inventory',search:'',hash:''}};globalThis.__linkDelivery={navigation:[]};
+  const previousWindow=globalThis.window;globalThis.window={location:{pathname:'/inventory',search:'',hash:''}};globalThis.__linkDelivery={navigation:[],router:{push:()=>assert.fail('overlay should consume its temporary browser entry'),replace:href=>globalThis.__linkDelivery.replaced=href}};
   try{
     module.exports.render();assert.equal(globalThis.__linkDelivery.props.replace,true,'the actual browser entry must consume the open drawer');
     globalThis.__linkDelivery.props.onNavigate({preventDefault(){throw Error('navigation should proceed');}});
     const [{href,options}]=globalThis.__linkDelivery.navigation;assert.equal(href,'/manufacturing');assert.ok(!options.replace,'the logical route history must retain Inventory');
     const {createNavigationSession}=await import('../src/lib/navigation-session.js');const session=createNavigationSession({key:'drawer-test'});session.commit('/inventory');session.commit(href,{kind:options.replace?'replace':'push'});assert.equal(session.getSnapshot().canBack,true);session.flush();
+    module.exports.renderCommand();
+    globalThis.__linkDelivery.go('/accounting?tab=journals',{replaceOverlay:true});
+    assert.equal(globalThis.__linkDelivery.replaced,'/accounting?tab=journals');
+    const command=globalThis.__linkDelivery.navigation.at(-1);
+    assert.equal(command.href,'/accounting?tab=journals');
+    assert.ok(!command.options.replace,'command selection should also add a logical history entry');
   }finally{globalThis.window=previousWindow;delete globalThis.__linkDelivery;}
 });

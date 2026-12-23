@@ -49,14 +49,22 @@ export function navigationLabel(href) {
   const readable = value => String(value).replaceAll('_', ' ').replaceAll('-', ' ').replace(/\b\w/g, c => c.toUpperCase());
   const section = url.searchParams.get('group') || url.searchParams.get('section') || url.searchParams.get('tab') || url.searchParams.get('view') || url.searchParams.get('role');
   const sectionLabels={
+    accounting:{journals:'Journal Entries',accounts:'Chart of Accounts',periods:'Periods',rules:'Posting Rules',payments:'Payments'},
     sales:{all:'All sales',orders:'Sales orders',invoices:'Invoices',field:'Field sales',outlets:'Outlet reports'},
     cashier:{handovers:'Receive payments',expenses:'Petty cash',accounts:'Daily savings',payments:'Approved payments',invoices:'Customer invoices',cheques:'Cheques & signatures'},
     purchases:{orders:'Purchase orders',suppliers:'Suppliers',bills:'Bills',payments:'Payments',receiving:'Receiving'},
     customers:{list:'View customers',zones:'Delivery zones',map:'Map'},
     distribution:{stock:'Field stock',deliveries:'Deliveries',fleet:'Fleet',dispatches:'Dispatches',requests:'Issue records',routes:'Routes',vehicles:'Vehicles',exchanges:'Expired exchanges'}
   };
-  const detail = parts.length > 1 ? (parts.at(-1) === 'new' ? 'New' : ui("Detail · {0}", parts.at(-1).slice(-6))) : section ? ui(sectionLabels[parts[0]]?.[section]||readable(section)) : '';
-  return [labels[parts[0]] || (parts[0] ? readable(parts[0]) : 'Home'), detail].filter(Boolean).join(' / ');
+  const rootLabel = ui(labels[parts[0]] || (parts[0] ? readable(parts[0]) : 'Home'));
+  if(parts[0]==='customers' && parts.length===1 && url.searchParams.get('customer')) {
+    return [rootLabel,ui('Customer profile')].join(' / ');
+  }
+  if(parts[0]==='accounting' && parts[1]==='journals' && parts[2]) {
+    return [rootLabel,parts[2]==='new' ? ui('New Journal') : ui('Journal entry · {0}',parts[2].slice(-6))].join(' / ');
+  }
+  const detail = parts.length > 1 ? (parts.at(-1) === 'new' ? ui('New') : ui("Detail · {0}", parts.at(-1).slice(-6))) : section ? ui(sectionLabels[parts[0]]?.[section]||readable(section)) : '';
+  return [rootLabel,detail].filter(Boolean).join(' / ');
 }
 
 export function createNavigationSession({ storage, key, makeId = () => globalThis.crypto.randomUUID() }) {

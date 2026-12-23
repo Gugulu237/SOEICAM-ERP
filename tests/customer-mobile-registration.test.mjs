@@ -44,6 +44,11 @@ test('phone branch registration keeps the checked parent-selection requirement',
     draw();state.buttons.find(button=>button.label==='Branch').onClick();state.gps.onChange({gps_lat:3.85,gps_lng:11.5,gps_accuracy_m:8,gps_captured_at:new Date().toISOString()});draw();
     await state.submit({preventDefault(){}});assert.match(draw(),/Choose the parent customer/);assert.equal(requests.length,0);
     const parent=state.controls.find(control=>control['aria-label']==='Main / parent customer');assert.equal(parent.required,true);parent.onChange({target:{value:'parent'}});draw();
+    await state.submit({preventDefault(){}});assert.match(draw(),/Business name is required/);assert.equal(requests.length,0);
+    const inputByName=name=>state.controls.find(control=>control.name===name&&control.tag==='input');
+    inputByName('business_name').onChange({target:{value:'Jouvence'}});inputByName('phone').onChange({target:{value:'65'}});draw();
+    await state.submit({preventDefault(){}});assert.match(draw(),/Enter a valid contact phone number/);assert.equal(inputByName('phone')['aria-invalid'],true);assert.equal(inputByName('business_name').value,'Jouvence');assert.equal(requests.length,0);
+    inputByName('phone').onChange({target:{value:'+237 699 123 456'}});draw();
     await state.submit({preventDefault(){}});assert.equal(requests[0].customer.parent_id,'parent');
   }finally{state.cleanup();delete globalThis.__phoneRegistration;}
 });

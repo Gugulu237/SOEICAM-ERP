@@ -5,10 +5,12 @@ import {createRequire} from 'node:module';
 import {hookRuntime} from './helpers/commercial-ui.mjs';
 const require=createRequire(import.meta.url);
 async function compiled(){
- const output=await build({stdin:{contents:"import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Register from './src/components/accounting/JournalRegister.jsx';import Feed from './src/components/accounting/JournalActivityFeed.jsx';export const renderFeed=props=>renderToStaticMarkup(React.createElement(Feed,props));export * from './src/lib/journal-register.js';export const render=()=>renderToStaticMarkup(React.createElement(Register));",resolveDir:process.cwd(),loader:'jsx'},bundle:true,format:'cjs',platform:'node',write:false,plugins:[{name:'register',setup(b){
+ const output=await build({stdin:{contents:"import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Register from './src/components/accounting/JournalRegister.jsx';import Feed from './src/components/accounting/JournalActivityFeed.jsx';export const renderFeed=props=>renderToStaticMarkup(React.createElement(Feed,props));export * from './src/lib/journal-register.js';export const render=props=>renderToStaticMarkup(React.createElement(Register,props));",resolveDir:process.cwd(),loader:'jsx'},bundle:true,format:'cjs',platform:'node',write:false,plugins:[{name:'register',setup(b){
  b.onResolve({filter:/^react$/},a=>/(JournalRegister|JournalActivityFeed|AccountingIntegrityCheck)\.jsx$/.test(a.importer)?{path:a.importer,namespace:'hooks'}:undefined);
  b.onLoad({filter:/.*/,namespace:'hooks'},a=>({contents:'import React from '+JSON.stringify(require.resolve('react'))+';const key='+JSON.stringify(a.path)+';export default React;export const useState=v=>globalThis.__register.state(key,v),useRef=v=>globalThis.__register.ref(key,v),useEffect=(fn,d)=>globalThis.__register.effect(key,fn,d);',resolveDir:process.cwd()}));
  const mocks={
+ '@/hooks/usePhoneLayout':'export const usePhoneLayout=()=>Boolean(globalThis.__register.phone);',
+ '@/lib/navigation-context':'export const usePageState=(key,initial)=>globalThis.__register.state(key,globalThis.__register.savedFilters ?? initial);',
  '@/api/erpClient':'export const invalidateERPReads=()=>{};export const erp=new Proxy({},{get:(_,key)=>globalThis.__register.client[key]});',
  '@/hooks/useCurrentUser':'export const useCurrentUser=()=>({user:{id:"gm"},isAdmin:true,role:"admin"});',
  '@/lib/router':'import React from "react";export const useNavigate=()=>p=>globalThis.__register.navigation.push(p),Link=({to,children})=>React.createElement("a",{href:to},children);',
@@ -74,5 +76,59 @@ test('journal activity applies the selected Cameroon dates to each cursor page',
   const html=draw();assert.match(html,/Older event/);assert.match(html,/Latest event/);assert.doesNotMatch(html,/Load more/);
   assert.equal(calls[1].options.cursor,'older-events');
   for(const {query} of calls)assert.deepEqual(query,{module:'accounting',created_date:{$gte:'2026-09-30T23:00:00.000Z',$lt:'2026-10-31T23:00:00.000Z'}});
+ }finally{r.cleanup();delete globalThis.__register;}
+});
+
+test('journal register and full export share the selected date order and source-reference search across pages',async()=>{
+ const ui=await compiled(),r=runtime(),requests=[];
+ globalThis.__register=r;
+ r.client.entities.JournalEntry.filter=async(query,options)=>{
+  requests.push({query,options});
+  return {items:[{id:options.cursor?'second':'first'}],has_more:!options.cursor,next_cursor:options.cursor?null:'cursor-2'};
+ };
+ try{
+  const filters={q:'INV(9)',order:'oldest',status:'posted',source:'sales',from:'2026-10-01',to:'2026-10-31'};
+  await ui.loadJournalPage(filters,'cursor-2');
+  assert.deepEqual((await ui.loadJournalExport(filters)).map(j=>j.id),['first','second']);
+  for(const {query,options} of requests){
+   assert.equal(options.sort,'entry_date,created_date');
+   assert.deepEqual(query.entry_date,{$gte:filters.from,$lte:filters.to});
+   assert.equal(query.status,'posted');
+   assert.equal(query.source_module,'sales');
+   assert.deepEqual(query.$or.find(row=>row.source_document_id)?.source_document_id,{$regex:'INV\\(9\\)',$options:'i'});
+  }
+  assert.deepEqual(requests.map(r=>r.options.cursor),['cursor-2',undefined,'cursor-2']);
+ }finally{r.cleanup();delete globalThis.__register;}
+});
+
+test('mobile journal cards show both sides of a draft and keep failures separate from zero totals',async()=>{
+ const ui=await compiled(),r=runtime();
+ r.phone=true;
+ r.savedFilters={q:'Draft at branch',status:'draft',source:'all',from:'',to:'',order:'oldest'};
+ globalThis.__register=r;
+ r.client.entities.JournalEntry.filter=async()=>({items:[{...journal,description:'Draft at branch',status:'draft',total_debit:0,total_credit:65}],has_more:false});
+ r.client.entities.JournalEntry.aggregate=async options=>options.groupBy==='source_module'?{rows:[]}:{rows:[{status:'draft',count:1,sum_total_debit:0,sum_total_credit:65}]};
+ const draw=()=>{r.beforeRender();return ui.render({readOnly:true});};
+ try{
+  draw();await r.flush();
+  let html=draw();assert.match(html,/data-sleek-journal-list/);assert.match(html,/65 FCFA/);assert.match(html,/Drafts in view/);
+  assert.match(html,/Posted credits<\/dt><dd[^>]*>0 FCFA/);assert.match(html,/value="Draft at branch"/);assert.match(html,/Oldest entry date/);
+  assert.doesNotMatch(html,/New Journal|Post this draft|Delete draft journal/);
+  r.client.entities.JournalEntry.filter=async()=>{throw Error('Journal service unavailable');};
+  r.buttons.find(b=>b.label==='Refresh journals').onClick();draw();await r.flush();html=draw();
+  assert.match(html,/Journal service unavailable/);assert.doesNotMatch(html,/data-sleek-journal-list|Posted credits<\/dt><dd[^>]*>0 FCFA/);
+ }finally{r.cleanup();delete globalThis.__register;}
+});
+
+test('opening a journal from the phone register keeps the form open across a layout change and cancel restores the list',async()=>{
+ const ui=await compiled(),r=runtime();
+ r.phone=true;
+ globalThis.__register=r;
+ const draw=()=>{r.beforeRender();return ui.render();};
+ try{
+  draw();await r.flush();draw();r.buttons.find(b=>b.label==='New Journal').onClick();
+  assert.match(draw(),/data-mobile-inline-journal/);r.phone=false;
+  assert.match(draw(),/New Journal Entry/);r.buttons.find(b=>b.label==='Cancel').onClick();
+  assert.match(draw(),/JV-API/);assert.deepEqual(r.navigation,[]);
  }finally{r.cleanup();delete globalThis.__register;}
 });

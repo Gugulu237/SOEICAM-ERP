@@ -18,7 +18,7 @@ const output=await build({stdin:{contents:`
   const screens={profileActivity:ActivityReport,zones:Zones,tasks:Tasks,directory:CustomerDirectory,customers:Customers,mobileOverview:MobileOverview,partnerSales:PartnerSales};
   export const render=(kind,props)=>renderToStaticMarkup(React.createElement(screens[kind]||List,props));
 `,resolveDir:process.cwd(),loader:'jsx'},bundle:true,platform:'node',format:'cjs',write:false,plugins:[{name:'compact-customers',setup(b){
-  b.onResolve({filter:/^react$/},a=>/(CustomerActivityReport|CustomerBranchSwitcher|Customers|CustomerQuickList|CustomerMapLinks|CustomerTasks|CustomerActionGrid|CustomerDeliveryZones|MobileCustomerHeader|PartnerSalesPanel)\.jsx$/.test(a.importer)?{path:a.importer.split(/[\\/]/).at(-1),namespace:'hooks'}:undefined);
+  b.onResolve({filter:/^react$/},a=>/(CustomerActivityReport|CustomerBranchSwitcher|Customers|CustomerDirectoryFilters|CustomerQuickList|CustomerMapLinks|CustomerTasks|CustomerActionGrid|CustomerDeliveryZones|MobileCustomerHeader|PartnerSalesPanel)\.jsx$/.test(a.importer)?{path:a.importer.split(/[\\/]/).at(-1),namespace:'hooks'}:undefined);
   b.onLoad({filter:/.*/,namespace:'hooks'},({path:key})=>({resolveDir:process.cwd(),contents:"import React from "+JSON.stringify(require.resolve('react'))+";export default {...React,createElement:(tag,props,...children)=>{globalThis.__clients.capture(tag,props,children);return React.createElement(tag,props,...children);}};export const useState=v=>globalThis.__clients.state("+JSON.stringify(key)+",v),useEffect=(fn,deps)=>globalThis.__clients.effect("+JSON.stringify(key)+",fn,deps),useMemo=fn=>fn(),useCallback=fn=>fn;"}));
   const mocks={
     '@/hooks/usePhoneLayout':"export const usePhoneLayout=()=>Boolean(globalThis.__clients.phone);",
@@ -147,6 +147,27 @@ test('customer cards show the group total and separate delivery totals in a filt
     assert.match(html,/Group Balance <strong[^>]*>1[\s\u00a0\u202f,.]?000/);
     assert.match(html,/Total due for this branch <strong[^>]*>650/);
     assert.doesNotMatch(html,/West branch/);
+  }finally{state.cleanup();delete globalThis.__clients;}
+});
+
+test('phone directory hides raw customer and branch balances when billing details are unavailable',async()=>{
+  const state=hookRuntime();
+  globalThis.__clients=state;
+  state.phone=true;
+  state.session={role:'warehouse_manager',allowedModules:['customers']};
+  state.customers=[{...customer,balance:831},{id:'annex',parent_id:'shop',business_name:'Annex',balance:432}];
+  const draw=()=>{state.beforeRender();return render('directory',{});};
+  try{
+    draw();await state.flush();draw();
+    state.buttons.find(button=>button['aria-label']==='Branches for Shop A').onClick();
+    const limited=draw();
+    assert.match(limited,/Shop A/);assert.match(limited,/Annex/);
+    assert.doesNotMatch(limited,/831|432|Group Balance|Total due for this branch/);
+    state.session={role:'cashier',allowedModules:['customers']};
+    state.headquartersBalances=new Map([['annex',50]]);
+    const authorized=draw();
+    assert.match(authorized,/Group Balance <strong[^>]*>1[\s\u00a0\u202f,.]?263/);
+    assert.match(authorized,/Total due for this branch <strong[^>]*>482/);
   }finally{state.cleanup();delete globalThis.__clients;}
 });
 
@@ -355,6 +376,7 @@ test('phone directory uses compact actions, real zone filters and acquisition-ag
     draw();await state.flush();let html=draw();assert.match(html,/Shop A/);assert.doesNotMatch(html,/Customer sections|View customers|Customer neighbourhoods/);
     assert.ok(state.buttons.some(button=>button['aria-label']==='Map'));assert.ok(state.buttons.some(button=>button['aria-label']==='Add customer'));
     state.controls.find(control=>control['aria-label']==='Find a customer').onChange({target:{value:'Finder Alice'}});html=draw();assert.match(html,/Shop A/);assert.doesNotMatch(html,/Other shop/);
+    assert.match(html,/1 matching record/);state.buttons.find(button=>button.label==='Clear filters').onClick();html=draw();assert.match(html,/Other shop/);assert.match(html,/2 matching records/);
     state.buttons.find(button=>button['aria-label']==='Add customer').onClick();assert.equal(state.navigation.at(-1),'/customers/new');
   }finally{state.cleanup();delete globalThis.__clients;}
 });

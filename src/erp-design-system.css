@@ -38,6 +38,25 @@ button, input, select, textarea { font: inherit; }
   [data-topbar-row] { padding-inline: .75rem; }
   .sleek-brand-logo { width: 96px; }
 }
+[data-erp-tabs] { position: relative; overscroll-behavior-x: contain; scrollbar-width: thin; }
+[data-erp-tabs][data-indicator-ready]::after {
+  content: ''; position: absolute; left: 0; top: 0; height: 2px; width: var(--tab-width);
+  transform: translate(var(--tab-left), var(--tab-top)); border-radius: 999px;
+  background: hsl(var(--brand-ink)); pointer-events: none;
+}
+.sleek-bottom-item { position: relative; }
+.sleek-bottom-item[aria-current="page"]::before,
+.sleek-bottom-item[data-current-section="true"]::before {
+  content: ''; position: absolute; top: 0; width: 2rem; height: 3px;
+  border-radius: 0 0 999px 999px; background: hsl(var(--brand-ink));
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-erp-tabs][data-indicator-ready]::after { transition: transform 170ms ease-out, width 170ms ease-out; }
+  [data-erp-tab-panel][data-state=active] { animation: erp-tab-enter 150ms ease-out; }
+  .sleek-bottom-item[aria-current="page"]::before { animation: erp-nav-mark 150ms ease-out; }
+  @keyframes erp-tab-enter { from { opacity: .8; translate: 0 4px; } to { opacity: 1; translate: 0 0; } }
+  @keyframes erp-nav-mark { from { scale: .6 1; } to { scale: 1 1; } }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {setLanguage,getLanguage,ui} from '../src/lib/i18n.js';
 import { createNavigationSession, navigationLabel, pageMemoryKey, workspaceHref } from '../src/lib/navigation-session.js';
 
 function fixture(key = 'account-one') {
@@ -75,4 +76,17 @@ test('recent pages accept only workspace addresses, and page memory ignores quer
   assert.equal(pageMemoryKey('/inventory?filter=finished&section=items'), pageMemoryKey('/inventory?section=items&filter=finished'));
   assert.equal(navigationLabel('/inventory?group=vehicles'), 'Inventory / Vehicles');
   assert.equal(navigationLabel('/commercial?view=stock'), 'Commercial Dashboard / Stock');
+});
+
+test('recent pages distinguish customer records and journals in the selected language',()=>{
+  const original=getLanguage();
+  try{
+    for(const lang of ['en','fr']){
+      setLanguage(lang);
+      assert.equal(navigationLabel('/customers?view=list&customer=72'),ui('Customers')+' / '+ui('Customer profile'));
+      assert.equal(navigationLabel('/accounting?tab=journals'),ui('Accounting')+' / '+ui('Journal Entries'));
+      assert.equal(navigationLabel('/accounting/journals/new'),ui('Accounting')+' / '+ui('New Journal'));
+      assert.equal(navigationLabel('/accounting/journals/abc123456'),ui('Accounting')+' / '+ui('Journal entry · {0}','123456'));
+    }
+  }finally{setLanguage(original);}
 });

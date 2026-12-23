@@ -24,7 +24,7 @@ async function renderer(){if(compiled)return compiled;const mocks={
   '@/components/ui/select':`import React from 'react';export const Select=props=>{globalThis.__roleUI.selects.push(props);return React.createElement('div',null,props.children);};export const SelectContent=Select,SelectItem=({children})=>React.createElement('div',null,children),SelectTrigger=SelectItem,SelectValue=()=>null;`,
 };const hooks={name:'hooks',setup(b){b.onResolve({filter:/^react$/},args=>/(Employees|EmployeeRoleDirectory|EmployeeRoleDrawer|RoleOrganigram|RoleAccessReference|RoleEditorSheet|StaffRoleSwitcher|EmployeeFormDialog)\.jsx$/.test(args.importer)?{path:args.importer,namespace:'hooks'}:undefined);b.onLoad({filter:/.*/,namespace:'hooks'},({path:key})=>({contents:`import React from ${JSON.stringify(require.resolve('react'))};export default {...React,createElement:(tag,props,...children)=>{globalThis.__roleUI.capture(tag,props,children);return React.createElement(tag,props,...children);}};export const useState=v=>globalThis.__roleUI.state(${JSON.stringify(key)},v),useRef=v=>globalThis.__roleUI.ref(${JSON.stringify(key)},v),useEffect=(fn,deps)=>globalThis.__roleUI.effect(${JSON.stringify(key)},fn,deps),useMemo=fn=>fn(),useCallback=fn=>fn;`,resolveDir:process.cwd()}));b.onResolve({filter:/^@\//},args=>Object.hasOwn(mocks,args.path)?{path:args.path,namespace:'mock'}:undefined);b.onResolve({filter:/^\.\/RoleInfo$/},()=>({path:'@/components/employees/RoleInfo',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},a=>({contents:mocks[a.path],resolveDir:process.cwd()}));}};
 const out=await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Directory from './src/components/employees/EmployeeRoleDirectory.jsx';import Drawer from './src/components/employees/EmployeeRoleDrawer.jsx';import Chart from './src/components/employees/RoleOrganigram.jsx';import Switcher from './src/components/employees/StaffRoleSwitcher.jsx';import Employees from './src/views/Employees.jsx';import Form from './src/components/employees/EmployeeFormDialog.jsx';export const render=(kind,props)=>renderToStaticMarkup(React.createElement({directory:Directory,drawer:Drawer,chart:Chart,switcher:Switcher,employees:Employees,form:Form}[kind],props));`,resolveDir:process.cwd(),loader:'jsx'},bundle:true,platform:'node',format:'cjs',jsx:'transform',write:false,plugins:[hooks],logLevel:'error'});const mod={exports:{}};new Function('require','module','exports',out.outputFiles[0].text)(require,mod,mod.exports);return compiled=mod.exports.render;}
-function runtime(){const r=hookRuntime(),before=r.beforeRender.bind(r),label=v=>Array.isArray(v)?v.map(label).join(''):typeof v==='string'?v:label(v?.props?.children||[]);r.fields=[];r.selects=[];r.invalidations=0;r.capture=(tag,props,children)=>{if(tag==='button')r.buttons.push({...props,label:label(children)});if(['input','select','textarea'].includes(tag))r.fields.push({...props,tag});};r.beforeRender=()=>{before();r.fields=[];r.selects=[];};r.session={role:'admin'};r.client={entities:{Employee:{filter:async()=>[worker]},User:{list:async()=>[]}}};return r;}
+function runtime(){const r=hookRuntime(),before=r.beforeRender.bind(r),label=v=>Array.isArray(v)?v.map(label).join(''):typeof v==='string'?v:label(v?.props?.children||[]);r.fields=[];r.selects=[];r.invalidations=0;r.capture=(tag,props,children)=>{if(tag==='form')r.submitForm=()=>props.onSubmit({preventDefault(){}});if(tag==='button')r.buttons.push({...props,label:label(children)});if(['input','select','textarea'].includes(tag))r.fields.push({...props,tag});};r.beforeRender=()=>{before();r.fields=[];r.selects=[];};r.session={role:'admin'};r.client={entities:{Employee:{filter:async()=>[worker]},User:{list:async()=>[]}}};return r;}
 async function setup(){const r=runtime(),render=await renderer();globalThis.__roleUI=r;globalThis.window={dispatchEvent(){},addEventListener(){},removeEventListener(){},location:{assign:path=>r.navigation.push(path)}};globalThis.document={visibilityState:'visible'};return {r,draw:(kind,props)=>{r.beforeRender();return render(kind,props);},close:()=>{r.cleanup();delete globalThis.__roleUI;delete globalThis.window;delete globalThis.document;}};}
 const button=(r,label)=>{const value=r.buttons.find(b=>b.label===label);assert.ok(value,'Missing button '+label);return value;};
 test('role directory contains only roles and counts, places Hotesse last and opens locally',async()=>{const {r,draw,close}=await setup(),opened=[];try{const html=draw('directory',{definitions,employees:[worker],onOpen:key=>opened.push(key)});assert.doesNotMatch(html,/Factory Worker|125.?000/);assert.ok(html.indexOf('data-role="employee"')<html.indexOf('data-role="hotesse"'));r.buttons.find(b=>b['data-role']==='productionassistants').onClick();assert.deepEqual(opened,['productionassistants']);assert.deepEqual(r.navigation,[]);}finally{close();}});
@@ -48,7 +48,7 @@ test('employee edits preserve the checked login link and require saving drafts b
     r.fields.find(field=>field.type==='email').onChange({target:{value:'new-contact@example.test'}});
     assert.match(draw('form',props),/Save profile changes before changing sign-in/);
     assert.equal(button(r,'Change sign-in').disabled,true);
-    const save=r.buttons.find(row=>row.label.trim()==='Save changes');assert.ok(save);await save.onClick();
+    const save=r.buttons.find(row=>row.label.trim()==='Save changes');assert.equal(save.type,'submit');await r.submitForm();
     assert.equal(updates.length,1);assert.equal(updates[0].id,employee.id);
     assert.equal(updates[0].payload.email,'new-contact@example.test');
     assert.equal(Object.hasOwn(updates[0].payload,'user_id'),false);
@@ -68,8 +68,27 @@ test('employee commission settings are editable for supply-chain and custom role
       assert.ok(rate);assert.ok(bonus);assert.equal(rate.value,'');assert.equal(bonus.value,'');
       const originalRole=r.selects.find(select=>select.onValueChange&&['procurement','supply_chain_manager','productionassistants'].includes(select.value))?.value;assert.ok(originalRole);
       rate.onChange({target:{value:'4.5'}});bonus.onChange({target:{value:'0'}});draw('form',props);
-      await r.buttons.find(row=>row.label.trim()==='Save changes').onClick();
+      await r.submitForm();
       assert.equal(updates.length,1);assert.equal(updates[0].id,employee.id);assert.equal(updates[0].payload.commission_rate_percent,4.5);assert.equal(updates[0].payload.new_customer_bonus,0);assert.equal(updates[0].payload.role,originalRole);
     }finally{close();}
   }
+});
+
+test('employee intake identifies missing fields and rejects malformed contact data without losing entered values',async()=>{
+  const {r,draw,close}=await setup(),saves=[];
+  const props={open:true,onOpenChange(){},employees:[],roleDefinitions:definitions,onSaved(){}};
+  r.client.entities.Employee.create=async data=>{saves.push(data);return {...data,id:'new'};};
+  try{
+    draw('form',props);await r.flush();draw('form',props);
+    await r.submitForm();let html=draw('form',props);
+    assert.match(html,/staff-error-full_name/);assert.match(html,/staff-error-job_title/);assert.match(html,/staff-error-role/);
+    const change=(id,value)=>r.fields.find(f=>f.id==='staff-'+id).onChange({target:{value}});
+    change('full_name','  New Staff  ');change('job_title','Assistant');change('email','invalid');
+    r.selects.find(s=>s.value==='').onValueChange('employee');
+    draw('form',props);await r.submitForm();html=draw('form',props);
+    assert.equal(saves.length,0);assert.match(html,/staff-error-email/);
+    assert.equal(r.fields.find(f=>f.id==='staff-full_name').value,'  New Staff  ');
+    change('email','contact@example.org');draw('form',props);await r.submitForm();
+    assert.equal(saves.length,1);assert.equal(saves[0].full_name,'New Staff');assert.equal(saves[0].email,'contact@example.org');
+  }finally{close();}
 });

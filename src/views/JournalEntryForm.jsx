@@ -12,7 +12,6 @@ import {usePhoneLayout} from '@/hooks/usePhoneLayout';
 import PageHeader from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import JournalAccountPicker from "@/components/accounting/JournalAccountPicker";
 import { readAll } from "@/lib/field-pos";
 import { useToast } from "@/components/ui/use-toast";
@@ -38,6 +37,8 @@ export default function JournalEntryForm({embedded=false,onSaved,onCancel,draftJ
   const editing=!!draftJournal,correcting=!!correctionJournal;
   const unresolved=editing&&!!saveError&&!!pendingDraft.current;
   const [autoBalance, setAutoBalance] = useState(true);
+  const [headerAttempted,setHeaderAttempted]=useState(false);
+  const dateInput=useRef(null),descriptionInput=useRef(null);
   const [loadError, setLoadError] = useState("");
   const { toast } = useToast();
   const [accounts, setAccounts] = useState([]);
@@ -70,11 +71,18 @@ export default function JournalEntryForm({embedded=false,onSaved,onCancel,draftJ
 
   const { errors, totalDebit, totalCredit } = validateJournal(lines);
   const balanced = errors.length === 0;
+  const hasLines = lines.some(line=>line.account_id||line.debit||line.credit);
+  const difference = round2(totalDebit-totalCredit);
+  const missingDate=!form.entry_date,missingDescription=!form.description.trim();
 
   async function save(status) {
     if (saveRef.current||loadingAccounts||loadError||!accounts.length||(editing||correcting)&&!expectedFingerprint) return;
     if(editing&&!canEditManualDraft(draftJournal)){setSaveError(ui('Only an unposted manual draft can be edited.'));return;}
-    if (!form.description) { toast({ title: ui("Description required"), variant: "destructive" }); return; }
+    setHeaderAttempted(true);
+    if(missingDate||missingDescription){
+      (missingDate?dateInput:descriptionInput).current?.focus();
+      return;
+    }
     if (status === "posted" && !balanced) { toast({ title: ui("Cannot post"), description: errors[0], variant: "destructive" }); return; }
     if(correcting){if(!balanced)return;onReviewCorrection?.({requestKey:requestKey.current,expectedFingerprint,description:form.description,lines:lines.map(line=>({...line})),correctionDate:form.entry_date});return;}
     saveRef.current = true;
@@ -108,20 +116,52 @@ export default function JournalEntryForm({embedded=false,onSaved,onCancel,draftJ
         {loadError&&<div role="alert" className="space-y-2 text-sm text-red-700"><p>{uiMessage(loadError)}</p><Button type="button" variant="outline" onClick={loadAccounts}>{ui("Retry loading accounts")}</Button></div>}
         {!loadingAccounts&&!loadError&&!accounts.length&&<p role="status" className="text-sm">{ui("No active posting accounts are available for journals.")}</p>}
         <fieldset disabled={saving||loadingAccounts||!!loadError||!accounts.length||unresolved} className="min-w-0 space-y-4">
-        {phone?<><div className="grid grid-cols-2 gap-3"><label className="min-w-0 space-y-1 text-xs text-muted-foreground">{ui('Journal')}<div className="flex min-h-12 items-center rounded-lg border px-3 text-sm text-foreground">{ui('Manual journal')}</div></label><label className="min-w-0 space-y-1 text-xs text-muted-foreground">{ui('Transaction Date')}<Input aria-label={ui('Transaction Date')} type="date" value={form.entry_date} onChange={e=>setForm({...form,entry_date:e.target.value})}/></label></div><label className="block space-y-1 text-xs text-muted-foreground">{ui('Description')}<Input aria-label={ui('Description')} value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/></label></>:<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div>
-            <Label>{ui("Transaction Date")}</Label>
-            <Input type="date" value={form.entry_date} onChange={(e) => setForm({ ...form, entry_date: e.target.value })} />
-          </div>
-          <div className="sm:col-span-2">
-            <Label>{ui("Description")}</Label>
-            <Input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder={ui("e.g. Opening balance adjustment")} />
-          </div>
-        </div>}
-
-
+        <div className="grid gap-3 sm:grid-cols-[minmax(10rem,1fr)_2fr]">
+          <label className="block min-w-0 space-y-1 text-sm font-medium">
+            <span>{ui('Transaction Date')} *</span>
+            <Input ref={dateInput} aria-label={ui('Transaction Date')} required type="date" value={form.entry_date}
+              aria-invalid={headerAttempted&&missingDate||undefined} onChange={e=>setForm({...form,entry_date:e.target.value})}/>
+            {headerAttempted&&missingDate&&<span role="alert" className="text-xs text-red-700">{ui('Select a valid journal date.')}</span>}
+          </label>
+          <label className="block min-w-0 space-y-1 text-sm font-medium">
+            <span>{ui('Description')} *</span>
+            <Input ref={descriptionInput} aria-label={ui('Description')} required maxLength={1000} value={form.description}
+              aria-invalid={headerAttempted&&missingDescription||undefined} onChange={e=>setForm({...form,description:e.target.value})} placeholder={ui('e.g. Opening balance adjustment')}/>
+            {headerAttempted&&missingDescription&&<span role="alert" className="text-xs text-red-700">{ui('Description required')}</span>}
+          </label>
+        </div>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={autoBalance} onChange={e=>setAutoBalance(e.target.checked)}/>{ui("Auto-fill the balancing amount when selecting an empty account line")}</label>
-        {phone?<div className="space-y-2"><div className="grid grid-cols-[1.4fr_1fr_1fr] gap-2 text-[11px] font-semibold text-muted-foreground"><span>{ui('Account')}</span><span>{ui('Debit')}</span><span>{ui('Credit')}</span></div>{lines.map((line,i)=><div key={i} className="space-y-1"><div className="grid grid-cols-[1.4fr_1fr_1fr] gap-2"><Button type="button" variant="outline" className="h-auto min-h-12 min-w-0 justify-start whitespace-normal px-2 text-left text-xs" aria-label={ui('Choose account for line {0}',i+1)} aria-haspopup="dialog" aria-expanded={pickerLine===i} onClick={event=>{pickerTrigger.current=event.currentTarget;setPickerLine(current=>current===i?null:i);}}>{line.account_id?<span><span className="font-mono">{line.account_number}</span> · {line.account_name}</span>:ui('Select account')}</Button><Input aria-label={ui('Debit line {0}',i+1)} className="min-w-0 px-2 text-right text-xs" type="number" inputMode="decimal" min="0" step="0.01" value={line.debit||''} onChange={e=>updateLine(i,'debit',e.target.value)}/><Input aria-label={ui('Credit line {0}',i+1)} className="min-w-0 px-2 text-right text-xs" type="number" inputMode="decimal" min="0" step="0.01" value={line.credit||''} onChange={e=>updateLine(i,'credit',e.target.value)}/></div><details><summary className="cursor-pointer py-1 text-[11px] text-muted-foreground">{ui('Line description {0}',i+1)}</summary><Input aria-label={ui('Line description {0}',i+1)} value={line.description} onChange={e=>updateLine(i,'description',e.target.value)}/><div className="mt-1 flex gap-2">{line.account_id&&balancingAmount(lines,i)&&<Button size="sm" variant="outline" onClick={()=>setLines(prev=>prev.map((l,n)=>n===i?{...l,...balancingAmount(prev,i)}:l))}>{ui('Balance')}</Button>}{lines.length>2&&<Button size="sm" variant="outline" onClick={()=>setLines(lines.filter((_,n)=>n!==i))}>{ui('Remove')}</Button>}</div></details></div>)}<Button variant="outline" className="min-h-12 w-full gap-2 rounded-xl" onClick={()=>setLines([...lines,emptyLine()])}><Plus size={18}/>{ui('Add Line')}</Button><div className="flex justify-between gap-3 rounded-lg bg-slate-50 p-3 text-xs"><span>{ui('Debit')} · {ui('Credit')}</span><strong className="tabular-nums">{formatXAF(totalDebit)} · {formatXAF(totalCredit)}</strong></div></div>:<div className="overflow-x-auto">
+        {phone?<div className="space-y-3">
+          {lines.map((line,i)=><div key={i} className="space-y-3 rounded-lg border bg-slate-50/60 p-3">
+            <div>
+              <label htmlFor={'journal-line-account-'+i} className="mb-1 block text-xs font-medium">{ui('Account for line {0}',i+1)}</label>
+              <Button id={'journal-line-account-'+i} type="button" variant="outline" className="min-h-11 w-full justify-start whitespace-normal text-left"
+                aria-label={ui('Choose account for line {0}',i+1)} aria-haspopup="dialog" aria-expanded={pickerLine===i}
+                onClick={event=>{pickerTrigger.current=event.currentTarget;setPickerLine(current=>current===i?null:i);}}>
+                {line.account_id?[line.account_number,line.account_name].filter(Boolean).join(' · '):ui('Select account')}
+              </Button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              {['debit','credit'].map(side=><label key={side} className="min-w-0 space-y-1 text-xs font-medium">
+                <span>{ui(side==='debit'?'Debit':'Credit')}</span>
+                <Input aria-label={ui(side==='debit'?'Debit line {0}':'Credit line {0}',i+1)} className="min-h-11 text-right tabular-nums" type="number" inputMode="decimal" min="0" step="0.01"
+                  value={line[side]||''} onChange={e=>updateLine(i,side,e.target.value)}/>
+              </label>)}
+            </div>
+            <details><summary className="cursor-pointer py-1 text-xs text-muted-foreground">{ui('Line description {0}',i+1)}</summary>
+              <Input aria-label={ui('Line description {0}',i+1)} className="mt-1" value={line.description} onChange={e=>updateLine(i,'description',e.target.value)}/>
+            </details>
+            {(lines.length>2||line.account_id&&balancingAmount(lines,i))&&<div className="flex flex-wrap justify-end gap-2">
+              {line.account_id&&balancingAmount(lines,i)&&<Button type="button" size="sm" variant="outline" onClick={()=>setLines(prev=>prev.map((l,n)=>n===i?{...l,...balancingAmount(prev,i)}:l))}>{ui('Fill balancing amount')}</Button>}
+              {lines.length>2&&<Button type="button" size="sm" variant="ghost" onClick={()=>setLines(lines.filter((_,n)=>n!==i))}>{ui('Remove line {0}',i+1)}</Button>}
+            </div>}
+          </div>)}
+          <Button type="button" variant="outline" className="min-h-11 w-full gap-2" onClick={()=>setLines([...lines,emptyLine()])}><Plus size={16}/>{ui('Add Line')}</Button>
+          <dl className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3">
+            <div><dt className="text-xs">{ui('Total debit')}</dt><dd className="font-semibold tabular-nums">{formatXAF(totalDebit)}</dd></div>
+            <div><dt className="text-xs">{ui('Total credit')}</dt><dd className="font-semibold tabular-nums">{formatXAF(totalCredit)}</dd></div>
+          </dl>
+        </div>:<div className="overflow-x-auto">
           <table className="mobile-table-cards w-full text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-left text-slate-500">
@@ -141,8 +181,8 @@ export default function JournalEntryForm({embedded=false,onSaved,onCancel,draftJ
                     </Button>
                   </td>
                   <td data-label={ui("Line Description")} className="py-2 pr-2"><Input aria-label={ui("Line description {0}",i+1)} value={line.description} onChange={(e) => updateLine(i, "description", e.target.value)} /></td>
-                  <td data-label={ui("Debit")} className="py-2 pr-2"><Input aria-label={ui("Debit line {0}",i+1)} type="number" min="0" step="0.01" className="text-right" value={line.debit || ""} onChange={(e) => updateLine(i, "debit", e.target.value)} /></td>
-                  <td data-label={ui("Credit")} className="py-2 pr-2"><Input aria-label={ui("Credit line {0}",i+1)} type="number" min="0" step="0.01" className="text-right" value={line.credit || ""} onChange={(e) => updateLine(i, "credit", e.target.value)} /></td>
+                  <td data-label={ui("Debit")} className="py-2 pr-2"><Input aria-label={ui("Debit line {0}",i+1)} type="number" inputMode="decimal" min="0" step="0.01" className="text-right" value={line.debit || ""} onChange={(e) => updateLine(i, "debit", e.target.value)} /></td>
+                  <td data-label={ui("Credit")} className="py-2 pr-2"><Input aria-label={ui("Credit line {0}",i+1)} type="number" inputMode="decimal" min="0" step="0.01" className="text-right" value={line.credit || ""} onChange={(e) => updateLine(i, "credit", e.target.value)} /></td>
                   <td data-label={ui("Actions")} className="py-2">
                     {line.account_id && balancingAmount(lines,i) && <Button title={ui("Fill balancing amount")} variant="outline" size="sm" onClick={()=>setLines(prev=>prev.map((l,n)=>n===i?{...l,...balancingAmount(prev,i)}:l))}>{ui("Balance")}</Button>}
                     {lines.length > 2 && (
@@ -168,18 +208,16 @@ export default function JournalEntryForm({embedded=false,onSaved,onCancel,draftJ
           </table>
         </div>}
 
-        <div className={`text-sm font-medium ${balanced ? "text-green-700" : "text-red-600"}`}>
-          {balanced
-            ? ui("✓ Balanced — {0}", formatXAF(totalDebit))
-            : round2(totalDebit) !== round2(totalCredit)
-              ? ui("Out of balance by {0}", formatXAF(Math.abs(round2(totalDebit) - round2(totalCredit))))
-              : uiMessage(errors[0])}
-        </div>
+        {hasLines&&<p aria-live="polite" className={'text-sm font-medium '+(balanced?'text-green-700':'text-amber-800')}>
+          {balanced ? ui('Balanced at {0}',formatXAF(totalDebit))
+            : difference ? ui(difference>0?'Credits are short by {0}':'Debits are short by {0}',formatXAF(Math.abs(difference)))
+            : uiMessage(errors[0])}
+        </p>}
 
         </fieldset>
         {saveError&&<p role="alert" className="text-sm text-red-700">{uiMessage(saveError)}</p>}{unresolved&&<p className="text-xs text-slate-600">{ui('Retry to confirm the same draft edits, or cancel and reload the saved journal. Your current entries are kept.')}</p>}
         <div data-accounting-form-actions={!embedded||undefined} data-mobile-action-bar={!embedded||undefined} className={phone?'grid grid-cols-2 gap-2 [&_button]:min-h-12 [&_button:last-child]:col-span-2':'flex flex-wrap justify-end gap-2'}>
-          <Button variant="outline" disabled={saving} onClick={() => onCancel?onCancel():navigate("/accounting")}>{ui("Cancel")}</Button>
+          <Button variant="outline" disabled={saving} onClick={() => onCancel?onCancel():navigate("/accounting?tab=journals")}>{ui("Cancel")}</Button>
           <Button variant="secondary" disabled={saving||loadingAccounts||!!loadError||!accounts.length||(editing||correcting)&&!expectedFingerprint||correcting&&!balanced} onClick={() => save("draft")}>{ui(editing?unresolved?'Retry draft edits':'Save draft changes':correcting?'Review correction':"Save as Draft")}</Button>
           {!editing&&!correcting&&<Button disabled={saving || loadingAccounts || !!loadError || !accounts.length || !balanced} onClick={() => save("posted")}>{ui("Post Journal")}</Button>}
         </div>

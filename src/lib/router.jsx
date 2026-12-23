@@ -34,7 +34,8 @@ export function useNavigate() {
     if (typeof window !== 'undefined' && href === window.location.pathname + window.location.search + window.location.hash) return;
     if(!canLeaveForms())return;
     announceNavigation(href, options);
-    (options.replace ? router.replace : router.push)(href, { scroll: options.preventScrollReset !== true });
+    // A dialog owns the current temporary entry. Consuming it keeps one Back step to the originating page.
+    (options.replace || options.replaceOverlay ? router.replace : router.push)(href, { scroll: options.preventScrollReset !== true });
   }, [router, session]);
 }
 export function useBack(fallback = '/') {
