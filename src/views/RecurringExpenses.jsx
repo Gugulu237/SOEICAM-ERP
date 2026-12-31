@@ -67,7 +67,9 @@ export default function RecurringExpenses(){
     if((range.from||range.to)&&filter==='overview')setFilter('all');
   }
   const boundedPeriod=!!(period.from||period.to);
-  const summaryRows=(data?.rows||[]).filter(row=>boundedPeriod||row.period===data.date?.slice(0,7));
+  const currentMonth=(data?.date||businessDate()).slice(0,7);
+  const payrollMonth=period.from && period.to && period.from.slice(0,7)===period.to.slice(0,7)?period.from.slice(0,7):currentMonth;
+  const summaryRows=(data?.rows||[]).filter(row=>(!row.payroll_managed||row.bill_id)&&(boundedPeriod||row.period===currentMonth));
   const rows=(data?.rows||[]).filter(r=>(filter==='all'||filter==='overview'&&(r.period===data?.date?.slice(0,7)||r.balance>0)||filter==='pending'&&r.status==='pending'||filter==='unpaid'&&['open','partially_paid','overdue'].includes(r.status)&&r.balance>0)&&[r.account_name,r.supplier_name,r.period].join(' ').toLocaleLowerCase().includes(query.toLocaleLowerCase()));
   const setupTools = <>
     {data&&<section className="space-y-3 rounded-xl border bg-white p-4"><h2 className="font-semibold">{ui('Expense and payable balances')}</h2><p className="text-xs text-muted-foreground">{ui('Scheduled charges are not liabilities until recognized. Payments reduce the recognized payable without recording the expense again.')}</p><div className="divide-y">{(data.summaries||[]).map(summary=><article key={summary.id} className="py-3"><div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="text-sm font-semibold">{summary.account_number} · {summary.account_name}</h3><span className="text-xs text-muted-foreground">{summary.supplier_name}</span></div>{summary.payable_account_name&&<p className="mt-1 text-xs text-muted-foreground">{ui('Payable counterpart')}: {summary.payable_account_name}</p>}<dl className="mt-2 grid grid-cols-3 gap-2 text-xs">{[['Scheduled / unrecognized',summary.pending_total],['Accrued / unpaid',summary.accrued_unpaid_total],['Paid',summary.paid_total]].map(([label,value])=><div key={label}><dt className="text-muted-foreground">{ui(label)}</dt><dd className="mt-1 break-words font-semibold tabular-nums">{formatXAF(value)}</dd></div>)}</dl></article>)}{!data.summaries?.length&&<p className="py-2 text-sm text-muted-foreground">{ui('No recurring expenses have been configured.')}</p>}</div></section>}
@@ -79,6 +81,7 @@ export default function RecurringExpenses(){
     {notice&&<p role="status" className="rounded-xl bg-green-50 p-3 text-sm text-green-800">{notice}</p>}
     {data?.can_manage&&<div className="flex flex-wrap gap-2">
       <Button className="min-h-12 gap-2" onClick={()=>setSchedule({})}><Plus size={17}/>{ui('New recurring expense')}</Button>
+      <Button asChild variant="outline" className="min-h-12"><a href={'/payroll?month='+payrollMonth}>{ui('Monthly payroll')}</a></Button>
       <Button className="min-h-12" variant="outline" onClick={()=>setPrepaidOpen(true)}>{ui('Record prepaid expense')}</Button>
       <Button className="min-h-12" variant="outline" disabled={!data.due_pending_count} onClick={()=>setDueOpen(true)}>{ui('Accrue due charges / pay later')} ({data.due_pending_count||0})</Button>
     </div>}

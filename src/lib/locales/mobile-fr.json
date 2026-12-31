@@ -1,4 +1,13 @@
 {
+  "Estimated net pay": "Salaire net estimé",
+  "cash customer": "Client au comptant",
+  "Supply receipt photo": "Photo du reçu de livraison",
+  "Prepare {0} payroll": "Préparer la paie de {0}",
+  "Choose the month the salaries were earned.": "Choisissez le mois auquel se rapportent les salaires.",
+  "Approval records salary expense and salaries payable for this month. Record each payment when money is paid.": "La validation comptabilise la charge de salaires et les salaires à payer pour ce mois. Enregistrez chaque règlement lors du versement.",
+  "Reconcile the salary journal entries for this month before approving payroll.": "Rapprochez les écritures de salaires de ce mois avant de valider la paie.",
+  "No approved payroll for {0}.": "Aucune paie validée pour {0}.",
+  "Salary expenses are already posted for this payroll month. Reconcile the listed journals before approving payroll.": "Des charges de salaires ont déjà été comptabilisées pour ce mois. Rapprochez les écritures indiquées avant de valider la paie.",
   "All bills": "Toutes les factures",
   "No unpaid supplier bills match this view.": "Aucune facture fournisseur impayée ne correspond à cette sélection.",
   "Product family and size": "Famille de produits et format",

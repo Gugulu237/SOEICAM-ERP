@@ -1,3 +1,4 @@
+import {isDirectConsumerSale} from './sale-receipts.js';
 import {inclusiveSaleLine,STANDARD_VAT_RATE} from './sale-vat.js';
 export const roundMoney = (value) => Math.round((Number(value) || 0) * 100) / 100;
 export const roundQuantity = (value) => Math.round((Number(value) || 0) * 1000) / 1000;
@@ -38,7 +39,7 @@ export function saleTotals(lines) {
   return { subtotal, tax, total: roundMoney(subtotal + tax) };
 }
 
-export function validateSale(form, stock, { isAdmin = false, submit = false } = {}) {
+export function validateSale(form, stock, { isAdmin = false, submit = false, customer } = {}) {
   if (!form.customer_id) return 'Choose a customer for this sale.';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(form.transaction_date || '')) return 'Choose a transaction date.';
   const exchangeOnly = !form.lines.length && form.stock_replacements?.length > 0;
@@ -70,7 +71,9 @@ export function validateSale(form, stock, { isAdmin = false, submit = false } = 
   }
   if (form.payment_type === 'credit' && Number(form.amount_collected || 0) !== 0) return 'Choose cash to report money collected, or zero cash for a credit supply.';
   if (form.payment_type === 'credit' && form.payment_terms_days !== '' && (!Number.isInteger(Number(form.payment_terms_days)) || Number(form.payment_terms_days) < 0)) return 'Payment terms must be a whole number of days, zero or greater.';
-  if (submit && !form.receipt_reference.trim()) return 'Add the receipt reference before submitting.';
-  if (submit && !form.receipt_file_uris.length) return 'Attach a clear supply receipt photo before recording the sale.';
+  if (submit && !isDirectConsumerSale(customer, form.payment_type, form.stock_replacements, roundMoney(total - Number(form.amount_collected)))) {
+    if (!form.receipt_reference.trim()) return 'Add the receipt reference before submitting.';
+    if (!form.receipt_file_uris.length) return 'Attach a clear supply receipt photo before recording the sale.';
+  }
   return '';
 }

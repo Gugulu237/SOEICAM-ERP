@@ -219,7 +219,7 @@ test('an advance issued to one employee cannot offset another employee’s pay o
  assert.equal(workspace.lines.find(l=>l.employee_id==='cashier').available_advance,0);
 });
 
-test('only net posted non-payroll wages in the selected service month warn the GM before approval',async()=>{
+test('posted wages in the earned month require reconciliation before approving salary expense',async()=>{
  const f=await setup(),month=f.run.period_name,day=month+'-01',s=f.s;
  async function wageJournal(number,amount,extra={},expense=f.wages){
   const journal=await s.JournalEntry.create({journal_number:number,entry_date:day,status:'posted',source_document_type:'manual_journal',...extra});
@@ -228,8 +228,8 @@ test('only net posted non-payroll wages in the selected service month warn the G
   return journal;
  }
  const otherSalary=await s.Account.create({account_number:'8030',name:'Administrative Salaries',account_type:'expense'});
- await wageJournal('A-MANUAL',40000);
- await wageJournal('B-SALARIES',20000,{},otherSalary);
+ const manual=await wageJournal('A-MANUAL',40000);
+ const salaries=await wageJournal('B-SALARIES',20000,{},otherSalary);
  const reversed=await wageJournal('C-REVERSED',33000,{status:'reversed'});
  const reversal=await wageJournal('C-REVERSAL',-33000,{source_document_type:'reversal',reversal_of:reversed.id});
  await s.JournalEntry.update(reversed.id,{reversed_by_journal:reversal.id});
@@ -238,8 +238,14 @@ test('only net posted non-payroll wages in the selected service month warn the G
  await wageJournal('PAYROLL',70000,{source_document_type:'PayrollRun'});
  await wageJournal('NON-SALARY',60000,{}, {id:'expense'});
  assert.deepEqual((await payrollWorkspace(s,gm,f.run.id)).prior_salary_postings,
-  {amount:60000,account_count:2,journal_count:2,journal_numbers:['A-MANUAL','B-SALARIES']});
- await f.review();await f.approve();
+  {amount:60000,account_count:2,journal_count:2,journal_numbers:['A-MANUAL','B-SALARIES'],journals:[{id:manual.id,number:'A-MANUAL'},{id:salaries.id,number:'B-SALARIES'}]});
+ await f.review();
+ const before=await allState(s);
+ await assert.rejects(f.approve(),/Reconcile the listed journals/);
+ assert.deepEqual(await allState(s),before);
+ await wageJournal('A-REVERSAL',-40000,{source_document_type:'reversal',reversal_of:manual.id});
+ await wageJournal('B-REVERSAL',-20000,{source_document_type:'reversal',reversal_of:salaries.id},otherSalary);
+ await f.approve();
  assert.equal((await payrollWorkspace(s,gm,f.run.id)).prior_salary_postings,null);
  assert.equal((await payrollWorkspace(s,f.cashier,f.run.id)).prior_salary_postings,null);
 });
@@ -280,6 +286,49 @@ test('invalid, future, wrong-month and closed-period accrual choices cannot post
  for(const accrualDate of [earned+'-32',earned+'-11',nextPeriod(earned)+'-01','not-a-date']){await assert.rejects(f.approve({accrualDate}),/accrual|date|earned|payroll month/i);assert.deepEqual(await allState(f.s),before);}
  await f.s.AccountingPeriod.update('period',{status:'closed'});before=await allState(f.s);await assert.rejects(f.approve({accrualDate:approvalDate}),/open accounting period/);assert.deepEqual(await allState(f.s),before);
  const futurePeriod=nextPeriod(earned),future=await setup(undefined,{month:Number(futurePeriod.slice(5,7)),year:Number(futurePeriod.slice(0,4))});await future.review();before=await allState(future.s);await assert.rejects(future.approve(),/accrual|future|earned|payroll month/i);await assert.rejects(future.approve({accrualDate:futurePeriod+'-01'}),/accrual|future|date/i);assert.deepEqual(await allState(future.s),before);
+});
+
+test('December earns its own payable with November wages and a historical month label retained',async t=>{
+ const december='2026-12-31',january='2027-01-04';
+ t.mock.timers.enable({apis:['Date'],now:new Date(december+'T12:00:00Z')});
+ const f=await setup(undefined,{year:2026,month:12}),s=f.s;
+ await s.AccountingPeriod.update('period',{start_date:'2026-01-01',end_date:'2027-12-31'});
+ const prior=await s.PayrollRun.create({period_name:'Novembre 2026',month:11,year:2026,status:'calculated'});
+ const manual=await s.JournalEntry.create({entry_date:'2026-11-30',status:'posted',source_document_type:'manual_journal'});
+ await s.JournalLine.create({journal_id:manual.id,account_id:f.wages.id,debit:360000,credit:0,status:'posted'});
+ await s.JournalLine.create({journal_id:manual.id,account_id:'till-gl',debit:0,credit:360000,status:'posted'});
+ await s.Account.update(f.wages.id,{balance:360000});
+ await s.PayrollRun.create({period_name:'2027-01',month:1,year:2027,status:'calculated'});
+ assert.equal((await payrollWorkspace(s,gm)).run.id,f.run.id);
+ await assert.rejects(f.call({action:'create',month:11,year:2026,requestKey:crypto.randomUUID()}),/already exists/);
+ const tillBefore=(await s.TreasuryAccount.get('till')).balance;
+ await f.review();const approved=await f.approve();
+ const expense=await s.JournalEntry.get(approved.journal_id);
+ assert.equal(expense.entry_date,december);
+ assert.equal((await s.Account.get(f.payable.id)).balance,100000);
+ assert.equal((await s.TreasuryAccount.get('till')).balance,tillBefore);
+ assert.deepEqual(await s.PayrollRun.get(prior.id),prior);
+ t.mock.timers.setTime(new Date(january+'T12:00:00Z').valueOf());
+ await f.pay(45000,{date:january});
+ const state=await payrollWorkspace(s,f.cashier,f.run.id);
+ assert.equal(state.run.total_outstanding,55000);
+ assert.equal((await s.Account.get(f.payable.id)).balance,55000);
+ assert.equal((await s.Account.get(f.wages.id)).balance,460000);
+ assert.equal((await s.TreasuryAccount.get('till')).balance,tillBefore-45000);
+});
+
+test('settlement requires the original posted employee payable credit',async()=>{
+ const f=await setup(),s=f.s;
+ await f.review();const run=await f.approve();
+ const [credit]=await s.JournalLine.filter({journal_id:run.journal_id,account_id:f.payable.id});
+ await s.JournalLine.update(credit.id,{party_id:'another-employee'});
+ await assert.rejects(f.pay(1),/payroll journal needs reconciliation/);
+ await s.JournalLine.update(credit.id,{party_id:f.line.employee_id});
+ await s.JournalEntry.update(run.journal_id,{reversed_by_journal:'reversal'});
+ await assert.rejects(f.pay(1),/payroll journal needs reconciliation/);
+ await assert.rejects(f.approve(),/payroll posting needs reconciliation/);
+ assert.equal((await s.PayrollRun.get(run.id)).total_paid,0);
+ assert.equal((await s.TreasuryTransaction.list()).length,0);
 });
 
 test('competing HTTP salary installments serialize under the payroll lock and cannot overpay the remaining employee liability',async()=>{

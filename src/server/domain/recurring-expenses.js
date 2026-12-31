@@ -104,14 +104,17 @@ export async function recurringExpenseWorkspace(stores,context,{from,to,reportOn
     if(rows.length>10000)throw Error('Use a narrower recurring expense reporting period.');
   }
   rows.sort((a,b)=>a.period.localeCompare(b.period)||a.account_name.localeCompare(b.account_name));
+  // An old salary schedule can remain visible for review. Only an existing bill
+  // belongs in recurring-expense balances, as payroll recognizes earned wages.
+  const billRows=rows.filter(row=>!row.payroll_managed||row.bill_id);
   if(reportOnly){
-    if(alertsOnly)return overdueAlerts(rows,today);
-    const unrecognized=rows.filter(row=>row.status==='pending').concat(prepaidInRange.filter(row=>row.status==='prepaid_pending'));
+    if(alertsOnly)return overdueAlerts(billRows,today);
+    const unrecognized=billRows.filter(row=>row.status==='pending').concat(prepaidInRange.filter(row=>row.status==='prepaid_pending'));
     return {pending_total:chargeTotal(unrecognized),pending_count:unrecognized.length,can_review:['admin','cashier'].includes(role)};
   }
-  const summaries=recurringSummaries(rows);
+  const summaries=recurringSummaries(billRows);
   const configuredPayable=payableRules.length===1?byAccount.get(payableRules[0].account_id):null;
-  return {date:today,can_manage:role==='admin',rows,summaries,prepaid_rows:prepaidInRange,prepaid_accounts:role==='admin'?accounts.filter(a=>isPrepaidAsset(a,cashIds)).map(a=>({id:a.id,name:a.name,account_number:a.account_number})):[],default_payable_account_id:validPayable(configuredPayable,cashIds)?configuredPayable.id:'',due_pending_count:rows.filter(row=>row.status==='pending'&&row.due_date<=today&&!row.blocked).length,pending_total:chargeTotal(rows.filter(row=>row.status==='pending')),suppliers:suppliers.filter(s=>s.is_active!==false&&!s.supplier_removed_at).map(s=>({id:s.id,name:s.name})),treasury:treasury.filter(t=>t.is_active&&canUseTreasury(role,t)).map(t=>({id:t.id,name:t.name,balance:t.balance})),payable_accounts:role==='admin'?accounts.filter(a=>validPayable(a,cashIds)).map(a=>({id:a.id,name:a.name,account_number:a.account_number})):[],accounts:accounts.filter(recurringExpenseAccount).map(a=>({id:a.id,name:a.name,account_number:a.account_number,is_active:a.is_active,currency:a.currency,payroll_managed:payrollManaged(a),updated_date:a.updated_date,recurring_expense:a.recurring_expense}))};
+  return {date:today,can_manage:role==='admin',rows,summaries,prepaid_rows:prepaidInRange,prepaid_accounts:role==='admin'?accounts.filter(a=>isPrepaidAsset(a,cashIds)).map(a=>({id:a.id,name:a.name,account_number:a.account_number})):[],default_payable_account_id:validPayable(configuredPayable,cashIds)?configuredPayable.id:'',due_pending_count:rows.filter(row=>row.status==='pending'&&row.due_date<=today&&!row.blocked).length,pending_total:chargeTotal(billRows.filter(row=>row.status==='pending')),suppliers:suppliers.filter(s=>s.is_active!==false&&!s.supplier_removed_at).map(s=>({id:s.id,name:s.name})),treasury:treasury.filter(t=>t.is_active&&canUseTreasury(role,t)).map(t=>({id:t.id,name:t.name,balance:t.balance})),payable_accounts:role==='admin'?accounts.filter(a=>validPayable(a,cashIds)).map(a=>({id:a.id,name:a.name,account_number:a.account_number})):[],accounts:accounts.filter(recurringExpenseAccount).map(a=>({id:a.id,name:a.name,account_number:a.account_number,is_active:a.is_active,currency:a.currency,payroll_managed:payrollManaged(a),updated_date:a.updated_date,recurring_expense:a.recurring_expense}))};
 }
 export function recurringSummaries(rows){
  const groups=new Map();

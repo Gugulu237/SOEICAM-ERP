@@ -24,6 +24,7 @@ import FieldCustomerRegistration from '@/components/field/FieldCustomerRegistrat
 import CustomerMapLinks from '@/components/customers/CustomerMapLinks';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import CustomerPicker from '@/components/field/CustomerPicker';
+import {isDirectConsumerSale} from '@/lib/sale-receipts';
 import ReceiptUploader from '@/components/field/ReceiptUploader';
 import StatusPill from '@/components/field/StatusPill';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
@@ -174,6 +175,8 @@ export default function FieldSaleForm({ embedded = false, commercialId: selected
   const totals = locked && sale ? { subtotal: sale.subtotal || 0, tax: sale.tax_total || 0, total: sale.total || 0 } : calculated;
   const collected = form.payment_type === 'cash' ? roundMoney(form.amount_collected) : 0;
   const due = locked && sale ? roundMoney(sale.amount_due) : roundMoney(totals.total - collected);
+  const customer = customers.find(row=>row.id===form.customer_id);
+  const receiptOptional = isDirectConsumerSale(customer, form.payment_type, form.stock_replacements, due);
   const availableProducts = stock.filter((p) => p.is_active !== false && isFinishedProduct(p));
   const exchangeOnly=!form.lines.length&&form.stock_replacements.length>0;
   const validation = validateSale(form, stock, { isAdmin }) || validateSaleReplacements(form, stock);
@@ -214,7 +217,7 @@ export default function FieldSaleForm({ embedded = false, commercialId: selected
   const save = async (submit) => {
     if (saving.current || disabled || uploading || !canSell) return;
     const runProblem = submit && (runLoading ? ui("Wait while delivery stock is refreshed.") : runError ? ui("Delivery stock could not be refreshed. Try again before recording this supply.") : !selectedRun || selectedRun.can_supply !== true ? ui("Choose a loaded delivery run paired with your driver before recording this supply.") : '');
-    const problem = runProblem || validateSale(form, stock, { isAdmin, submit }) || (submit&&validateReplacementDeclaration(form.replacements_declared,form.stock_replacements)) || validateSaleReplacements(form, stock);
+    const problem = runProblem || validateSale(form, stock, { isAdmin, submit, customer }) || (submit&&validateReplacementDeclaration(form.replacements_declared,form.stock_replacements)) || validateSaleReplacements(form, stock);
     if (submit && trackedOutlet && !form.location_id) { setSaveError(sourceMessage("Choose the exact supplied point of sale so its Hotesse receives the batch details.")); setStep(wizard?'customer':'checkout'); return; }
     if (problem) { setSaveError(problem); setStep('checkout'); return; }
     saving.current = true; setBusy(true); setSaveError('');
@@ -316,7 +319,7 @@ export default function FieldSaleForm({ embedded = false, commercialId: selected
           {!exchangeOnly&&form.payment_type === 'credit' && <div><Label htmlFor="pos-terms" className="text-xs">{ui("Payment terms (days)")}</Label><Input id="pos-terms" type="number" min="0" step="1" inputMode="numeric" disabled={disabled} value={form.payment_terms_days} onChange={(e) => set({ payment_terms_days: e.target.value })} placeholder={ui("Customer's agreed terms")} /><p className="mt-1 text-[11px] text-slate-500">{ui("No cash collected. The full supply total is recorded as customer credit.")}</p></div>}
           {!locked && !exchangeOnly && form.payment_type && <SaleBillingPreview customerName={customers.find(c=>c.id===form.customer_id)?.business_name} amountDue={due}/>}
           {form.payment_type && due !== 0 && (locked || due < 0) && <div className={`flex justify-between rounded-lg p-3 text-sm ${due > 0 ? 'bg-slate-50 text-slate-800' : 'bg-red-50 text-red-700'}`}><span>{ui("Customer balance due")}</span><strong>{formatXAF(due)}</strong></div>}
-          <details className="rounded-xl border border-slate-200 p-3" open><summary className="min-h-8 cursor-pointer text-sm font-semibold">{ui("Receipt & notes ")}{form.receipt_file_uris.length > 0 && `(${form.receipt_file_uris.length} attached)`}</summary><div className="mt-3 space-y-4"><ReceiptUploader fileUris={form.receipt_file_uris} onChange={(uris) => set({ receipt_file_uris: uris })} reference={form.receipt_reference} onReferenceChange={(value) => set({ receipt_reference: value })} disabled={disabled} onBusyChange={setUploading} /><div><Label htmlFor="pos-notes" className="text-xs">{ui("Notes")}</Label><Textarea id="pos-notes" rows={2} disabled={disabled} value={form.notes} onChange={(e) => set({ notes: e.target.value })} placeholder={ui("Delivery instructions or comments")} /></div></div></details>
+          <details className="rounded-xl border border-slate-200 p-3" open><summary className="min-h-8 cursor-pointer text-sm font-semibold">{ui("Receipt & notes ")}{form.receipt_file_uris.length > 0 && `(${form.receipt_file_uris.length} attached)`}</summary><div className="mt-3 space-y-4"><ReceiptUploader optional={receiptOptional} fileUris={form.receipt_file_uris} onChange={(uris) => set({ receipt_file_uris: uris })} reference={form.receipt_reference} onReferenceChange={(value) => set({ receipt_reference: value })} disabled={disabled} onBusyChange={setUploading} /><div><Label htmlFor="pos-notes" className="text-xs">{ui("Notes")}</Label><Textarea id="pos-notes" rows={2} disabled={disabled} value={form.notes} onChange={(e) => set({ notes: e.target.value })} placeholder={ui("Delivery instructions or comments")} /></div></div></details>
           {!locked && <><MobileInfo title={ui("Recording this sale")} desktopClassName="text-xs leading-relaxed text-slate-500"><p>{ui("Recording this supply posts the sale and reduces your delivery stock immediately. Exact quantities, a cash or credit declaration and a receipt photo are required.")}</p></MobileInfo>
             {(saveError || (form.lines.length > 0 && validation)) && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{uiMessage(saveError || validation)}</p>}
             <div className="grid grid-cols-1 gap-2"><Button variant="outline" className="h-12" disabled={busy || uploading || Boolean(validation)} onClick={() => save(false)}>{ui("Save draft")}</Button><Button className="order-first h-12 w-full bg-primary font-semibold text-primary-foreground hover:bg-primary/90" disabled={busy || uploading || runLoading || Boolean(validation)} onClick={() => save(true)}>{busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}{uploading ? ui("Uploading…") : busy ? ui("Saving…") : ui(exchangeOnly?'Record exchange':'Record supply')}{!busy && !uploading && <ArrowRight size={16} className="ml-2" />}</Button></div></>}

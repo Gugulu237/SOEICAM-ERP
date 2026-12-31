@@ -19,6 +19,7 @@ import {readAll,roundMoney} from '@/lib/field-pos';
 import {businessDate} from '@/lib/business-date';
 import {formatXAF,formatAccountingXAF,formatNumber} from '@/lib/formatters';
 import SaleStockPicker,{vehicleSaleLabel} from '@/components/sales/SaleStockPicker';
+import {isDirectConsumerSale} from '@/lib/sale-receipts';
 import CustomerPicker from '@/components/field/CustomerPicker';
 import SaleProductPicker from '@/components/sales/SaleProductPicker';
 import SaleBillingPreview from '@/components/sales/SaleBillingPreview';
@@ -108,7 +109,7 @@ export default function SalesOrderForm({ownIssuedStock=false}){
     return {...line,pricing_error:null,tax_rate:STANDARD_VAT_RATE,price_includes_vat:true,discount_amount:amounts.discount,tax_amount:amounts.tax,total:amounts.total};
   }),[lines,locked]);
   const exchangeOnly=!lines.length&&replacements.length>0;
-  const receiptRequired=!exchangeOnly||!centralExchange;
+  const receiptRequired=!(exchangeOnly&&centralExchange) && !isDirectConsumerSale(customer,form.payment_type,replacements);
   const exchangeControls={central:centralExchange,packaging:sourceData?.packaging,locationConfigured:sourceData?!!sourceData.source?.replacement_warehouse_id:undefined};
   const originalInvoiceField=centralExchange&&replacements.length>0&&<label className="block space-y-1 text-sm">{ui('Original invoice (optional)')}
     <select aria-label={ui('Original invoice (optional)')} className={selectClass} value={form.original_invoice_id||''} onChange={event=>setForm(f=>({...f,original_invoice_id:event.target.value}))}>
@@ -256,7 +257,7 @@ export default function SalesOrderForm({ownIssuedStock=false}){
         {!locked&&!exchangeOnly&&<SaleBillingPreview customerName={customer?.business_name} amountDue={form.payment_type==='credit'?totals.total:0}/>}
         {originalInvoiceField}
         {locked&&order?.exchange_packaging_original_invoice_number&&<p className="text-sm"><a className="text-primary underline" href={'/sales/invoices/'+order.exchange_packaging_original_invoice_id}>{ui('Original invoice')}: {order.exchange_packaging_original_invoice_number}</a></p>}
-        <label className="block min-w-0 space-y-1 text-sm">{ui(receiptRequired?'Receipt reference number *':'Receipt reference number')}<Input required={receiptRequired} aria-label={ui('Receipt reference number')} autoComplete="off" maxLength={200} value={form.receipt_reference} placeholder={ui('Number on the receipt issued')} onChange={e=>setForm(f=>({...f,receipt_reference:e.target.value}))}/></label>
+        <label className="block min-w-0 space-y-1 text-sm">{ui(receiptRequired?'Receipt reference number *':'Receipt reference number')}{!receiptRequired&&` (${ui('Optional')})`}<Input required={receiptRequired} aria-label={ui('Receipt reference number')} autoComplete="off" maxLength={200} value={form.receipt_reference} placeholder={ui('Number on the receipt issued')} onChange={e=>setForm(f=>({...f,receipt_reference:e.target.value}))}/></label>
         <label className="block space-y-1 text-sm">{ui('Notes')}<Input value={form.notes} maxLength={2000} onChange={e=>setForm(f=>({...f,notes:e.target.value}))}/></label>
         <div className="space-y-1 text-right text-sm"><p>{ui('Net sales')}: {formatAccountingXAF(totals.net)}</p><p>{ui(!locked?'VAT included (19.25%)':order?.price_includes_vat?'VAT included':'Tax')}: {formatAccountingXAF(totals.tax)}</p><p className="text-lg font-bold">{ui('Total')}: {formatAccountingXAF(totals.total)}</p></div>
         </>}

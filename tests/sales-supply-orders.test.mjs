@@ -291,6 +291,27 @@ test('loaded vehicle choices use the stored registration, independently of its d
   const data=await f.call({action:'salesOrderWorkspace'});assert.equal(data.runs[0].vehicle_registration,'CE 456 CD');
 });
 
+test('direct cash customer sales without a paper receipt post stock, the invoice and cash once per sale', async()=>{
+  const f=await setup();
+  await f.s.Customer.update('customer-a',{category:'cash_customer'});
+  const workspace=await f.call({action:'salesOrderWorkspace'});
+  assert.equal(workspace.customers.find(c=>c.id==='customer-a').category,'cash_customer');
+  const {receiptReference,...sale}=f.body;
+  await assert.rejects(f.call({...sale,paymentType:'credit'}),/reference number of the receipt/);
+  const result=await f.call(sale),invoice=await f.s.Invoice.get(result.invoiceId);
+  assert.ok(invoice.invoice_number && result.order.order_number);
+  assert.equal(invoice.receipt_reference,'');
+  assert.equal(invoice.balance,0);
+  assert.equal(invoice.status,'paid');
+  assert.equal((await f.call(sale)).reused,true);
+  const later=await f.call({...sale,requestKey:crypto.randomUUID(),receiptReference:'   '});
+  assert.notEqual(later.invoiceId,invoice.id);
+  assert.equal((await f.s.StockMovement.list()).length,2);
+  const receipts=await f.s.TreasuryTransaction.list();
+  assert.equal(receipts.length,2);assert.equal(receipts.reduce((sum,r)=>sum+Number(r.amount),0),2000);
+  assert.equal(new Set(receipts.map(r=>r.journal_id)).size,2);
+});
+
 test('receipt reference is required before stock or ledger writes, saved on the order and invoice, and bound to retries',async()=>{
   const f=await setup(),before=structuredClone(f.rows);
   for(const receiptReference of [undefined,'','   ',5,'x'.repeat(201),'A\nB']){

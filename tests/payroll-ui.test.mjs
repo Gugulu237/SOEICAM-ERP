@@ -15,7 +15,7 @@ async function renderer() {
     const mocks={
       '@/hooks/usePhoneLayout':'export const usePhoneLayout=()=>Boolean(globalThis.__payrollUI.phone);',
       '@/api/erpClient':'export const erp={accounting:{payroll:input=>globalThis.__payrollUI.save(input)}};',
-      '@/lib/router':`export const useBack=()=>()=>{};export const useSearchParams=()=>[new URLSearchParams(),update=>{const q=typeof update==='function'?update(new URLSearchParams()):update;globalThis.__payrollUI.selectedRun=q.get('run');}];`,
+      '@/lib/router':`export const useBack=()=>()=>{};export const useSearchParams=()=>[new URLSearchParams(globalThis.__payrollUI.search),update=>{const q=typeof update==='function'?update(new URLSearchParams(globalThis.__payrollUI.search)):update;globalThis.__payrollUI.selectedRun=q.get('run');globalThis.__payrollUI.search=q.toString();}];`,
       '@/components/shared/DataTable':'export default props=>{globalThis.__payrollUI.table=props;return null;};',
       '@/components/ui/button':`import React from 'react';export const Button=({children,...props})=>{globalThis.__payrollUI.capture('button',props,children);return React.createElement('button',props,children);};`,
       '@/components/ui/input':`import React from 'react';export const Input=props=>{globalThis.__payrollUI.inputs.push(props);return React.createElement('input',props);};`,
@@ -26,9 +26,9 @@ async function renderer() {
 }
 const current=businessDate();
 const data=role=>({role,runs:[{id:'run',period_name:current.slice(0,7),status:role==='cashier'?'posted':'calculated'}],run:{id:'run',period_name:current.slice(0,7),status:role==='cashier'?'posted':'calculated',payroll_workflow_version:2,payroll_revision:1,total_gross:1000,total_net:1000,total_paid:0,total_outstanding:1000,payroll_posted_date:current.slice(0,8)+'01',payroll_approval_date:current},lines:[{id:'line',employee_id:'staff',employee_name:'Employee',base_salary:1000,gross_pay:1000,net_pay:1000,requested_base_salary:1000,amount_paid:0,outstanding_amount:1000}],treasury_accounts:[{id:'till',name:'Cash desk',balance:600}],accounts:[],payments:[],history:[]});
-async function setup(role,{workspace=data(role),phone=false}={}) {
+async function setup(role,{workspace=data(role),phone=false,search=''}={}) {
   const render=await renderer(),r=hookRuntime(),before=r.beforeRender.bind(r),capture=r.capture.bind(r),old={fetch:globalThis.fetch,window:globalThis.window,document:globalThis.document};
-  r.workspace=workspace;r.phone=phone;r.elements=[];r.inputs=[];r.capture=(tag,props,children)=>{capture(tag,props,children);r.elements.push({tag,props:props || {},children});};r.beforeRender=()=>{before();r.elements=[];r.inputs=[];};globalThis.__payrollUI=r;
+  r.workspace=workspace;r.phone=phone;r.search=search;r.elements=[];r.inputs=[];r.capture=(tag,props,children)=>{capture(tag,props,children);r.elements.push({tag,props:props || {},children});};r.beforeRender=()=>{before();r.elements=[];r.inputs=[];};globalThis.__payrollUI=r;
   globalThis.fetch=async()=>Response.json(r.workspace);globalThis.window={addEventListener(){},removeEventListener(){}};globalThis.document={visibilityState:'visible',addEventListener(){},removeEventListener(){}};
   const paint=()=>{r.beforeRender();return render();};paint();await r.flush();paint();
   const close=()=>{r.cleanup();Object.assign(globalThis,old);delete globalThis.__payrollUI;};
@@ -51,10 +51,47 @@ test('cashier route permissions allow Payroll while operational and commercial s
   assert.equal(canOpenFieldPath('cashier','/payroll'),true);for(const role of ['commercial','driver','production_manager'])assert.equal(canOpenFieldPath(role,'/payroll'),false);
 });
 
-test('GM preparation opens the newly created salary run rather than keeping the previous period selected',async()=>{
-  const f=await setup('admin'),{r,paint}=f,requests=[];r.save=async body=>{requests.push(body);return {id:'new-period'};};
-  try{r.buttons.find(b=>b.label==='New payroll run').onClick();paint();await r.buttons.find(b=>b.label==='Prepare salary requests').onClick();paint();assert.equal(requests[0].action,'create');assert.equal(r.selectedRun,'new-period');}
-  finally{f.close();}
+test('GM can start the current earned month from mobile while the earlier month stays separate',async()=>{
+  const workspace=data('admin');
+  workspace.run.period_name=workspace.runs[0].period_name='2020-11';
+  const f=await setup('admin',{workspace,phone:true}),{r,paint}=f,requests=[];
+  r.save=async body=>{requests.push(body);return {id:'new-period'};};
+  try{
+    assert.ok(!r.table.columns.some(c=>['amount_paid','outstanding_amount'].includes(c.key)));
+    assert.match(f.markup(r.table.mobileRow(workspace.lines[0])),/Estimated net pay/);
+    r.buttons.find(b=>b.label.startsWith('Prepare ')&&b.label.endsWith(' payroll')).onClick();
+    paint();
+    assert.equal(r.inputs.find(i=>i.type==='month').value,current.slice(0,7));
+    await r.buttons.find(b=>b.label==='Prepare salary requests').onClick();
+    assert.equal(requests.length,1);
+    assert.equal(requests[0].action,'create');
+    assert.equal(requests[0].month,Number(current.slice(5,7)));
+    assert.equal(requests[0].year,Number(current.slice(0,4)));
+    assert.equal(r.selectedRun,'new-period');
+  }finally{f.close();}
+});
+
+test('a December payroll link prepares only December or opens an existing earned month',async()=>{
+  const workspace=data('admin');
+  workspace.run.period_name='November payroll';workspace.run.year=2026;workspace.run.month=11;
+  workspace.runs=[workspace.run];
+  const f=await setup('admin',{workspace,search:'month=2026-12'}),{r,paint}=f;
+  const requests=[];r.save=async body=>{requests.push(body);return {id:'dec'};};
+  try{
+    await r.flush();let html=paint();assert.match(html,/Choose the month the salaries were earned/);
+    const month=r.inputs.find(i=>i.type==='month');
+    assert.equal(month.value,'2026-12');
+    assert.equal(requests.length,0);
+    month.onChange({target:{value:'2026-11'}});paint();
+    assert.ok(!r.buttons.some(b=>b.label==='Prepare salary requests'));
+    r.buttons.find(b=>b.label==='Open Payroll').onClick();
+    assert.equal(r.selectedRun,workspace.run.id);
+    assert.equal(requests.length,0);
+  }finally{f.close();}
+  const existing=await setup('admin',{workspace,search:'month=2026-11'});
+  try{await existing.r.flush();existing.paint();assert.equal(existing.r.selectedRun,workspace.run.id);}finally{existing.close();}
+  const cashier=await setup('cashier',{workspace:{...workspace,role:'cashier'},search:'month=2026-12'});
+  try{await cashier.r.flush();assert.match(cashier.paint(),/No approved payroll for December 2026/);assert.ok(!cashier.r.buttons.some(b=>b.label==='Prepare salary requests'));}finally{cashier.close();}
 });
 
 
@@ -144,16 +181,18 @@ test('payslip recovery cannot exceed the employee balance and reduces net pay',a
   }finally{f.close();}
 });
 
-test('a GM sees prior wage postings while reviewing and approving the same month',async()=>{
+test('a GM can inspect prior wage journals and approval is blocked until reconciled',async()=>{
   const workspace=data('admin');workspace.lines[0].payroll_reviewed_by='gm';
-  workspace.prior_salary_postings={amount:360000,journal_count:8,account_count:2,journal_numbers:['JV-010','JV-011']};
+  workspace.prior_salary_postings={amount:360000,journal_count:8,account_count:2,journal_numbers:['JV-010','JV-011'],journals:[{id:'j10',number:'JV-010'},{id:'j11',number:'JV-011'}]};
   const f=await setup('admin',{workspace,phone:true});
   try {
     const marker='Salary expense already posted for '+workspace.run.period_name;
     let html=f.paint();assert.ok(html.includes(marker));assert.match(html,/360,000 XAF/);assert.match(html,/Journal entries: 8/);
-    f.r.buttons.find(b=>b.label==='Approve & record payables').onClick();
-    html=f.paint();assert.ok(html.includes(marker));assert.match(html,/JV-010, JV-011/);
-    assert.equal(f.r.buttons.filter(b=>b.label==='Approve & record payables').at(-1).disabled,false);
+    const approve=f.r.buttons.find(b=>b.label==='Approve & record payables');
+    assert.equal(approve.disabled,true);
+    approve.onClick();html=f.paint();
+    assert.ok(html.includes(marker));assert.match(html,/href="\/accounting\/journals\/j10"[^>]*>JV-010/);
+    assert.ok(!f.r.inputs.some(input=>input['aria-label']==='Payroll expense accrual date'));
   }finally{f.close();}
   const cashier=await setup('cashier',{workspace:{...data('cashier'),prior_salary_postings:workspace.prior_salary_postings}});
   try{assert.doesNotMatch(cashier.paint(),/Salary expense already posted/);}finally{cashier.close();}

@@ -219,6 +219,7 @@ test('recurring landing exposes direct setup and grouped real unpaid balances wi
   r.phone=true;const mobile=draw(),firstDrawer=mobile.indexOf('<details');
   assert.ok(firstDrawer>0);
   assert.match(mobile.slice(0,firstDrawer),/New recurring expense/);
+  assert.match(mobile.slice(0,firstDrawer),/href="\/payroll\?month=2026-11"/);
   assert.match(mobile.slice(0,firstDrawer),/Accrue due charges \/ pay later/);
   assert.equal(calls.length,1);assert.equal(calls[0],undefined);
  }finally{r.cleanup();globalThis.window=previousWindow;delete globalThis.__recurringUI;}

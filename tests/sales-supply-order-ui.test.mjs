@@ -67,6 +67,26 @@ for(const device of ['tablet','desktop'])test(device+' uses two stages, one prod
   }finally{f.close();}
 });
 
+for(const phone of [false,true])test((phone?'phone':'desktop')+' records a direct cash consumer sale with an empty paper reference',async()=>{
+  const {render}=await bundle();
+  const workspace={...options,defaultSource:'company',customers:options.customers.map(c=>({...c,category:'cash_customer'}))};
+  const f=setup(render,workspace);f.r.phone=phone;
+  try {
+    await f.ready();await selectCustomer(f);
+    if(phone){
+      f.control('Units sold for YOLA 500 g').onChange({target:{value:'1'}});f.paint();
+      f.button('Replacement').onClick();f.paint();
+    }else quantity(f,1);
+    reviewStep(f,null);
+    assert.match(f.paint(),/Receipt reference number[^<]* \(Optional\)/);
+    assert.equal(f.control('Receipt reference number').required,false);
+    f.r.fail=false;
+    const submit=phone?f.r.buttons.find(b=>b.label.startsWith('Confirm sale')):f.button('Record sale & deduct stock');
+    await submit.onClick();
+    assert.equal(f.calls.find(c=>c.action==='recordSuppliedOrder').receiptReference,'');
+  }finally{f.close();}
+});
+
 test('the signed-in account displays even if it has no employee dropdown record',async()=>{
   const {render}=await bundle(),f=setup(render,{...options,currentSellerId:'user:gm',currentSeller:{id:'user:gm',name:'Logged in manager'},sellers:[]});
   try{await f.ready();assert.equal(f.control('Person making the sale').value,'Logged in manager');await productsStep(f);quantity(f,1);reviewStep(f);f.r.fail=false;await f.button('Record sale & deduct stock').onClick();assert.equal(f.calls.find(c=>c.action==='recordSuppliedOrder').sellerId,undefined);}finally{f.close();}

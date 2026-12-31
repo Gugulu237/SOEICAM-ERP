@@ -244,6 +244,8 @@ test('direct schedule setup requires its own valid payee and payable and denies 
  await assert.rejects(configureRecurringExpense(s,context,{...body,newAccount:{name:'Sales Salaries',account_number:'8010'}}),/Payroll/);
  const expense=await s.Account.get('expense');await s.Account.update('expense',{account_number:'6100',recurring_expense:{...expense.recurring_expense,versions:expense.recurring_expense.versions.map(version=>({...version,due_day:1}))}});
  let workspace=await recurringExpenseWorkspace(s,context),row=workspace.rows.find(value=>value.account_id==='expense');assert.equal(row.payroll_managed,true);assert.equal(row.blocked,true);assert.ok(workspace.accounts.some(account=>account.id==='expense'&&account.payroll_managed));
+ assert.equal(workspace.pending_total,0);assert.equal(workspace.summaries.length,0);
+ const overview=await recurringExpenseWorkspace(s,context,{reportOnly:true});assert.equal(overview.pending_total,0);assert.equal(overview.pending_count,0);
  await assert.rejects(recordRecurringExpense(s,context,{action:'accrue',requestKey:crypto.randomUUID(),accountId:'expense',period:row.period,token:row.token}),/Payroll/);
  await assert.rejects(previewDueAccrual(s,context,{rows:[{accountId:'expense',period:row.period,token:row.token}]}),/Payroll/);
  assert.equal((await s.Bill.list()).length,0);

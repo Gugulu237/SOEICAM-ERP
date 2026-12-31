@@ -18,6 +18,13 @@ export function payslipAmounts(input) {
 }
 
 
+export function payrollRunMonth(run) {
+  if (/^\d{4}-(0[1-9]|1[0-2])$/.test(run?.period_name)) return run.period_name;
+  const month=Number(run?.month), year=Number(run?.year);
+  return Number.isInteger(month) && month>=1 && month<=12 && Number.isInteger(year) && year>=2000 && year<=2200
+    ? String(year)+'-'+String(month).padStart(2,'0') : '';
+}
+
 export function payrollPaymentDateFloor(run={}) {
   return [run.payroll_posted_date,run.payroll_approval_date].filter(value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)).sort().at(-1)||'';
 }

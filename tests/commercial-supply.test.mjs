@@ -8,6 +8,25 @@ const untouched = tables => {
   assert.equal(tables.StockBalance.find(row => row.id === 'legacy-custody').quantity, 50);
 };
 
+test('direct field sales collected in full can omit paper evidence and distinct sales remain traceable',async()=>{
+  const handler=await fieldHandler(),{client,tables}=fixture();
+  tables.Customer[0].category='cash_customer';globalThis.__dailySupplyClient=client;
+  const input=validSupply({amountCollected:1000,receiptFileUris:[],receiptReference:''});
+  const send=async body=>{const r=await handler(request(body));return {status:r.status,...await r.json()};};
+  try {
+    const partial=await send({...input,amountCollected:400});
+    assert.equal(partial.status,400);untouched(tables);
+    const invalid=await send({...input,receiptFileUris:['private/unknown-file']});
+    assert.equal(invalid.status,400);untouched(tables);
+    const first=await send(input);
+    assert.equal(first.status,200,first.error);assert.equal(first.sale.amount_due,0);
+    assert.equal((await send(input)).reused,true);
+    const second=await send({...input,idempotencyKey:crypto.randomUUID()});
+    assert.equal(second.status,200,second.error);assert.notEqual(first.sale.sale_number,second.sale.sale_number);
+    assert.equal(tables.StockMovement.length,2);assert.equal(tables.JournalEntry.length,2);
+  } finally {delete globalThis.__dailySupplyClient;}
+});
+
 test('supplies require an explicit cash or credit declaration and truthful cash amounts before any stock or accounting writes', async t => {
   const handler = await fieldHandler();
   const cases = [

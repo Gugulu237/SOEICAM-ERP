@@ -5,7 +5,7 @@ import { requireActiveContext, forbidden } from '../access.js';
 import { assertModule } from './role-catalogue.js';
 import { readRecords } from './commercial-workspace.js';
 import { round2, postJournal, today } from './field-ops.js';
-import { PAYSLIP_MONEY_FIELDS, payslipAmounts, payrollMoney, payrollPaymentDateFloor } from '../../lib/payroll-values.js';
+import { PAYSLIP_MONEY_FIELDS, payslipAmounts, payrollMoney, payrollPaymentDateFloor, payrollRunMonth } from '../../lib/payroll-values.js';
 import {authorizePayrollAdvance,disbursePayrollAdvance} from './payroll-advances.js';
 import {allocateAdvances,advanceBalance,eligibleAdvances,payrollAdvances,recordAdvanceOffsets} from './payroll-advance-recovery.js';
 import {accruedSalariesPlan,accruedSalariesAccount,isEmployeeAdvanceAccount} from './payroll-ledger-accounts.js';
@@ -43,14 +43,17 @@ function settlement(lines,payments) {
   return {lines:result,total_paid:round2(result.reduce((n,l)=>n+l.amount_paid,0)),total_outstanding:round2(result.reduce((n,l)=>n+l.outstanding_amount,0))};
 }
 export async function payrollWorkspace(stores,context,runId='') {
-  const role=access(context),query=role==='admin'?{}:{status:'posted'};
-  const runs=(await stores.PayrollRun.filter(query,'-created_date',100)).filter(r=>role==='admin' || r.payroll_workflow_version===2);
-  const run=runId?await stores.PayrollRun.get(runId):runs[0];
+  const role=access(context),query=role==='admin'?{}:{status:'posted',payroll_workflow_version:2};
+  const runs=(await readRecords(stores.PayrollRun,query)).sort((a,b)=>
+    payrollRunMonth(b).localeCompare(payrollRunMonth(a)) || String(b.created_date || '').localeCompare(String(a.created_date || '')));
+  const currentMonth=today().slice(0,7);
+  const currentOrPast=runs.find(row=>payrollRunMonth(row) && payrollRunMonth(row)<=currentMonth);
+  const run=runId?await stores.PayrollRun.get(runId):currentOrPast || runs.at(-1);
   if(runId && (!run || role!=='admin' && (run.status!=='posted' || run.payroll_workflow_version!==2)))throw forbidden('Choose an approved payroll run.');
   const [lines,payments,treasury,accounts,history,staff,advances]=await Promise.all([
     run?readRecords(stores.PayrollLine,{payroll_id:run.id}):[],run?paymentsFor(stores,run.id):[],
     readRecords(stores.TreasuryAccount),readRecords(stores.Account),
-    run?readRecords(stores.AuditLog,{module:'payroll',entity_id:run.id}):[],payrollEmployeeData(stores,role==='admin'&&run&&openStatuses.includes(run.status)?run.period_name:''),payrollAdvances(stores),
+    run?readRecords(stores.AuditLog,{module:'payroll',entity_id:run.id}):[],payrollEmployeeData(stores,role==='admin'&&run&&openStatuses.includes(run.status)?payrollRunMonth(run):''),payrollAdvances(stores),
   ]);
   const paid=settlement(lines,payments),treasuryIds=new Set(treasury.map(t=>t.gl_account_id));
   paid.lines=paid.lines.map(line=>{const current=staff.byId.get(line.employee_id)?.snapshot;return {...line,employee_role:current?.employee_role||line.employee_role,employee_role_label:current?.employee_role_label||line.employee_role_label,employee_role_rank:current?.employee_role_rank??line.employee_role_rank,employee_current_name:current?.employee_name||line.employee_name,employee_current_base_salary:current?.employee_source_base_salary??line.employee_source_base_salary,employee_current_fingerprint:current?.employee_source_fingerprint,employee_data_changed:openStatuses.includes(run.status)&&employeePayrollChanged(line,current)};}).sort(payrollHierarchy);
@@ -59,7 +62,7 @@ export async function payrollWorkspace(stores,context,runId='') {
   const available=new Map();
   for(const advance of visibleAdvances)if(advance.status==='posted')available.set(advance.party_id,round2((available.get(advance.party_id)||0)+advanceBalance(advance)));
   const employeeList=staff.rows.filter(({employee})=>employee.status==='active' && (role==='admin'||visibleAdvances.some(p=>p.party_id===employee.id)));
-  const priorPostings=role==='admin' && run && run.status!=='posted' ? await priorSalaryPostings(stores,accounts,run.period_name) : null;
+  const priorPostings=role==='admin' && run && run.status!=='posted' ? await priorSalaryPostings(stores,accounts,payrollRunMonth(run)) : null;
   const visibleLines=paid.lines.map(line=>{
     const visible={...line,available_advance:available.get(line.employee_id)||0};
     if(role!=='admin'&&line.sales_earnings){const {sources,...amounts}=line.sales_earnings;visible.sales_earnings=amounts;}
@@ -76,10 +79,19 @@ export async function payrollWorkspace(stores,context,runId='') {
 async function log(stores,context,run,action,description,extra={}) {
   await stores.AuditLog.create({action,module:'payroll',entity_type:'PayrollRun',entity_id:run.id,user_id:context.user.id,user_name:label(context),actor_employee_id:context.employee?.id || '',description,...extra});
 }
+async function assertUniquePayrollMonth(stores,periodName,runId='') {
+  const [year,month]=periodName.split('-').map(Number);
+  const matches=await stores.PayrollRun.filter({$or:[{period_name:periodName},{year,month}]},'id',2);
+  if(matches.some(row=>row.id!==runId))throw conflict('A payroll run already exists for this period. Open that run instead.');
+}
+function matchesPayrollJournal(journal,sourceType,id) {
+  return journal?.status==='posted' && !journal.reversed_by_journal && journal.source_module==='payroll' &&
+    journal.source_document_type===sourceType && journal.source_document_id===id;
+}
 async function bookPayroll(stores,context,run,body) {
   if(run.status==='posted') {
     const journal=run.journal_id && await stores.JournalEntry.get(run.journal_id);
-    if(!journal || journal.status!=='posted' || journal.source_document_id!==run.id)throw Error('This payroll posting needs reconciliation.');
+    if(!matchesPayrollJournal(journal,'PayrollRun',run.id))throw Error('This payroll posting needs reconciliation.');
     return run;
   }
   revision(run,body);
@@ -87,15 +99,21 @@ async function bookPayroll(stores,context,run,body) {
   const lines=await readRecords(stores.PayrollLine,{payroll_id:run.id});
   if(!lines.length || lines.length!==Number(run.employee_count) || lines.some(l=>!l.payroll_reviewed_by || !l.payroll_reviewed_at || l.payroll_review_revision!==l.payroll_line_revision))throw Error('Open, review and save every employee payslip before approval.');
   for(const l of lines){const calculated=payslipAmounts(l);if(calculated.gross_pay!==Number(l.gross_pay) || calculated.net_pay!==Number(l.net_pay) || Number(l.loan_repayment || 0) || Number(l.salary_advance || 0))throw Error('The reviewed payslip amounts do not reconcile.');}
-  const currentStaff=await payrollEmployeeData(stores,run.period_name);
+  const serviceMonth=payrollRunMonth(run);
+  if(!serviceMonth)throw Error('Choose a valid payroll month and year.');
+  await assertUniquePayrollMonth(stores,serviceMonth,run.id);
+  const currentStaff=await payrollEmployeeData(stores,serviceMonth);
   if(lines.some(line=>employeePayrollChanged(line,currentStaff.byId.get(line.employee_id)?.snapshot)))throw conflict('Employee information changed. Update this payroll from employees and review the affected payslips before approval.');
   const totals=total(lines);
   if(['employee_count','total_gross','total_deductions','total_net'].some(k=>Number(run[k])!==totals[k]) || totals.total_gross<=0)throw Error('Payroll totals changed. Review the employee payslips again.');
   const approvalDate=today(),date=body.accrualDate===undefined?approvalDate:body.accrualDate;
-  if(run.period_name>approvalDate.slice(0,7))throw Error('Future-month payroll cannot be approved before the earned month begins.');
-  if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date+'T12:00:00Z'))||new Date(date+'T12:00:00Z').toISOString().slice(0,10)!==date||date.slice(0,7)!==run.period_name||date>approvalDate)throw Error('Review an explicit accrual date within the payroll month, no later than today.');
+  if(serviceMonth>approvalDate.slice(0,7))throw Error('Future-month payroll cannot be approved before the earned month begins.');
+  if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date+'T12:00:00Z'))||new Date(date+'T12:00:00Z').toISOString().slice(0,10)!==date||date.slice(0,7)!==serviceMonth||date>approvalDate)throw Error('Review an explicit accrual date within the payroll month, no later than today.');
   await period(stores,date);
   const [accounts,treasury]=await Promise.all([readRecords(stores.Account),readRecords(stores.TreasuryAccount)]);
+  if(await priorSalaryPostings(stores,accounts,serviceMonth)) {
+    throw conflict('Salary expenses are already posted for this payroll month. Reconcile the listed journals before approving payroll.');
+  }
   const expenses=accounts.filter(a=>a.account_number==='6100'),expense=expenses[0],plan=accruedSalariesPlan(accounts,treasury),treasuryIds=new Set(treasury.map(t=>t.gl_account_id));
   if(expenses.length!==1 || !active(expense) || expense.account_type!=='expense' || expense.normal_balance!=='debit' || expense.is_treasury || treasuryIds.has(expense.id) || expense.currency && expense.currency!=='XAF')throw Error('Configure an active 6100 salary expense account.');
   if(new Set(lines.map(line=>line.employee_id)).size!==lines.length)throw Error('Reconcile duplicate employee lines before posting monthly payroll.');
@@ -103,7 +121,7 @@ async function bookPayroll(stores,context,run,body) {
   const postings=[];
   const entry=(a,debit,credit,l,description)=>({account_id:a.id,account_number:a.account_number,account_name:a.name,debit,credit,party_type:'employee',party_id:l.employee_id,description:l.employee_name+' — '+description});
   for(const l of lines) {
-    if(l.gross_pay)postings.push(entry(expense,l.gross_pay,0,l,'Earned salary '+run.period_name));
+    if(l.gross_pay)postings.push(entry(expense,l.gross_pay,0,l,'Earned salary '+serviceMonth));
     for(const [field,idField,allowedTypes] of [['statutory_deductions','statutory_payable_account_id',['liability']],['other_deductions','other_deduction_account_id',['asset','liability']]])if(Number(l[field])>0) {
       const a=accounts.find(a=>a.id===l[idField]);
       if(!active(a) || a.id===plan.payable.id || a.id===plan.parent?.id || isEmployeeAdvanceAccount(a) || treasuryIds.has(a.id) || a.is_treasury || a.account_number==='1050' || !allowedTypes.includes(a.account_type) || a.normal_balance!==(a.account_type==='asset'?'debit':'credit'))throw Error('Choose active non-cash deduction accounts separate from salaries payable and tracked employee advances for every withholding.');
@@ -119,19 +137,19 @@ async function bookPayroll(stores,context,run,body) {
       }
     }
   }
-  const existing=await stores.JournalEntry.filter({source_document_id:run.id,status:'posted'},'id',1);
-  if(existing.length)throw Error('This payroll already has a journal. Reconcile the earlier posting before approval.');
+  const existing=await stores.JournalEntry.filter({source_document_id:run.id,status:{$in:['posted','reversed']}},'id',1);
+  if(run.journal_id || existing.length)throw Error('This payroll already has a journal. Reconcile the earlier posting before approval.');
   const payable=await accruedSalariesAccount(stores,plan);
-  for(const l of lines)if(l.net_pay)postings.push(entry(payable,0,l.net_pay,l,'Net salary payable '+run.period_name));
-  const {journal}=await postJournal({entities:stores},{entryDate:date,description:`Payroll ${run.period_name}`,sourceModule:'payroll',sourceDocumentType:'PayrollRun',sourceDocumentId:run.id,userId:context.user.id,lines:postings});
+  for(const l of lines)if(l.net_pay)postings.push(entry(payable,0,l.net_pay,l,'Net salary payable '+serviceMonth));
+  const {journal}=await postJournal({entities:stores},{entryDate:date,description:`Payroll ${serviceMonth}`,sourceModule:'payroll',sourceDocumentType:'PayrollRun',sourceDocumentId:run.id,userId:context.user.id,lines:postings});
   const now=new Date().toISOString();
   for(const l of lines){
     const allocations=recoveries.get(l.id)||[];
     if(allocations.length)await recordAdvanceOffsets(stores,l,allocations,run,journal,date);
     await stores.PayrollLine.update(l.id,{status:'approved',payroll_approved_by:context.user.id,payroll_approved_name:label(context),payroll_approved_at:now,payroll_payable_account_id:payable.id,...(allocations.length&&{employee_advance_allocations:allocations}),amount_paid:0,outstanding_amount:l.net_pay});
   }
-  const saved=await stores.PayrollRun.update(run.id,{status:'posted',payroll_workflow_version:2,approved_by:context.user.id,approved_by_name:label(context),approved_at:now,payroll_posted_date:date,payroll_approval_date:approvalDate,payroll_payable_account_id:payable.id,journal_id:journal.id,total_paid:0,total_outstanding:totals.total_net,payment_status:totals.total_net?'unpaid':'paid',payroll_revision:Number(run.payroll_revision || 0)+1});
-  await log(stores,context,saved,'approve_payroll',`Approved reviewed payslips and recorded ${totals.total_net} XAF employee payable for ${run.period_name}`,{payroll_approved_line_ids:lines.map(l=>l.id),journal_id:journal.id,payroll_accrual_date:date,payroll_approval_date:approvalDate});
+  const saved=await stores.PayrollRun.update(run.id,{status:'posted',period_name:serviceMonth,payroll_workflow_version:2,approved_by:context.user.id,approved_by_name:label(context),approved_at:now,payroll_posted_date:date,payroll_approval_date:approvalDate,payroll_payable_account_id:payable.id,journal_id:journal.id,total_paid:0,total_outstanding:totals.total_net,payment_status:totals.total_net?'unpaid':'paid',payroll_revision:Number(run.payroll_revision || 0)+1});
+  await log(stores,context,saved,'approve_payroll',`Approved reviewed payslips and recorded ${totals.total_net} XAF employee payable for ${serviceMonth}`,{payroll_approved_line_ids:lines.map(l=>l.id),journal_id:journal.id,payroll_accrual_date:date,payroll_approval_date:approvalDate});
   return saved;
 }
 async function paySalary(stores,context,body) {
@@ -140,12 +158,20 @@ async function paySalary(stores,context,body) {
   assertModule(context,'cashier');
   if(!/^[\w-]{16,80}$/.test(body.requestKey || ''))throw Error('Reopen the salary payment form for a valid save reference.');
   const key=context.user.id+':'+body.requestKey,payload=hash(body),previous=(await stores.Payment.filter({payroll_payment_key:key},'id',1))[0];
-  if(previous){assertTreasuryAccess(role,await stores.TreasuryAccount.get(previous.treasury_account_id));if(previous.payroll_payment_payload!==payload)throw conflict('This salary payment reference belongs to different details.');return {payment:previous,reused:true};}
+  if(previous){
+    assertTreasuryAccess(role,await stores.TreasuryAccount.get(previous.treasury_account_id));
+    if(previous.payroll_payment_payload!==payload)throw conflict('This salary payment reference belongs to different details.');
+    const journal=previous.journal_id && await stores.JournalEntry.get(previous.journal_id);
+    if(previous.status!=='posted' || !matchesPayrollJournal(journal,'PayrollPayment',previous.id))throw Error('This payroll posting needs reconciliation.');
+    return {payment:previous,reused:true};
+  }
   const line=await stores.PayrollLine.get(String(body.lineId || '')),run=line && await stores.PayrollRun.get(line.payroll_id);
   if(!run || run.status!=='posted' || run.payroll_workflow_version!==2 || !run.approved_by || !line.payroll_approved_by || !run.journal_id)throw Error('Choose a GM-approved payslip with a recorded employee payable. Legacy postings require accounting reconciliation.');
   const source=await stores.JournalEntry.get(run.journal_id);
-  if(source?.status!=='posted' || source.source_document_id!==run.id)throw Error('The approved payroll journal needs reconciliation.');
+  if(!matchesPayrollJournal(source,'PayrollRun',run.id))throw Error('The approved payroll journal needs reconciliation.');
   const amount=payrollMoney(body.amount),date=String(body.date || today()),reference=text(body.reference,'the payment receipt or transfer reference',200);
+  const credit=await stores.JournalLine.filter({journal_id:source.id,account_id:run.payroll_payable_account_id,party_type:'employee',party_id:line.employee_id},'id',2);
+  if(credit.length!==1 || credit[0].status!=='posted' || Number(credit[0].credit)!==Number(line.net_pay) || Number(credit[0].debit)!==0)throw Error('The approved payroll journal needs reconciliation.');
   const paymentFloor=payrollPaymentDateFloor(run);
   if(amount<=0 || !paymentFloor || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) || new Date(date+'T12:00:00Z').toISOString().slice(0,10)!==date || date>today() || date<paymentFloor)throw Error('Choose a positive payment and a valid date on or after payroll approval, no later than today.');
   await period(stores,date);
@@ -186,8 +212,8 @@ export async function payrollAction(stores,context,body) {
     if(!Number.isInteger(month) || month<1 || month>12 || !Number.isInteger(year) || year<2000 || year>2200)throw Error('Choose a valid payroll month and year.');
     const period_name=`${year}-${String(month).padStart(2,'0')}`;
     const reused=!existing && (await stores.PayrollRun.filter({payroll_request_key:body.requestKey},'id',1))[0];
-    if(reused){if(reused.period_name!==period_name)throw conflict('This save reference belongs to another payroll period.');return reused;}
-    if(!existing && (await stores.PayrollRun.filter({period_name},'id',1)).length)throw conflict('A payroll run already exists for this period. Open that run instead.');
+    if(reused){if(payrollRunMonth(reused)!==period_name)throw conflict('This save reference belongs to another payroll period.');return reused;}
+    await assertUniquePayrollMonth(stores,period_name,existing?.id);
     const staff=await payrollEmployeeData(stores,period_name),employees=staff.rows.filter(row=>row.employee.status==='active').map(row=>row.employee);
     if(!employees.length)throw Error('Add active employees before calculating payroll.');
     const lines=employees.map(employee=>{
@@ -204,7 +230,7 @@ export async function payrollAction(stores,context,body) {
   if(body.action==='syncEmployees'){
     if(!openStatuses.includes(run.status))throw Error('Approved payroll and salary payments keep their recorded employee information.');
     revision(run,body);
-    const staff=await payrollEmployeeData(stores,run.period_name),lines=await readRecords(stores.PayrollLine,{payroll_id:run.id});
+    const staff=await payrollEmployeeData(stores,payrollRunMonth(run)),lines=await readRecords(stores.PayrollLine,{payroll_id:run.id});
     let added=0,updated=0;
     for(const row of staff.rows){
       const {employee,snapshot}=row,line=lines.find(line=>line.employee_id===employee.id);
@@ -236,7 +262,7 @@ export async function payrollAction(stores,context,body) {
     if(!openStatuses.includes(run.status))throw Error('Approved payslip amounts are locked. Retain their accounting and payment history.');
     revision(run,body);
     const line=await stores.PayrollLine.get(String(body.lineId || ''));
-    const staff=await payrollEmployeeData(stores,run.period_name),source=staff.byId.get(line?.employee_id)?.snapshot;
+    const staff=await payrollEmployeeData(stores,payrollRunMonth(run)),source=staff.byId.get(line?.employee_id)?.snapshot;
     if(body.expectedEmployeeFingerprint&&body.expectedEmployeeFingerprint!==source?.employee_source_fingerprint)throw conflict('This employee record changed while the payslip was open. Refresh payroll before reviewing it.');
     if(!line || line.payroll_id!==run.id)throw Error('Choose a payslip belonging to this payroll run.');
     if((source?.sales_earnings||line.sales_earnings)&&source?.employee_source_fingerprint!==line.employee_source_fingerprint)throw conflict('Update payroll from employees to review the current sales commission.');

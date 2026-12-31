@@ -14,7 +14,7 @@ import { uploadReceipt, receiptUrl } from "@/lib/field-ops";
 const photoTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 // Evidence is stored privately — no public link exists, and only the app can read it.
-export default function ReceiptUploader({ fileUris, onChange, reference, onReferenceChange, disabled = false, onBusyChange = undefined, purpose = 'sale' }) {
+export default function ReceiptUploader({ fileUris, onChange, reference, onReferenceChange, disabled = false, onBusyChange = undefined, purpose = 'sale', optional = false }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const [busy, setBusy] = useState(false);
@@ -67,7 +67,7 @@ export default function ReceiptUploader({ fileUris, onChange, reference, onRefer
   return (
     <div className="space-y-3">
       <div>
-        <Label>{purpose === 'return' ? ui("Return / replacement receipt reference *") : ui("Supply receipt number *")}</Label>
+        <Label>{purpose === 'return' ? ui("Return / replacement receipt reference *") : ui(optional ? 'Supply receipt number' : 'Supply receipt number *')}{optional && ` (${ui('Optional')})`}</Label>
         <Input
           aria-label={ui("Supply receipt number")}
           disabled={disabled || busy}
@@ -78,7 +78,7 @@ export default function ReceiptUploader({ fileUris, onChange, reference, onRefer
       </div>
 
       <div>
-        <Label>{ui("Supply receipt photo *")}</Label>
+        <Label>{ui(optional ? 'Supply receipt photo' : 'Supply receipt photo *')}{optional && ` (${ui('Optional')})`}</Label>
         <div className="mt-2 flex flex-wrap gap-2">
           {(fileUris || []).map((uri, index) => (
             <div key={uri} className="relative">
@@ -116,7 +116,7 @@ export default function ReceiptUploader({ fileUris, onChange, reference, onRefer
             />
           </label>
         </div>
-        <p className="text-xs text-slate-500 mt-1">{ui("Required to record this ")}{purpose === 'return' ? ui("collection or replacement") : ui("sale")}{ui(". Capture the complete receipt with its number, products and quantities clearly visible. Photos are stored privately.")}</p>
+        {!optional && <p className="text-xs text-slate-500 mt-1">{ui("Required to record this ")}{purpose === 'return' ? ui("collection or replacement") : ui("sale")}{ui(". Capture the complete receipt with its number, products and quantities clearly visible. Photos are stored privately.")}</p>}
       </div>
 
       {error && <p role="alert" className="text-sm text-red-600">{uiMessage(error)}</p>}

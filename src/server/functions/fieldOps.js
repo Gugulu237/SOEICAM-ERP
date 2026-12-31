@@ -1,3 +1,4 @@
+import {isDirectConsumerSale} from '../../lib/sale-receipts.js';
 import {customerDirectoryIndex} from '../domain/customer-directory-index.js';
 import {commissionSaleOwner} from '../../lib/customer-acquisition.js';
 import {employeeStockAction,EMPLOYEE_STOCK_ACTIONS} from '../domain/employee-stock.js';
@@ -386,11 +387,12 @@ export default async function (req) {
       if (receiptUris.length > 8 || receiptUris.some(uri => typeof uri !== 'string' || !uri.startsWith('private/') || uri.length > 2000)) throw new Error('Attach valid private receipt photos');
       const receiptReference = String(body.receiptReference || '').trim();
       if (submit) {
-        if (!receiptUris.length) throw new Error('A readable photograph of the supply receipt is required to record the sale');
-        if (!receiptReference) throw new Error('The receipt reference is required to record the sale');
-        receiptUris = await base44.validateReceiptPhotos(receiptUris, employee.id);
+        const receiptRequired = !isDirectConsumerSale(customer, paymentType, replacements, amountDue);
+        if (receiptRequired && !receiptUris.length) throw new Error('A readable photograph of the supply receipt is required to record the sale');
+        if (receiptRequired && !receiptReference) throw new Error('The receipt reference is required to record the sale');
+        if (receiptUris.length) receiptUris = await base44.validateReceiptPhotos(receiptUris, employee.id);
         await assertRunSupplyStock(svc, run, combinedLines, transactionDate);
-        const recorded = await readRecords(svc.entities.FieldSale, { commercial_id: employee.id, customer_id: customer.id, transaction_date: transactionDate });
+        const recorded = receiptReference ? await readRecords(svc.entities.FieldSale, { commercial_id: employee.id, customer_id: customer.id, transaction_date: transactionDate }) : [];
         if (recorded.some(row => row.id !== sale?.id && (row.stock_moved_at || !['draft','returned','cancelled'].includes(row.status))
           && String(row.receipt_reference || '').trim().toLocaleLowerCase() === receiptReference.toLocaleLowerCase())) {
           throw new Error('This customer receipt is already recorded for this day. Open the existing sale instead of submitting it again.');
