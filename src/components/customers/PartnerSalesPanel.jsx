@@ -8,6 +8,7 @@ import { erp } from "@/api/erpClient";
 import { formatXAF, formatDate } from "@/lib/formatters";
 import { CUSTOMER_SALE_STATUSES, customerActivityScope, customerInvoiceDetailPath, customerInvoiceQuery } from '@/lib/customer-mobile-summary';
 import { Link } from '@/lib/router';
+import {customerReceivableFilter,isOrderCashInvoice} from '@/lib/customer-receipt-status';
 import {useCustomerReportPeriod} from './CustomerActivityReport';
 import {dateRangeQuery} from '@/lib/record-period-query';
 import StatusBadge from "@/components/shared/StatusBadge";
@@ -44,14 +45,14 @@ function Table({ head, children, empty }) {
 }
 
 // Sales performance of a partner and its branches: orders taken, invoiced, still owed.
-export default function PartnerSalesPanel({ partner, subPartners = [], headquartersId }) {
+export default function PartnerSalesPanel({ partner, subPartners = [], headquartersId, receiptRevision=0 }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const [period, setPeriod] = useCustomerReportPeriod(partner);
   const [result, setResult] = useState(null);
   const [attempt, setAttempt] = useState(0);
   const idsKey = [partner.id, ...subPartners.map(s => s.id)].join(",");
-  const requestKey = JSON.stringify([idsKey, headquartersId, attempt, period.from, period.to]);
+  const requestKey = JSON.stringify([idsKey, headquartersId, attempt, receiptRevision, period.from, period.to]);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,7 +64,7 @@ export default function PartnerSalesPanel({ partner, subPartners = [], headquart
     const invoiceScope = hasPeriod ? {...scope,invoice_date:bounds} : scope;
     Promise.all([
       erp.entities.SalesOrder.aggregate({ query: orderScope, groupBy: "status", sum: ["total"] }),
-      erp.entities.Invoice.aggregate({ query: { ...invoiceScope, payment_type: { $ne: 'cash' }, status: { $in: CUSTOMER_SALE_STATUSES } }, groupBy: "status", sum: ["balance"] }),
+      erp.entities.Invoice.aggregate({ query: { $and:[invoiceScope,customerReceivableFilter], status: { $in: CUSTOMER_SALE_STATUSES } }, groupBy: "status", sum: ["balance"] }),
       erp.entities.SalesOrder.filter(orderScope, { sort: "-order_date", limit: 15, include_total: false }),
       erp.entities.Invoice.filter(invoiceScope, { sort: "-invoice_date", limit: 15, include_total: false }),
       erp.entities.Invoice.aggregate({ query: {...customerInvoiceQuery(customer, headquartersId), ...invoiceScope}, groupBy: "status", sum: ["total"] }),
@@ -87,7 +88,7 @@ export default function PartnerSalesPanel({ partner, subPartners = [], headquart
   const orderCount = data.orders.reduce((s, r) => s + (r.count || 0), 0);
   const delivered = data.orders.filter(r => DELIVERED.includes(r.status)).reduce((s, r) => s + (r.sum_total || 0), 0);
   const invoiced = data.invoiceSales.reduce((s, r) => s + (r.sum_total || 0), 0);
-  const outstanding = data.invoices.reduce((s, r) => s + (r.sum_balance || 0), 0);
+  const outstanding = data.invoices.reduce((s, r) => s + Number(r.sum_balance || 0), 0);
 
   return (
     <div className="space-y-4">
@@ -133,7 +134,7 @@ export default function PartnerSalesPanel({ partner, subPartners = [], headquart
                 <td className="px-3 py-2 text-right text-slate-600">{formatDate(i.invoice_date)}</td>
                 <td className="px-3 py-2 text-right"><StatusBadge status={i.status} /></td>
                 <td className="px-3 py-2 text-right text-slate-600">{formatXAF(i.total)}</td>
-                <td className="px-3 py-2 text-right font-medium text-slate-900">{formatXAF(i.payment_type!=='cash'&&CUSTOMER_SALE_STATUSES.includes(i.status)?i.balance:0)}</td>
+                <td className="px-3 py-2 text-right font-medium text-slate-900">{formatXAF(!isOrderCashInvoice(i)&&CUSTOMER_SALE_STATUSES.includes(i.status)?i.balance:0)}</td>
               </tr>
             );
           })}

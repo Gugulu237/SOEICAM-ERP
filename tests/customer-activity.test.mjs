@@ -104,6 +104,42 @@ test('collection guards reject changed retry payloads, duplicate receipts, over-
   f.setActor({id:'driver',role:'user'},{id:'driver',role:'driver',status:'active'});await assert.rejects(customerActivityAction(f.client,{id:'driver',role:'user'},f.body),/restricted/);
 });
 
+test('a receipt against an unreconciled invoice leaves all money and ledger records unchanged',async()=>{
+  const f=await setup();
+  await f.entities.Invoice.update(f.invoice.id,{status:'partially_paid',amount_paid:100,balance:1000});
+  const before=structuredClone(f.rows);
+  await assert.rejects(customerActivityAction(f.client,collector,f.body),/paid amount and outstanding balance must reconcile to its total/i);
+  assert.deepEqual(f.rows,before);
+});
+
+test('a retry of a matching receipt that is still awaiting the cashier requires posting review',async()=>{
+  const f=await setup();
+  const {payment}=await earlierCollection(f);
+  await f.entities.Payment.update(payment.id,{receipt_request_key:collector.id+':customer-collection:'+f.body.requestKey});
+  const before=structuredClone(f.rows);
+  await assert.rejects(customerActivityAction(f.client,collector,{...f.body,reference:payment.reference}),/needs posting review/);
+  assert.deepEqual(f.rows,before);
+});
+
+test('a posted receipt retry requires a posted, unreversed journal for that payment',async(t)=>{
+  for(const [name,journalChange] of [
+    ['draft journal',{status:'draft'}],
+    ['reversed journal',{reversed_by_journal:'reversal'}],
+    ['journal for another payment',{source_document_id:'another-payment'}],
+    ['journal for another document type',{source_document_type:'Invoice'}],
+  ]){
+    await t.test(name,async()=>{
+      const f=await setup();
+      const {payment}=await customerActivityAction(f.client,collector,f.body);
+      const saved=await f.entities.Payment.get(payment.id);
+      await f.entities.JournalEntry.update(saved.journal_id,journalChange);
+      const before=structuredClone(f.rows);
+      await assert.rejects(customerActivityAction(f.client,collector,f.body),/needs posting review/);
+      assert.deepEqual(f.rows,before);
+    });
+  }
+});
+
 test('earlier staff-held cash posts on physical receipt with its saved reference and rejects a self-confirmation, shortfall or changed destination',async()=>{
   const f=await setup(),s=f.entities;
   const {payment,collection}=await earlierCollection(f,{collectedBy:gm,employeeId:gm.id});
@@ -261,6 +297,34 @@ test('cash-desk invoice confirmation posts the full payment through the checked 
     assert.equal((await s.JournalEntry.list()).length,1);
     assert.throws(()=>guardMutation({role:'admin',user:gm},'Payment','update',{amount:1},{...payment,payment_type:'customer_payment'}),/immutable/);
   }finally{delete globalThis.__cashierClient;delete globalThis.__cashierTransaction;}
+});
+
+test('two installments clear the billed customer and cash ledger once and preserve another outstanding invoice',async()=>{
+  const f=await setup(),s=f.entities,svc=f.client.asServiceRole;
+  await s.Customer.update('customer-a',{balance:1200});
+  const other=await s.Invoice.create({customer_id:'customer-a',status:'posted',payment_type:'credit',balance:200,total:200,amount_paid:0});
+  await s.Account.update(f.ar.id,{balance:1200});
+  const receive=async(amount,reference,key)=>recordDirectCustomerReceipt(svc,cashier,{...f.body,customerId:'customer-a',amount,reference,requestKey:key,treasuryAccountId:'till',allocations:[{invoice_id:f.invoice.id,amount}]});
+  await receive(350.25,'PART-A',crypto.randomUUID());
+  const part=await s.Invoice.get(f.invoice.id);
+  assert.equal(part.status,'partially_paid');assert.equal(part.balance,649.75);
+  // Some imported records store the previously received amount as text.
+  await s.Invoice.update(part.id,{amount_paid:'350.25'});
+  const key=crypto.randomUUID(),last=await receive(649.75,'PART-B',key);
+  assert.equal((await receive(649.75,'PART-B',key)).payment.id,last.payment.id);
+  const settled=await s.Invoice.get(part.id);
+  assert.deepEqual([settled.status,settled.balance,settled.amount_paid],['paid',0,1000]);
+  assert.equal((await s.Invoice.get(other.id)).balance,200);
+  assert.equal((await s.Customer.get('customer-a')).balance,200);
+  assert.equal((await s.Account.get(f.ar.id)).balance,200);
+  assert.equal((await s.TreasuryAccount.get('till')).balance,101000);
+  assert.equal((await s.Account.get('till-gl')).balance,101000);
+  assert.equal((await s.TreasuryTransaction.list()).length,2);
+  assert.equal((await s.PaymentAllocation.list()).length,2);
+  assert.equal((await s.JournalEntry.list()).length,2);
+  const lines=await s.JournalLine.filter({journal_id:last.payment.journal_id});
+  assert.deepEqual(lines.map(l=>[l.account_id,l.debit,l.credit]),[['till-gl',649.75,0],[f.ar.id,0,649.75]]);
+  await assert.rejects(receive(1,'PART-C',crypto.randomUUID()),/valid posted invoice/);
 });
 
 test('a cashier posts a previously confirmed invoice receipt using its saved date, amount, account and reference',async()=>{
@@ -460,6 +524,11 @@ test('legacy field and opening invoices retain their own receipt evidence when l
   const allocations=[field,opening].map(row=>({invoice_id:row.id,amount:100}));
   const rows=await validateAllocations(f.client.asServiceRole,allocations,customer,'',date);
   assert.equal(rows.length,2);
-  await s.FieldSale.update(sale.id,{amount_due:300});
+  const body={...f.body,treasuryAccountId:'till',amount:200,allocations};
+  const {payment}=await recordDirectCustomerReceipt(f.client.asServiceRole,cashier,body);
+  assert.equal((await s.Customer.get(customer)).balance,800);
+  const credits=(await s.JournalLine.filter({journal_id:payment.journal_id})).filter(l=>l.credit>0);
+  assert.ok(credits.every(l=>l.account_id===f.ar.id));assert.equal(credits.reduce((sum,l)=>sum+l.credit,0),200);
+  await s.FieldSale.update(sale.id,{amount_due:250});
   await assert.rejects(validateAllocations(f.client.asServiceRole,allocations,customer,'',date),/supply and invoice balances/);
 });

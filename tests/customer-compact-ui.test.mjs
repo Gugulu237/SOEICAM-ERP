@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {businessDate} from '../src/lib/business-date.js';
+import {customerReceivableFilter} from '../src/lib/customer-receipt-status.js';
 import {createRequire} from 'node:module';
 import {hookRuntime} from './helpers/commercial-ui.mjs';
 const require=createRequire(import.meta.url);
@@ -80,7 +81,12 @@ test('customer sales history recovers from a failed read and totals only posted 
   const partner={id:'east',parent_id:'shop',business_name:'East branch'};
   const queries=[];
   let fail=true;
-  state.invoices=[{id:'posted',customer_id:'shop',customer_name:'Shop A',invoice_number:'INV-001',status:'posted',payment_type:'credit',total:1200,balance:1200}];
+  const posted={id:'posted',customer_id:'shop',customer_name:'Shop A',invoice_number:'INV-001',status:'posted',payment_type:'credit',total:1200,balance:1200};
+  state.invoices=[posted,
+    {...posted,id:'field',invoice_number:'FIELD-CASH',payment_type:'cash',field_sale_id:'delivery',balance:39},
+    {...posted,id:'opening',invoice_number:'OPEN-CASH',payment_type:'cash',opening_batch_id:'import',balance:27},
+    {...posted,id:'ordinary',invoice_number:'CASH-SALE',payment_type:'cash',balance:55},
+  ];
   state.invoiceAggregate=async options=>{
     queries.push(options);
     if(fail)throw Error('Temporary read error');
@@ -102,6 +108,16 @@ test('customer sales history recovers from a failed read and totals only posted 
     assert.match(loaded,/INV-001/);
     assert.match(loaded,/1[\s\u00a0\u202f,.]?200/);
     assert.doesNotMatch(loaded,/role="alert"|animate-spin/);
+    for(const [number,balance] of [['FIELD-CASH',39],['OPEN-CASH',27],['CASH-SALE',0]]){
+      const row=loaded.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/g).find(item=>item.includes(number));
+      const lastCell=row?.match(/<td\b[^>]*>(.*?)<\/td>/g)?.at(-1);
+      assert.match(lastCell,new RegExp('>'+balance+'(?:\\D|<)'));
+    }
+    const balanceQuery=queries.findLast(options=>options.sum.includes('balance')).query;
+    assert.deepEqual(balanceQuery.$and,[{
+      $or:[{customer_id:'east'},{customer_id:'shop',location_id:'east'}],
+      invoice_date:{$gte:businessDate().slice(0,7)+'-01',$lte:businessDate()},
+    },customerReceivableFilter]);
     assert.deepEqual(queries.at(-1),{
       query:{$or:[{customer_id:'east'},{customer_id:'shop',location_id:'east'}],accounting_source:{$ne:'opening_balances'},status:{$in:['posted','partially_paid','paid','overdue']},invoice_date:{$gte:businessDate().slice(0,7)+'-01',$lte:businessDate()}},
       groupBy:'status',sum:['total'],
@@ -197,7 +213,7 @@ test('customer activity cards open the supporting records for the same branch, p
   const active={from:'2025-01-01',to:'2025-01-31'};
   state.activity={branches:[{id:'shop',name:'Shop A',address:'Main road',points:[]},{id:'east',name:'Branch East',points:[]}],
     totals:{sales:999,outstanding:300,deliveries:1,confirmed_retail:100},finance:{sales:[{id:'s',reference:'INV-7',date:active.from,customer_id:'east',source:'Invoice',amount:999,invoice_id:'inv7'}],
-    invoices:[{id:'inv7',reference:'INV-7',date:active.from,customer_id:'east',amount:999,balance:300,printable:true}]},
+    invoices:[{id:'inv7',reference:'INV-7',date:active.from,customer_id:'east',amount:999,balance:300,status:'partially_paid',printable:true}]},
     deliveries:[{id:'d',reference:'DEL-5',date:active.to,customer_id:'east',lines:[{name:'Milk',quantity:10,unit:'cups'}]}],
     delivered_products:[{id:'milk',name:'Milk',quantity:10,unit:'cups'}],
     daily:[{id:'retail1',employee:'Alice',confirmed:true,amount:100,date:active.to,customer_id:'east',lines:[]}]};
@@ -206,6 +222,8 @@ test('customer activity cards open the supporting records for the same branch, p
   try {
     assert.match(draw(),/href="\/customers\/shop\/invoices\/inv7\?from=activity"/);
     assert.deepEqual(state.activityQuery.queryKey,['customer-profile-activity','shop','point-a',active.from,active.to]);
+    state.buttons.find(b=>b['aria-label']?.startsWith('Outstanding on period invoices')).onClick();
+    assert.match(draw(),/Partially paid/i);
     state.buttons.find(b=>b['aria-label']?.startsWith('Deliveries')).onClick();
     assert.match(draw(),/DEL-5/);assert.match(draw(),/Quantities delivered by product/);
     state.buttons.find(b=>b['aria-label']?.startsWith('Confirmed retail sales')).onClick();

@@ -26,9 +26,14 @@ export function purchaseSections(role, employee) {
   return canRecordPurchaseOrders(role, employee) ? PURCHASE_SECTIONS.filter(section => ['orders','receiving'].includes(section.key)) : [];
 }
 
-export function purchasePath({ section = 'orders', supplier, supplierTab, order, compose } = {}) {
+export function isUnpaidSupplierBill(bill) {
+  return Number(bill.balance) > 0 && !['draft','cancelled','paid'].includes(bill.status);
+}
+
+export function purchasePath({ section = 'orders', supplier, supplierTab, order, compose, unpaidOnly } = {}) {
   const params = new URLSearchParams();
   if (section !== 'home') params.set('section', section);
+  if (section === 'bills' && unpaidOnly) params.set('tab', 'unpaid');
   if (supplier) params.set('supplier', supplier);
   if (supplierTab) params.set('supplier_tab', supplierTab);
   if (order) params.set('order', order);

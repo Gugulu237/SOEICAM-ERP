@@ -27,13 +27,14 @@ import { invoiceHtml,printInvoice,downloadInvoice,invoiceEmail,shareInvoice } fr
 import { postedInvoiceStatuses } from '@/lib/company-sales';
 import { errorMessage } from '@/lib/field-ops';
 import { formatXAF } from '@/lib/formatters';
+import StatusBadge from '@/components/shared/StatusBadge';
 import { Printer,Download,Mail,Share2,Save,Pencil } from 'lucide-react';
 
 export default function SalesInvoice({fromCustomer=false}) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
   const phone=usePhoneLayout();
 
-  const route=useParams(),navigate=useNavigate(),[params,setParams]=useSearchParams(),{role}=useCurrentUser();
+  const route=useParams(),navigate=useNavigate(),[params,setParams]=useSearchParams(),{role,allowedModules}=useCurrentUser();
   const customerId=fromCustomer?route.id:null;
   const id=fromCustomer?route.invoiceId:route.id;
   const invoiceList=role==='cashier'?'/cashier?section=invoices':phone&&params.get('from')==='sales'?'/sales?tab=all':'/sales?tab=invoices';
@@ -56,7 +57,10 @@ export default function SalesInvoice({fromCustomer=false}) {
   const [collecting,setCollecting]=useState(false),[reversing,setReversing]=useState(false),[correcting,setCorrecting]=useState(params.get('correct')==='1');
   const canCorrect=editable&&['admin','employee'].includes(role);
   const issued=data&&postedInvoiceStatuses.includes(data.invoice.status)&&data.accounting_verified!==false;
-  const canCollect=editable&&(canCorrect||role==='cashier')&&issued&&data.invoice.payment_type==='credit'&&data.invoice.customer_balance>0;
+  const receiptModule=role==='cashier'?'cashier':'customers';
+  const canCollect=!original && issued && ['admin','employee','cashier'].includes(role) &&
+    (!allowedModules || allowedModules.includes(receiptModule)) && !data.invoice.sale_reversal &&
+    data.invoice.status!=='paid' && data.invoice.customer_balance>0;
   const preview=useMemo(()=>data?invoiceHtml({...data,options:options || data.options,invoice:{...data.invoice,due_date:due}}).replace(/<div class="toolbar">.*?<\/div>/,''):'',[data, options, due, interfaceLanguage]);
   async function save(){if(busy)return;setBusy(true);setError('');setNotice('');try{const next=await invoiceRequest({action:'customizeSalesInvoice',invoiceId:id,options,dueDate:due,saveCustomerDefaults:defaults,revision:data.revision});setData(next);setOptions(next.options);setDue(next.invoice.due_date);setEdit(false);setDefaults(false);setNotice(sourceMessage("Invoice details saved."));}catch(e){setError(errorMessage(e));}finally{setBusy(false);}}
   async function share(){setError('');try{const result=await shareInvoice(data);setNotice(result==='copied'?sourceMessage("Invoice text copied. Paste it into your preferred messaging app."):sourceMessage("Invoice shared."));}catch(e){if(e.name!=='AbortError')setError(sourceMessage("Sharing is unavailable here. Download the invoice or use Print / PDF to save a copy."));}}
@@ -92,6 +96,7 @@ export default function SalesInvoice({fromCustomer=false}) {
     {notice&&<p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{uiMessage(notice)}</p>}
     {!data&&!error&&<p role="status" className="py-12 text-sm text-slate-500">{ui("Loading invoice…")}</p>}
     {data&&<>
+      <div className="flex flex-wrap items-center gap-2 text-sm"><span>{ui('Invoice status')}</span><StatusBadge status={data.invoice.status}/></div>
       {originalVersion}
       {data.invoice.sale_reversal&&<div role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm"><strong>{ui('Sale reversed')} · {data.invoice.sale_reversal.date}</strong><p>{data.invoice.sale_reversal.reason}</p><p>{ui('Customer credit')}: {formatXAF(data.invoice.sale_reversal.customer_credit)} · {data.invoice.sale_reversal.journal_number}</p></div>}
       {!edit&&issued&&(canCorrect||canCollect)&&<div className="flex flex-wrap gap-2">{canCollect&&<Button onClick={()=>setCollecting(true)}>{ui('Receive Payment')}</Button>}{canCorrect&&<Button variant="outline" onClick={()=>setCorrecting(true)}>{ui('Correct sale')}</Button>}</div>}

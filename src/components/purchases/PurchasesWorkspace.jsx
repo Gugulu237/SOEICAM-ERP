@@ -16,7 +16,7 @@ import dynamic from 'next/dynamic';
 import {useSearchParams} from '@/lib/router';
 import {useMenuBack} from '@/hooks/useMenuBack';
 import {useCurrentUser} from '@/hooks/useCurrentUser';
-import {purchasePath,purchaseSections} from '@/lib/purchase-workspace';
+import {isUnpaidSupplierBill,purchasePath,purchaseSections} from '@/lib/purchase-workspace';
 import PageHeader from '@/components/shared/PageHeader';
 import KPICard from '@/components/shared/KPICard';
 import StatusBadge from '@/components/shared/StatusBadge';
@@ -29,7 +29,7 @@ import {supplierInvoke,SupplierOrderForm,SupplierReceiveForm,SupplierPaymentForm
 import {downloadPurchaseOrder,purchaseOrderEmail} from '@/lib/supplier-documents';
 import {approveCashDisbursement,rejectCashDisbursement,releaseCashDisbursement} from '@/lib/purchase-payments';
 import {purchaseQuoteAmounts} from '@/lib/purchase-vat';
-import {formatDate,formatXAF} from '@/lib/formatters';
+import {formatAccountingXAF,formatDate,formatXAF} from '@/lib/formatters';
 import {Plus,RefreshCw,ShoppingCart,Users,PackageCheck,Wallet,ShieldCheck,ArrowRight,ReceiptText,Download,Mail} from 'lucide-react';
 
 const Suppliers=dynamic(()=>import('@/components/suppliers/SupplierWorkspace'),{loading:()=> <p role="status" className="py-12 text-center text-slate-500">{ui("Loading suppliers...")}</p>});
@@ -134,7 +134,7 @@ export function PurchaseBillDialog({bill,onClose,onSaved}) {
 
   const [data,setData]=useState(null),[error,setError]=useState('');
   useEffect(()=>{let active=true;supplierInvoke({action:'supplierWorkspace',supplierId:bill.supplier_id}).then(result=>{if(active)setData(result);}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[bill.supplier_id]);
-  if(data?.permissions.pay){const fresh=data.bills.find(b=>b.id===bill.id);if(fresh&&!['draft','cancelled','paid'].includes(fresh.status)&&Number(fresh.balance)>0)return <SupplierPaymentForm data={data} bill={fresh} onClose={onClose} onSaved={onSaved}/>;}
+  if(data?.permissions.pay){const fresh=data.bills.find(b=>b.id===bill.id);if(fresh&&isUnpaidSupplierBill(fresh))return <SupplierPaymentForm data={data} bill={fresh} onClose={onClose} onSaved={onSaved}/>;}
   return <Dialog open onOpenChange={v=>{if(!v)onClose();}}><DialogContent><DialogHeader><DialogTitle>{ui("Supplier payment")}</DialogTitle><DialogDescription>{ui("The payment amount is checked against the current bill balance.")}</DialogDescription></DialogHeader><p role={error?'alert':'status'} className="py-5 text-sm text-slate-600">{error || (data?ui("This bill is already settled or your role cannot request its payment."):ui("Checking the current supplier bill..."))}</p></DialogContent></Dialog>;
 }
 
@@ -161,15 +161,19 @@ function PurchaseRegister({session}) {
   const sequence=useRef(0),p=data?.permissions || {};
   const load=useCallback(async()=>{if(userLoading||!canOpen||section==='suppliers'||section==='home'&&!phone)return;const n=++sequence.current;setLoading(true);setError('');try{const result=await supplierInvoke({action:'purchasesWorkspace',section:section==='home'?'orders':section});if(section==='home'&&result.permissions?.finance){const finance=await supplierInvoke({action:'purchasesWorkspace',section:'bills'});result.bills=finance.bills;result.payments=finance.payments;}if(n===sequence.current)setData(result);}catch(e){if(n===sequence.current)setError(e.message);}finally{if(n===sequence.current)setLoading(false);}},[section,userLoading,phone,canOpen]);
   useEffect(()=>{setData(null);setTerm('');setStatus('all');load();return()=>{sequence.current++;};},[load]);
-  function navigate(values){setParams(new URLSearchParams(purchasePath(values).split('?')[1] || ''));}
+  function navigate(values){
+    if(section==='home' && values.unpaidOnly) setPeriod({from:'',to:''});
+    setParams(new URLSearchParams(purchasePath(values).split('?')[1] || ''));
+  }
   function close(){setParams(q=>{q.delete('order');q.delete('compose');return q;});}
   async function action(id,fn,title){if(busy)return;setBusy(id);try{await fn();toast({title});setRejection(null);setReason('');await load();}catch(e){toast({title:ui("Unable to complete action"),description:e.message,variant:'destructive'});}finally{setBusy('');}}
   const allOrders=data?.orders || [],allPayments=data?.payments || [];
   const orders=section==='orders'?allOrders.filter(order=>isInDateRange(order.order_date,period)):allOrders;
-  const bills=(data?.bills || []).filter(bill=>isInDateRange(bill.bill_date,period));
+  const unpaidOnly=section==='bills' && params.get('tab')==='unpaid';
+  const bills=(data?.bills || []).filter(bill=>isInDateRange(bill.bill_date,period) && textMatch(bill,term,['bill_number','supplier_name','po_number']));
   const payments=allPayments.filter(payment=>isInDateRange(payment.payment_date,period));
   const pendingOrders=orders.filter(o=>o.status==='pending_approval'),awaiting=orders.filter(receiving);
-  const unpaid=bills.filter(b=>!['draft','cancelled'].includes(b.status)&&Number(b.balance)>0),pendingPayments=payments.filter(p=>p.status==='pending_approval');
+  const unpaid=bills.filter(isUnpaidSupplierBill),pendingPayments=payments.filter(p=>p.status==='pending_approval');
   const creditOrdersAwaitingReceipt=awaiting.filter(order=>order.payment_terms==='credit'&&!order.historical_settlement_id&&textMatch(order,term,['po_number','supplier_name']));
   const orderRows=(section==='receiving'?awaiting:orders).filter(o=>(status==='all'||o.status===status)&&textMatch(o,term,['po_number','supplier_name','requested_by_name']));
   const orderColumns=[
@@ -207,16 +211,19 @@ function PurchaseRegister({session}) {
           {section==='receiving'&&<p className="text-sm text-slate-500">{ui("Receive actual quantities against confirmed orders. Batch, expiry, stock and the linked supplier bill are recorded together.")}</p>}
           <DataTable stateKey={'purchase-orders:'+section} defaultSort={{column:'order_date',direction:'desc'}} mobileRow={order=><MobileOrderCard order={order} onOpen={()=>navigate({section,order:order.id,compose:section==='receiving'?'receive':undefined})} actionLabel={section==='receiving'?ui('Receive goods'):ui('Open order')}/>} columns={orderColumns} data={orderRows} emptyMessage={section==='receiving'?ui("No orders awaiting goods."):ui("No purchase orders match this view.")}/>
         </>:<>
-          {section==='bills'?<div className="grid gap-3 sm:grid-cols-2"><KPICard title={ui('Unpaid supplier bills')} value={formatXAF(unpaid.reduce((sum,b)=>sum+Number(b.balance),0))} subtitle={ui('{0} registered bills',unpaid.length)}/><KPICard title={ui('Overdue bills')} value={formatXAF(unpaid.filter(b=>b.due_date&&b.due_date<data.date).reduce((sum,b)=>sum+Number(b.balance),0))} subtitle={ui('Included in unpaid bills')}/></div>:<div className="grid gap-3 sm:grid-cols-3"><KPICard title={ui('Awaiting authorization')} value={pendingPayments.length} subtitle={formatXAF(pendingPayments.reduce((sum,v)=>sum+Number(v.amount),0))}/><KPICard title={ui('Approved for release')} value={formatXAF(payments.filter(v=>v.status==='approved').reduce((sum,v)=>sum+Number(v.amount),0))}/><KPICard title={ui('Posted payments')} value={formatXAF(payments.filter(v=>v.status==='posted').reduce((sum,v)=>sum+Number(v.amount),0))}/></div>}
+          {section==='bills'?<div className="grid gap-3 sm:grid-cols-2"><KPICard title={ui('Unpaid supplier bills')} to={purchasePath({section:'bills',unpaidOnly:true})} icon={ArrowRight} value={formatAccountingXAF(unpaid.reduce((sum,b)=>sum+Number(b.balance),0))} subtitle={ui('{0} registered bills',unpaid.length)}/><KPICard title={ui('Overdue bills')} value={formatAccountingXAF(unpaid.filter(b=>b.due_date&&b.due_date<data.date).reduce((sum,b)=>sum+Number(b.balance),0))} subtitle={ui('Included in unpaid bills')}/></div>:<div className="grid gap-3 sm:grid-cols-3"><KPICard title={ui('Awaiting authorization')} value={pendingPayments.length} subtitle={formatXAF(pendingPayments.reduce((sum,v)=>sum+Number(v.amount),0))}/><KPICard title={ui('Approved for release')} value={formatXAF(payments.filter(v=>v.status==='approved').reduce((sum,v)=>sum+Number(v.amount),0))}/><KPICard title={ui('Posted payments')} value={formatXAF(payments.filter(v=>v.status==='posted').reduce((sum,v)=>sum+Number(v.amount),0))}/></div>}
           <Input aria-label={section==='bills'?ui('Search supplier bills'):ui('Search purchase payments')} placeholder={section==='bills'?ui('Search supplier, bill or order...'):ui('Search supplier, payment or reference...')} value={term} onChange={e=>setTerm(e.target.value)} className="sm:max-w-sm"/>
-          {section==='bills'&&<>{creditOrdersAwaitingReceipt.length>0&&<section aria-label={ui('Credit orders awaiting receipt')} className="space-y-3 rounded-xl border bg-white p-4">
+          {section==='bills'&&<>{!unpaidOnly&&creditOrdersAwaitingReceipt.length>0&&<section aria-label={ui('Credit orders awaiting receipt')} className="space-y-3 rounded-xl border bg-white p-4">
             <div><h2 className="font-semibold">{ui('Credit orders awaiting receipt')}</h2><p className="mt-1 text-xs text-muted-foreground">{ui('Confirm the quantities received to create the supplier bill. Amounts below are order totals.')}</p></div>
             {creditOrdersAwaitingReceipt.map(order=><article key={order.id} className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
               <div className="min-w-0"><p className="text-sm font-semibold">{order.po_number} · {order.supplier_name}</p><p className="mt-1 text-xs text-muted-foreground">{ui('Order date')} {formatDate(order.order_date)} · {ui('Order total')} {formatXAF(order.total)}</p><span className="mt-2 inline-block rounded-md bg-secondary px-2 py-1 text-xs font-semibold">{ui('Awaiting receipt')}</span></div>
               <Button variant="outline" className="min-h-11" onClick={()=>navigate({section:'receiving',order:order.id,compose:'receive'})}>{ui('Receive and create bill')}</Button>
             </article>)}
-          </section>}<div className="flex items-end justify-between"><div><h2 className="font-semibold">{ui("Supplier bills")}</h2><p className="text-xs text-slate-500">{ui("Bill balances include outstanding amounts only; requests do not reduce them.")}</p></div></div>
-          <DataTable data={bills.filter(v=>textMatch(v,term,['bill_number','supplier_name','po_number']))} columns={[{key:'bill_number',label:'Bill',render:v=><div className="font-medium"><button className="text-left underline-offset-4 hover:underline" onClick={()=>setBillSummary(v)}>{v.bill_number}</button><p className="text-xs font-normal text-slate-400">{v.po_number} {v.receipt_number}</p></div>},{key:'supplier_name',label:'Supplier',render:v=><button className="text-left hover:underline" onClick={()=>navigate({section:'suppliers',supplier:v.supplier_id,supplierTab:'bills'})}>{v.supplier_name}</button>},{key:'bill_date',label:ui('Bill date'),render:v=>formatDate(v.bill_date)},{key:'due_date',label:'Due',render:v=><span className={Number(v.balance)>0&&v.due_date<data.date?'text-red-600':''}>{formatDate(v.due_date)}</span>},{key:'total',label:'Total',render:v=>formatXAF(v.total)},{key:'amount_paid',label:'Paid',render:v=>formatXAF(v.amount_paid)},{key:'balance',label:'Unpaid',render:v=><strong>{formatXAF(v.balance)}</strong>},{key:'status',label:'Status',render:v=><StatusBadge status={v.status}/>},{key:'actions',label:'',render:v=>p.pay&&Number(v.balance)>0&&!['draft','cancelled'].includes(v.status)&&<Button size="sm" variant="outline" disabled={allPayments.some(p=>p.po_id===v.po_id&&['pending_approval','approved'].includes(p.status))} onClick={()=>setBill(v)}>{ui("Request payment")}</Button>}]} emptyMessage={ui("No registered supplier bills. Receive goods or review existing receipts in the supplier history.")}/>
+          </section>}<div className="flex flex-wrap items-center justify-between gap-2">
+            <div><h2 className="font-semibold">{ui(unpaidOnly?'Unpaid supplier bills':'Supplier bills')}</h2><p className="text-xs text-slate-500">{ui("Bill balances include outstanding amounts only; requests do not reduce them.")}</p></div>
+            {unpaidOnly&&<Button variant="outline" onClick={()=>navigate({section:'bills'})}>{ui('All bills')}</Button>}
+          </div>
+          <DataTable stateKey={unpaidOnly?'purchase-bills-unpaid':'purchase-bills-all'} defaultSort={unpaidOnly?{column:'due_date',direction:'asc'}:undefined} data={unpaidOnly?unpaid:bills} columns={[{key:'bill_number',label:ui('Bill'),render:v=><div className="font-medium"><button className="text-left underline-offset-4 hover:underline" onClick={()=>setBillSummary(v)}>{v.bill_number}</button><p className="text-xs font-normal text-slate-400">{v.po_number} {v.receipt_number}</p></div>},{key:'supplier_name',label:ui('Supplier'),render:v=><button className="text-left hover:underline" onClick={()=>navigate({section:'suppliers',supplier:v.supplier_id,supplierTab:'bills'})}>{v.supplier_name}</button>},{key:'bill_date',label:ui('Bill date'),render:v=>formatDate(v.bill_date)},{key:'due_date',label:ui('Due'),sortValue:v=>v.due_date||'9999-12-31',render:v=><span className={isUnpaidSupplierBill(v)&&v.due_date&&v.due_date<data.date?'text-red-600':''}>{formatDate(v.due_date)}</span>},{key:'balance',label:ui('Unpaid'),sortValue:v=>Number(v.balance),render:v=><strong>{formatAccountingXAF(v.balance)}</strong>},{key:'total',label:ui('Total'),sortValue:v=>Number(v.total),render:v=>formatAccountingXAF(v.total)},{key:'amount_paid',label:ui('Paid'),sortValue:v=>Number(v.amount_paid),render:v=>formatAccountingXAF(v.amount_paid)},{key:'status',label:ui('Status'),render:v=><StatusBadge status={v.status}/>},{key:'actions',label:'',render:v=>p.pay&&isUnpaidSupplierBill(v)&&<Button size="sm" variant="outline" disabled={allPayments.some(p=>p.po_id===v.po_id&&['pending_approval','approved'].includes(p.status))} onClick={()=>setBill(v)}>{ui("Request payment")}</Button>}]} emptyMessage={ui(unpaidOnly?"No unpaid supplier bills match this view.":"No registered supplier bills. Receive goods or review existing receipts in the supplier history.")}/>
           </>}
           {section==='payments'&&<><h2 className="pt-3 font-semibold">{ui("Purchase payments")}</h2><p className="text-xs text-slate-500">{ui("Posted payments update cash and the bill balance. Older payment requests and cheque signatures remain available here.")}</p>
           <DataTable columns={paymentColumns} data={payments.filter(v=>textMatch(v,term,['payment_number','party_name','reference']))} emptyMessage={ui("No supplier payment requests.")}/></>}

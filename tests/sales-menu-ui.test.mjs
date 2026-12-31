@@ -32,13 +32,28 @@ test('Sales starts with action tiles and mounts only the chosen register',async(
   const r=state(),draw=()=>{r.beforeRender();return render();};
   try{
     const html=draw();await r.flush();assert.doesNotMatch(html,/Company register|Invoice workspace/);assert.equal(r.reads,0);
-    assert.deepEqual(r.buttons.map(b=>b['aria-label']),['New sale','All sales','Dégustations & exchanges','Sales orders','Invoices','Outlet reports']);
+    assert.deepEqual(r.buttons.map(b=>b['aria-label']),['New sale','All sales','Sales reports','Dégustations & exchanges','Sales orders','Invoices','Outlet reports']);
     r.buttons.find(b=>b['aria-label']==='All sales').onClick();assert.match(draw(),/Company register/);assert.equal(r.register.readOnly,false);
     r.buttons.find(b=>b["aria-label"]==='Sales menu').onClick();draw();assert.equal(r.query,'');
     r.buttons.find(b=>b['aria-label']==='Sales orders').onClick();draw();await r.flush();draw();assert.equal(r.reads,1);
     r.buttons.find(b=>b["aria-label"]==='Sales menu').onClick();draw();r.buttons.find(b=>b['aria-label']==='New sale').onClick();assert.equal(r.navigation.at(-1),'/sales/new');
     r.query='tab=invoices';assert.match(draw(),/Invoice workspace/);assert.doesNotMatch(draw(),/Company register/);
   }finally{r.cleanup();delete globalThis.__salesMenu;}
+});
+
+test('Sales reports shortcut uses the dedicated reporting grant and carries selected dates from the register',()=>{
+  for(const [principalRole,modules,allowed] of [['admin',null,true],['employee',['sales','sales_reports'],true],['employee',['sales'],false],['production_manager',null,false],['admin',['sales'],false]]){
+    const r=state('admin'),draw=()=>{r.beforeRender();return render();};
+    r.session.principalRole=principalRole;r.session.allowedModules=modules;
+    try{
+      draw();const entry=r.buttons.find(b=>b['aria-label']==='Sales reports');
+      assert.equal(Boolean(entry),allowed);
+      if(allowed){entry.onClick();assert.equal(r.navigation.at(-1),'/sales-reports');}
+      r.query='tab=all';draw();
+      assert.equal(typeof r.register.onOpenReports,allowed?'function':'undefined');
+      if(allowed){r.register.onOpenReports({from:'2026-12-01',to:'2026-12-22'});assert.equal(r.navigation.at(-1),'/sales-reports?from=2026-12-01&to=2026-12-22');}
+    }finally{r.cleanup();delete globalThis.__salesMenu;}
+  }
 });
 
 test('Field sales remains reachable by its existing admin link without returning to the landing menu',()=>{

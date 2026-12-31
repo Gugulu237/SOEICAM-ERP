@@ -1,4 +1,5 @@
-import { canonicalFlavour, canonicalSize, flavourChoice, variantFamily } from './product-variants.js';
+import {cataloguePackSize} from './product-catalogue.js';
+import { canonicalFlavour, flavourChoice, variantFamily } from './product-variants.js';
 import { ui } from './i18n.js';
 import { isAssemblyInventoryType } from './item-types.js';
 import { normalizeProductText, productPresentation } from './product-images.js';
@@ -8,11 +9,12 @@ export const MATERIAL_GROUPS = ['Packaging', 'Raw Material', 'Additives'];
 const text = value => typeof value === 'string' ? value.trim() : '';
 export function inventoryGroup(item) {
   if (isAssemblyInventoryType(item.inventory_type)) {
-    if (text(item.product_family)) return text(item.product_family);
-    const presentation = productPresentation(item);
-    const words = normalizeProductText([item.category, item.name, presentation.family].join(' '));
-    if (/\b(boire|drink|bottle|bottles)\b/.test(words)) return PRODUCT_FAMILIES[1];
-    if (/\b(brasse|stirred|cups?|tubs?)\b/.test(words)) return PRODUCT_FAMILIES[0];
+    const recorded=text(item.product_family);
+    const family=recorded?variantFamily(recorded):variantFamily(item);
+    // Keep custom catalogue families distinct, and combine standard spelling aliases.
+    if(recorded&&!/^(?:(?:yola|yogurt|yoghurt|yaourt)\s+)*(?:brasse|stirred|a boire|drinkable|drink)(?:\s+(?:yogurt|yoghurt|yaourt))?$/.test(normalizeProductText(recorded)))return recorded;
+    if(family==='boire')return PRODUCT_FAMILIES[1];
+    if(family==='brasse')return PRODUCT_FAMILIES[0];
     return 'Unassigned finished products';
   }
   if (text(item.material_group)) return text(item.material_group);
@@ -26,7 +28,7 @@ export function inventoryGroups(products, finished) {
 export function inventoryVariants(item) {
   const shown = productPresentation(item);
   const flavor=text(item.flavor) || shown.flavor || 'Flavour not assigned',size=text(item.size) || shown.size || '';
-  return isAssemblyInventoryType(item.inventory_type) ? {flavor:canonicalFlavour(flavor),size:canonicalSize(size)} : {flavor,size};
+  return isAssemblyInventoryType(item.inventory_type) ? {flavor:canonicalFlavour(flavor),size:cataloguePackSize(item,shown)} : {flavor,size};
 }
 // Short presentation labels only. Keep the original catalogue name for search,
 // editing, accessibility, printed records and items without a clear variant.

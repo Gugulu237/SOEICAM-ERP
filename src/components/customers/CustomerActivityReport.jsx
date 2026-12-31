@@ -5,6 +5,7 @@ import {usePageState} from '@/lib/navigation-context';
 import {ui,uiMessage} from '@/lib/i18n';
 import {useLocaleRender} from '@/lib/localization';
 import {Link} from '@/lib/router';
+import StatusBadge from '@/components/shared/StatusBadge';
 import {businessDate} from '@/lib/business-date';
 import {formatDate,formatQuantity,formatXAF} from '@/lib/formatters';
 import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
@@ -50,7 +51,7 @@ function Records({data,customer,kind,names}) {
         </div><p className="text-xs text-muted-foreground">{[formatDate(row.date),name,row.point!==name?row.point:''].filter(Boolean).join(' · ')}</p></div>
         {row.amount!=null&&<strong className="tabular-nums">{formatXAF(row.amount)}</strong>}
       </div>
-      {kind==='invoices'&&<p className="mt-1 text-xs">{ui('Outstanding')} · {formatXAF(row.balance)}</p>}
+      {kind==='invoices'&&<div className="mt-1 flex flex-wrap items-center gap-2 text-xs">{row.status&&<StatusBadge status={row.status}/>}<span>{ui('Outstanding')} · {formatXAF(row.balance)}</span></div>}
       {kind==='sales'&&<span className="text-xs text-muted-foreground">{ui(row.source)}</span>}
       {kind==='daily'&&<p className="mt-1 text-xs">{ui(row.previous_confirmation?'Last confirmed version':row.confirmed?'Confirmed':row.status==='reviewed'?'Price confirmation required':row.status==='submitted'?'Submitted':row.status)}</p>}
       {row.lines?.length>0&&<details className="mt-1"><summary className="cursor-pointer py-1 text-sm text-primary">{ui('Products')} ({row.lines.length})</summary>

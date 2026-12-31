@@ -33,7 +33,8 @@ test('headquarters delivery debt uses the saved billing account and exact direct
   const branchInvoiceQuery=headquartersDeliveryBalancesQuery(hq,[branch,branch,{id:'other',parent_id:'unrelated'}]);
   assert.deepEqual(branchInvoiceQuery,{
     customer_id:'hq',location_id:{$in:['east']},accounting_source:{$ne:'opening_balances'},opening_batch_id:{$in:['',null]},
-    status:{$in:['posted','partially_paid','overdue']},balance:{$gt:0},payment_type:{$ne:'cash'},
+    status:{$in:['posted','partially_paid','overdue']},balance:{$gt:0},
+    $or:[{payment_type:{$ne:'cash'}},{field_sale_id:{$nin:['',null]}},{opening_batch_id:{$nin:['',null]}}],
   });
   assert.equal(headquartersDeliveryBalancesQuery({id:'unrelated'},[branch]),null);
   assert.equal(headquartersDeliveryBalancesQuery({...hq,parent_id:'another-parent'},[branch]),null);

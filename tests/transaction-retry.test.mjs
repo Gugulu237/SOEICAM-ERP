@@ -169,8 +169,9 @@ test('real supply handler retries after a late ledger conflict, rereads the body
 test('receipt handler preserves database conflicts for retry and validation responses roll back once', async () => {
   let calls = 0;
   const client = { auth: { me: async () => ({ id: 'gm', role: 'admin' }) }, entities: { Employee: { filter: async () => [] } },
-    asServiceRole: { entities: { Payment: { filter: async () => { if (++calls === 1) throw conflict('40P01'); return { items: [{ id: 'existing', party_id:'customer-a', payment_date:'2026-10-21', reference:'test', amount:1,
+    asServiceRole: { entities: { Payment: { filter: async () => { if (++calls === 1) throw conflict('40P01'); return { items: [{ id: 'existing', status:'posted', journal_id:'journal-existing', payment_type:'customer_payment', party_id:'customer-a', payment_date:'2026-10-21', reference:'test', amount:1,
       treasury_account_id:'cash',receipt_allocations:[{invoice_id:'invoice',amount:1}] }] }; } },
+      JournalEntry: { get: async id => ({ id, status:'posted', source_document_type:'Payment', source_document_id:'existing' }) },
       TreasuryAccount: { get: async () => ({ id: 'cash', account_type: 'cash', is_active: true }) } } } };
   globalThis.__retryClient = client;
   try {
@@ -178,7 +179,11 @@ test('receipt handler preserves database conflicts for retry and validation resp
     await withPool(async (_, state) => {
       const response = await post(request({ action: 'confirm', customerId:'customer-a', amount: 1, date: '2026-10-21', reference: 'test', requestKey: 'receipt-one', treasuryAccountId:'cash', allocations:[{invoice_id:'invoice',amount:1}] }), { params: Promise.resolve({ name: 'customerReceipts' }) });
       assert.equal(response.status, 200, await response.clone().text());
-      assert.equal((await response.json()).payment.id, 'existing'); assert.equal(state.attempts, 2);
+      const result = await response.json();
+      assert.equal(result.reused, true);
+      assert.equal(result.payment.id, 'existing');
+      assert.equal(result.payment.journal_id, 'journal-existing');
+      assert.equal(state.attempts, 2);
     });
     await withPool(async (_, state) => {
       const response = await post(request({ action: 'confirm', amount: 0 }), { params: Promise.resolve({ name: 'customerReceipts' }) });

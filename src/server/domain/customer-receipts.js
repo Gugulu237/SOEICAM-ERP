@@ -4,7 +4,7 @@ import {readRecords} from './commercial-workspace.js';
 import {verifiedOpeningDocument} from './opening-payments.js';
 import { round2, getRuleAccount, getAccountByNumber, postJournal, claimField, audit, today } from './field-ops.js';
 import { isTransactionConflict } from '../transaction-errors.js';
-import {isConfirmedPendingCustomerReceipt} from '../../lib/customer-receipt-status.js';
+import {isOrderCashInvoice,isConfirmedPendingCustomerReceipt} from '../../lib/customer-receipt-status.js';
 import {guardTreasuryReferences} from '../../lib/treasury-access.js';
 
 export async function validateAllocations(svc, allocations, customerId, excludePaymentId = '', receiptDate) {
@@ -22,9 +22,13 @@ export async function validateAllocations(svc, allocations, customerId, excludeP
   const rows = allocations.map(a => {
     const invoice = invoices.find(i => i.id === a.invoice_id);
     const amount = round2(a.amount);
-    if (!invoice || invoice.customer_id !== customerId || ['draft', 'cancelled', 'credited'].includes(invoice.status)) throw new Error('Select a valid posted invoice belonging to this customer');
+    if (!invoice || invoice.customer_id !== customerId || !['posted', 'partially_paid', 'overdue'].includes(invoice.status)) throw new Error('Select a valid posted invoice belonging to this customer');
     if (!Number.isFinite(Number(a.amount)) || amount <= 0) throw new Error('Each invoice payment must be positive');
-    const reserved = round2(pending.items.reduce((sum, p) => sum + (p.receipt_allocations || []).filter(x => x.invoice_id === invoice.id).reduce((s, x) => s + x.amount, 0), 0));
+    if (!validAmount(invoice.balance) || !Number.isFinite(Number(invoice.amount_paid ?? 0)) || Number(invoice.amount_paid ?? 0) < 0 ||
+        !validAmount(invoice.total) || round2(Number(invoice.amount_paid ?? 0) + Number(invoice.balance)) !== Number(invoice.total)) {
+      throw Error('The invoice paid amount and outstanding balance must reconcile to its total before receiving payment.');
+    }
+    const reserved = round2(pending.items.reduce((sum, p) => sum + (p.receipt_allocations || []).filter(x => x.invoice_id === invoice.id).reduce((s, x) => s + Number(x.amount), 0), 0));
     if (amount > round2(invoice.balance - reserved)) throw new Error(`${invoice.invoice_number}: only ${round2(invoice.balance - reserved)} XAF remains after pending receipts`);
     return { invoice, amount };
   });
@@ -94,14 +98,15 @@ async function postReceipt(svc, payment, user, {topAdmin = false, direct = false
       const credits = [];
       for (const { invoice, amount } of rows) {
         if(invoice.opening_date&&payment.payment_date<invoice.opening_date)throw Error('An opening receivable cannot be collected before its opening date.');
-        const credit = invoice.opening_account_id ? {id:invoice.opening_account_id} : invoice.payment_type === 'cash' ? await getAccountByNumber(svc, '1050') : await getRuleAccount(svc, 'customer_receivable');
+        const credit = invoice.opening_account_id ? {id:invoice.opening_account_id} : isOrderCashInvoice(invoice) ? await getAccountByNumber(svc, '1050') : await getRuleAccount(svc, 'customer_receivable');
         const account = await svc.entities.Account.get(credit.id);
         if (!account.is_active || account.is_posting === false) throw new Error('The clearing/receivable account must be active for posting');
-        if (invoice.payment_type !== 'cash') arReduction = round2(arReduction + amount);
+        if (credit.id === debit.id) throw Error('The deposit and receivable accounts must be different before posting payment.');
+        if (!isOrderCashInvoice(invoice)) arReduction = round2(arReduction + amount);
         credits.push({ account_id: credit.id, account_number: account.account_number, account_name: account.name, debit: 0, credit: amount, party_type: 'customer', party_id: payment.party_id, description: `Receipt for ${invoice.invoice_number}` });
       }
       snapshot = {
-        invoices: rows.map(({ invoice, amount }) => ({ id: invoice.id, number: invoice.invoice_number, field_sale_id:invoice.field_sale_id || '', amount, paid_before: round2(invoice.amount_paid || 0), balance_before: round2(invoice.balance), paid: round2((invoice.amount_paid || 0) + amount), balance: round2(invoice.balance - amount), cash: invoice.payment_type === 'cash' })),
+        invoices: rows.map(({ invoice, amount }) => ({ id: invoice.id, number: invoice.invoice_number, field_sale_id:invoice.field_sale_id || '', amount, paid_before: round2(invoice.amount_paid || 0), balance_before: round2(invoice.balance), paid: round2(Number(invoice.amount_paid ?? 0) + amount), balance: round2(invoice.balance - amount), cash: isOrderCashInvoice(invoice) })),
         treasury_balance_before: round2(treasury.balance || 0),
         treasury_balance: round2(Number(treasury.balance || 0) + Number(payment.amount)),
         customer_balance_before: round2(customer.balance || 0),
@@ -117,7 +122,7 @@ async function postReceipt(svc, payment, user, {topAdmin = false, direct = false
     }
     const depositor = direct && !earlier ? user.id : payment.cashier_confirmed_by;
     const { journal } = await postJournal(svc, { entryDate: payment.payment_date, description: `Customer receipt ${payment.payment_number}: ${payment.invoice_numbers}`, sourceModule: 'payments', sourceDocumentType: 'Payment', sourceDocumentId: payment.id, userId: user.id, lines: snapshot.lines });
-    if (earlier && (journal.status !== 'posted' || journal.reversed_by_journal || (payment.journal_id && payment.journal_id !== journal.id))) {
+    if (journal.status !== 'posted' || journal.reversed_by_journal || (payment.journal_id && payment.journal_id !== journal.id)) {
       throw Error('The recorded customer payment journal needs reconciliation before posting.');
     }
     await svc.entities.Payment.update(payment.id, { journal_id: journal.id });
@@ -127,8 +132,8 @@ async function postReceipt(svc, payment, user, {topAdmin = false, direct = false
       const alreadyApplied = round2(currentInvoice.amount_paid) === inv.paid && round2(currentInvoice.balance) === inv.balance;
       if ((!unchanged && !alreadyApplied) || ['cancelled', 'credited'].includes(currentInvoice.status)) throw new Error(`${inv.number} changed during posting; reconcile the linked journal before proceeding`);
       const existing = await svc.entities.PaymentAllocation.filter({ payment_id: payment.id, document_id: inv.id }, { limit: 2 });
-      if (earlier && (existing.items.length > 1 || existing.items.some(row => row.document_type !== 'invoice' ||
-          row.party_id !== payment.party_id || Number(row.amount) !== Number(inv.amount)))) {
+      if (existing.items.length > 1 || existing.items.some(row => row.document_type !== 'invoice' ||
+          row.party_id !== payment.party_id || Number(row.amount) !== Number(inv.amount))) {
         throw Error('The recorded invoice allocation needs reconciliation before posting.');
       }
       if (!existing.items.length) await svc.entities.PaymentAllocation.create({ payment_id: payment.id, payment_number: payment.payment_number, document_type: 'invoice', document_id: inv.id, document_number: inv.number, party_type: 'customer', party_id: payment.party_id, party_name: payment.party_name, amount: inv.amount, allocation_date: payment.payment_date });
@@ -140,9 +145,9 @@ async function postReceipt(svc, payment, user, {topAdmin = false, direct = false
       }
     }
     const tx = await svc.entities.TreasuryTransaction.filter({ source: 'customer_receipt', source_document_id: payment.id }, { limit: 2 });
-    if (earlier && (tx.items.length > 1 || tx.items.some(row => row.transaction_type !== 'receipt' ||
+    if (tx.items.length > 1 || tx.items.some(row => row.transaction_type !== 'receipt' ||
         row.treasury_account_id !== payment.treasury_account_id || row.journal_id !== journal.id ||
-        row.transaction_date !== payment.payment_date || Number(row.amount) !== Number(payment.amount)))) {
+        row.transaction_date !== payment.payment_date || Number(row.amount) !== Number(payment.amount))) {
       throw Error('The recorded treasury receipt needs reconciliation before posting.');
     }
     if (!tx.items.length) await svc.entities.TreasuryTransaction.create({ transaction_number: `RCP-${payment.id.slice(-10)}`, treasury_account_id: payment.treasury_account_id, treasury_account_name: payment.treasury_account_name, transaction_type: 'receipt', amount: payment.amount, transaction_date: payment.payment_date, source: 'customer_receipt', source_document_id: payment.id, source_document_number: payment.payment_number, description: `Customer receipt ${payment.invoice_numbers}`, reference: payment.cashier_receipt_reference || payment.reference || payment.payment_number, journal_id: journal.id, created_by: depositor });
@@ -190,7 +195,6 @@ export function receiptView(payment) {
 
 const fingerprint = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const validAmount = value => ['string','number'].includes(typeof value) && Number.isFinite(Number(value)) && Number(value) > 0 && round2(value) === Number(value);
-const isOrderCashInvoice = invoice => invoice.payment_type === 'cash' && !invoice.field_sale_id && !invoice.opening_batch_id;
 
 const cashJournalMismatch = () => Error('Reconcile the original cash invoice journal before receiving this deposit.');
 const cashCorrectionType = 'CashSaleCustomerCorrection';
@@ -286,14 +290,18 @@ export async function recordDirectCustomerReceipt(svc, user, body, {customer: sc
         Number(prior.amount) === amount && (!depositTo || prior.treasury_account_id === depositTo) &&
         fingerprint((prior.receipt_allocations || []).map(a => ({invoice_id:a.invoice_id,amount:Number(a.amount)})).sort((a,b)=>a.invoice_id.localeCompare(b.invoice_id))) === fingerprint(allocations);
     if (!matches) throw Error('This save reference already belongs to different payment details.');
+    const journal = prior.status === 'posted' && prior.journal_id ? await stores.JournalEntry.get(prior.journal_id) : null;
+    if (journal?.status !== 'posted' || journal.reversed_by_journal || journal.source_document_type !== 'Payment' || journal.source_document_id !== prior.id) {
+      throw Error('This receipt already exists and needs posting review.');
+    }
     return {payment:receiptView(prior),reused:true};
   }
 
   const customer = scopedCustomer || await stores.Customer.get(customerId);
   if (!customer || customer.customer_removed_at || customer.is_active === false) throw Error('Select an active customer.');
   const rows = await validateAllocations(svc, allocations, customerId, '', date);
-  if (collectionEvidence && rows[0].invoice.payment_type !== 'cash') throw Error('Select an earlier cash sale for collection evidence.');
-  if (staffCollection && rows.some(({invoice}) => invoice.payment_type === 'cash')) throw Error('This earlier cash sale already has a settlement workflow. Open its receipt from Treasury.');
+  if (collectionEvidence && !isOrderCashInvoice(rows[0].invoice)) throw Error('Select an earlier cash sale for collection evidence.');
+  if (staffCollection && rows.some(({invoice}) => isOrderCashInvoice(invoice))) throw Error('This earlier cash sale already has a settlement workflow. Open its receipt from Treasury.');
   if (rows.some(({invoice}) => date < (invoice.opening_date || invoice.invoice_date || ''))) throw Error('Payment cannot precede its invoice date.');
   if (round2(rows.reduce((sum,row) => sum + row.amount,0)) !== amount) throw Error('Allocate the entire received amount to invoices.');
   const paymentNumber = suppliedReference

@@ -32,7 +32,7 @@ import { Plus } from "lucide-react";
 
 // 360° view of one business partner: its group (sub-partners), locations,
 // deliveries and spoilage per branch.
-export default function PartnerDetail({ partner, onChanged, subPartners = [], parentPartner = null, locationsByCustomer = {}, onSelect, onEditGps, onSale, onReceive, canReportSpoilage=false, paymentSummary }) {
+export default function PartnerDetail({ partner, receiptRevision=0, onChanged, subPartners = [], parentPartner = null, locationsByCustomer = {}, onSelect, onEditGps, onSale, onReceive, canReportSpoilage=false, paymentSummary }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const navigate = useNavigate();
@@ -86,7 +86,7 @@ export default function PartnerDetail({ partner, onChanged, subPartners = [], pa
     ]).then(([summary,recent])=>{if(active)setMobileSales({period,loading:false,invoices:recent.items,total:summary.rows.reduce((sum,row)=>sum+Number(row.sum_total||0),0),error:''});})
       .catch(error=>{if(active)setMobileSales({period,loading:false,invoices:[],total:null,error:error.message});});
     return()=>{active=false;};
-  },[phone,partner.id,partner.parent_id,headquartersId,branchIds,salesReload,period]);
+  },[phone,partner.id,partner.parent_id,headquartersId,branchIds,salesReload,receiptRevision,period]);
   const Tools=phone?'details':'div';
   const current=activity?.period===period?activity:null,spoilage=current?.spoilage||[];
   const deliveredCount=current?.orders.reduce((sum,row)=>sum+Number(row.count||0),0);
@@ -172,7 +172,7 @@ export default function PartnerDetail({ partner, onChanged, subPartners = [], pa
         </TabsContent>
 
         <TabsContent value="sales" className="mt-4">
-          <PartnerSalesPanel partner={partner} subPartners={subPartners} headquartersId={headquartersId} />
+          <PartnerSalesPanel partner={partner} subPartners={subPartners} headquartersId={headquartersId} receiptRevision={receiptRevision} />
         </TabsContent>
         {paymentSummary&&<TabsContent value="payments" className="mt-4 space-y-4">{paymentSummary}</TabsContent>}
       </Tabs>

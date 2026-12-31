@@ -5,8 +5,8 @@ import {createRequire} from 'node:module';
 import {hookRuntime} from './helpers/commercial-ui.mjs';
 import {buildProductSalesReport} from '../src/lib/product-sales-report.js';
 const require=createRequire(import.meta.url);
-const result=await build({stdin:{contents:"import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Register from './src/components/sales/CompanySalesRegister.jsx';export const render=()=>renderToStaticMarkup(React.createElement(Register,{initialReport:globalThis.__salesReport.initialReport,initialPeriod:globalThis.__salesReport.initialPeriod,reportPage:globalThis.__salesReport.reportPage,readOnly:globalThis.__salesReport.reportPage}));",resolveDir:process.cwd(),loader:'jsx'},bundle:true,format:'cjs',platform:'node',write:false,plugins:[{name:'company-sales-report-flow',setup(b){
- b.onResolve({filter:/^react$/},a=>/(CompanySalesRegister|MobileSalesRegister|SalesReportExplorer|AccountingPeriodPicker)\.jsx$/.test(a.importer)?{path:a.importer,namespace:'hooks'}:undefined);
+const result=await build({stdin:{contents:"import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Register from './src/components/sales/CompanySalesRegister.jsx';export const render=()=>renderToStaticMarkup(React.createElement(Register,{onOpenReports:period=>globalThis.__salesReport.reportPeriod=period,initialReport:globalThis.__salesReport.initialReport,initialPeriod:globalThis.__salesReport.initialPeriod,reportPage:globalThis.__salesReport.reportPage,readOnly:globalThis.__salesReport.reportPage}));",resolveDir:process.cwd(),loader:'jsx'},bundle:true,format:'cjs',platform:'node',write:false,plugins:[{name:'company-sales-report-flow',setup(b){
+ b.onResolve({filter:/^react$/},a=>/(CompanySalesRegister|MobileSalesRegister|SalesReportExplorer|SalesPeriodSummary|AccountingPeriodPicker)\.jsx$/.test(a.importer)?{path:a.importer,namespace:'hooks'}:undefined);
  b.onLoad({filter:/.*/,namespace:'hooks'},a=>({resolveDir:process.cwd(),contents:`import React from ${JSON.stringify(require.resolve('react'))};const key=${JSON.stringify(a.path)};export default {...React,createElement:(tag,props,...children)=>{globalThis.__salesReport.capture(tag,props,children);return React.createElement(tag,props,...children);}};export const useId=()=>key,useState=v=>globalThis.__salesReport.state(key,v),useEffect=(fn,d)=>globalThis.__salesReport.effect(key,fn,d),useMemo=fn=>fn();`}));
  const mocks={
   '@/hooks/usePhoneLayout':'export const usePhoneLayout=()=>!!globalThis.__salesReport.phone;',
@@ -37,15 +37,51 @@ test('the customer management report shortcut opens grouped posted sales on mobi
   f.r.initialReport='customers';
   try{
    await f.ready();
-   const selector=f.r.controls.find(control=>control['aria-label']==='Sales report');
-   assert.equal(selector.value,'customers');
+   assert.equal(f.r.buttons.find(button=>button.label==='By customer')['aria-pressed'],true);
    assert.equal(f.r.tables.get('company-sales-group-customers').data.length,2);
   }finally{f.close();}
  }
 });
 
+test('selected period headline figures precede report navigation and all-date balances on both layouts',async()=>{
+ for(const phone of [true,false]){
+  const f=setup(phone);
+  f.r.reportPage=true;
+  try{
+   const html=await f.ready();
+   const headline=html.match(/<section aria-label="Sales summary"[\s\S]*?<\/section>/)?.[0];
+   assert.ok(headline);
+   assert.match(headline,/datetime="2026-10-01"/i);
+   assert.match(headline,/datetime="2026-10-18"/i);
+   for(const value of ['350 FCFA','380 FCFA','260 FCFA','120 FCFA'])assert.ok(headline.includes(value),value);
+   assert.doesNotMatch(headline,/600 FCFA/);
+   assert.ok(html.indexOf(headline)<html.indexOf('aria-label="Sales report"'));
+   assert.match(html,/Current unpaid balances · all dates/);
+   assert.ok(!f.r.tables.has('legacy'),'pending list stays unmounted until opened');
+   f.r.buttons.find(b=>b['aria-label']==='View details: Revenue excluding tax').onClick();
+   assert.match(f.draw(),/350 FCFA/);
+   f.r.buttons.find(b=>b['aria-label']==='Back to report').onClick();
+   f.draw();
+   f.r.buttons.find(b=>b.label==='By customer').onClick();f.draw();
+   assert.ok(f.r.tables.has('company-sales-group-customers'));
+   assert.equal(f.r.calls.length,1,'swapping to customer grouping reuses the verified report');
+  }finally{f.close();}
+ }
+});
+test('Sales opens its report in one click using the active register period on either layout',async()=>{
+ for(const phone of [true,false]){
+  const f=setup(phone);
+  try{
+   const html=await f.ready();
+   assert.ok(html.indexOf('Sales reports')<html.indexOf('Sales tools')||!html.includes('Sales tools'));
+   f.r.buttons.find(b=>b.label==='Sales reports').onClick();
+   assert.deepEqual(f.r.reportPeriod,f.r.period);
+  }finally{f.close();}
+ }
+});
+
 test('existing customer/day/salesperson report totals open matching transactions and export the same journals and amount',async()=>{
- const f=setup();try{await f.ready();assert.equal(f.r.calls[0].includeReport,true);assert.equal(f.r.calls[0].includeProducts,undefined);let select=f.r.controls.find(control=>control['aria-label']==='Sales report');select.onChange({target:{value:'customers'}});f.draw();const table=f.r.tables.get('company-sales-group-customers');assert.equal(table.data.length,2);table.onRowClick(table.data.find(group=>group.id==='a'));let html=f.draw();assert.match(html,/330 FCFA/);assert.match(html,/accounting\/journals\/j1/);assert.match(html,/accounting\/journals\/j2/);assert.doesNotMatch(html,/accounting\/journals\/j3/);const exported=f.r.exports.at(-1).getReport();assert.equal(exported.sections[1].rows[0][1],330);assert.ok(exported.sections[0].rows.flat().includes('JV-1'));assert.equal(exported.sections[0].rows.flat().includes('JV-3'),false);f.r.buttons.find(button=>button['aria-label']==='Back to report').onClick();f.draw();select=f.r.controls.find(control=>control['aria-label']==='Sales report');select.onChange({target:{value:'daily'}});f.draw();const daily=f.r.tables.get('company-sales-group-daily');daily.onRowClick(daily.data.find(group=>group.id==='2026-10-02'));assert.match(f.draw(),/50 FCFA/);
+ const f=setup();try{await f.ready();assert.equal(f.r.calls[0].includeReport,true);assert.equal(f.r.calls[0].includeProducts,undefined);f.r.buttons.find(button=>button.label==='By customer').onClick();f.draw();const table=f.r.tables.get('company-sales-group-customers');assert.equal(table.data.length,2);table.onRowClick(table.data.find(group=>group.id==='a'));let html=f.draw();assert.match(html,/330 FCFA/);assert.match(html,/accounting\/journals\/j1/);assert.match(html,/accounting\/journals\/j2/);assert.doesNotMatch(html,/accounting\/journals\/j3/);const exported=f.r.exports.at(-1).getReport();assert.equal(exported.sections[1].rows[0][1],330);assert.ok(exported.sections[0].rows.flat().includes('JV-1'));assert.equal(exported.sections[0].rows.flat().includes('JV-3'),false);f.r.buttons.find(button=>button['aria-label']==='Back to report').onClick();f.draw();f.r.buttons.find(button=>button.label==='By day').onClick();f.draw();const daily=f.r.tables.get('company-sales-group-daily');daily.onRowClick(daily.data.find(group=>group.id==='2026-10-02'));assert.match(f.draw(),/50 FCFA/);
  }finally{f.close();}
 });
 test('summary cash/current-balance totals drill their actual bases without adding product line joins',async()=>{

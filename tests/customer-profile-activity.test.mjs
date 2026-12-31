@@ -7,7 +7,7 @@ const day='2025-02-10', period={from:day,to:day};
 function setup(role='admin') {
   const makeBranch=(id,name)=>({id,parent_id:'hq',business_name:name,address:name+' address',is_active:true});
   const inv=(id,customer_id,location_id,total,balance)=>({id,customer_id,location_id,total,balance,payment_type:'credit',status:'posted',invoice_date:day,journal_id:'j'+id});
-  const invoices=[inv('shared','hq','east',400,150),inv('direct','west','',250,0),{...inv('other-day','west','',900,900),invoice_date:'2025-02-09'}];
+  const invoices=[inv('shared','hq','east',400,150),{...inv('direct','west','',250,0),status:'paid'},{...inv('other-day','west','',900,900),invoice_date:'2025-02-09'}];
   const order=(id,customer_id,location_id)=>({id,customer_id,location_id,status:'partially_delivered',delivery_date:day,order_number:id});
   const report=(id,c,p,status,amount)=>({id,customer_id:c,location_id:p,report_type:'daily_sales',visit_date:day,status,sales_total:amount,...(status==='reviewed'&&{reviewed_at:day+'T20:00:00Z',reviewed_by:'reviewer'}),
     lines:[{product_name:'Yogurt',sold_quantity:1,observed_price:amount,sales_value:amount,quantity:3,unit:'cups'}],
@@ -43,6 +43,7 @@ test('one reporting period reconciles branch and group sales, posted balances, a
   const group=await customerProfileActivity(client,'hq',period);
   assert.deepEqual(group.totals,{confirmed_retail:1900,deliveries:3,sales:650,outstanding:150});
   assert.equal(group.finance.sales.length,2);
+  assert.deepEqual(group.finance.invoices.map(i=>[i.id,i.status,i.balance]).sort(),[['direct','paid',0],['shared','posted',150]]);
   assert.equal(group.finance.invoices.reduce((n,r)=>n+r.balance,0),group.totals.outstanding);
   assert.deepEqual(group.deliveries.flatMap(d=>d.lines.map(l=>l.quantity)).sort(),[2,3,4]);
   assert.deepEqual(group.delivered_products,[{id:'y',name:'Yogurt',unit:'cups',quantity:9}]);

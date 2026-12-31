@@ -1,6 +1,8 @@
 import { usePhoneLayout } from '@/hooks/usePhoneLayout';
 import MobileStockList, { MobileStockDetails, OnHandAmount } from './MobileStockList';
-import {compareProductSizes,sortProductRows} from '@/lib/product-sorting';
+import {compareProductSizes} from '@/lib/product-sorting';
+import {inventoryBrowseSections,inventoryPageSections} from '@/lib/inventory-browse';
+import StockBrowseSections from './StockBrowseSections';
 import ProductSortSelect from '@/components/shared/ProductSortSelect';
 import React, { useMemo, useRef, useState } from 'react';
 import { SlidersHorizontal, Search, Pencil } from 'lucide-react';
@@ -26,7 +28,8 @@ const normalize = value => normalizeProductText(value).trim().replace(/\s+/g,' '
 export default function GroupedItems({ products, filter, quantities, balances, onEdit, renderDetails, renderActions, table = false }) {
   const phone=usePhoneLayout();
   const [search,setSearch] = usePageState('inventory:'+filter+':search',''), [group,setGroup] = usePageState('inventory:'+filter+':group',''), [flavor,setFlavor] = usePageState('inventory:'+filter+':flavor',''), [size,setSize] = usePageState('inventory:'+filter+':size',''), [attributes,setAttributes] = usePageState('inventory:'+filter+':attributes',{}), [page,setPage] = usePageState('inventory:'+filter+':page',1);
-  const [sort,setSort]=usePageState('inventory:'+filter+':sort','name');
+  const allowGrouping=filter==='finished'||filter==='all';
+  const [sort,setSort]=usePageState('inventory:'+filter+':sort',allowGrouping?'family-size':'name');
   const [showFilters,setShowFilters]=useState(false),[expanded,setExpanded]=useState(null);
   const anchor=useRef(null);
   const finished = filter === 'finished',packaging = filter === 'packaging';
@@ -40,10 +43,10 @@ export default function GroupedItems({ products, filter, quantities, balances, o
     return rows.filter(r => (!group || r.group===group) && (!flavor || r.variant.flavor===flavor) && (!size || r.variant.size===size) && terms.every(term=>r.search.includes(term)) && matchesAttributes(r.item,attributes));
   }, [rows,group,flavor,size,search,attributes]);
   const locale=getLocale();
-  const ordered = useMemo(()=>sortProductRows(filtered,sort,row=>({...row.item,size:row.variant.size,flavor:row.variant.flavor==='Flavour not assigned'?'':row.variant.flavor})),[filtered,sort,locale]);
-  const pages=Math.max(1,Math.ceil(ordered.length/25)),currentPage=Math.min(page,pages),offset=(currentPage-1)*25;
-  const visible=ordered.slice(offset,offset+25);
-  const selected=visible.find(row=>row.item.id===expanded)?.item;
+  const sections=useMemo(()=>inventoryBrowseSections(filtered,sort,row=>({...row.item,size:row.variant.size,flavor:row.variant.flavor==='Flavour not assigned'?'':row.variant.flavor})),[filtered,sort,locale]);
+  const pages=Math.max(1,Math.ceil(filtered.length/25)),currentPage=Math.min(page,pages),offset=(currentPage-1)*25;
+  const visible=inventoryPageSections(sections,offset,25);
+  const selected=expanded&&visible.flatMap(section=>section.rows).find(row=>row.item.id===expanded)?.item;
   const actions=selected?renderActions?.(selected):null;
   const update = (setter,value) => {setter(value);setPage(1);setExpanded(null);};
   const hasFilters=!!(search || group || flavor || size || Object.keys(attributes).length);
@@ -53,7 +56,7 @@ export default function GroupedItems({ products, filter, quantities, balances, o
     {phone&&finished&&groups.length>1&&<nav aria-label={ui('Product types')} className="flex gap-2 overflow-x-auto pb-1">{['',...groups].map(value=><button key={value} type="button" aria-pressed={group===value} onClick={()=>{update(setGroup,value);setFlavor('');setSize('');}} className={'min-h-11 shrink-0 rounded-lg border px-3 text-xs font-semibold '+(group===value?'border-primary bg-primary text-white':'bg-white')}>{value||ui('All types')}</button>)}</nav>}
     <div className={phone?"space-y-3":"space-y-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4"}>
       <div className="flex min-w-0 items-center gap-2"><div className="relative min-w-0 flex-1"><Search size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-3.5 text-slate-400"/><Input aria-label={ui('Search items')} placeholder={ui('Search items')} value={search} onChange={e=>update(setSearch,e.target.value)} className="h-11 min-w-0 bg-white pl-9 text-base sm:bg-slate-50 sm:text-sm"/></div><Button variant="outline" className="h-11 shrink-0 gap-2 xl:hidden" aria-label={ui('Filters')} aria-expanded={showFilters} aria-controls={'item-filters-'+filter} onClick={()=>setShowFilters(value=>!value)}><SlidersHorizontal size={16}/><span className="hidden min-[390px]:inline">{ui('Filters')}</span>{activeFilters>0&&<span className="rounded-full bg-green-100 px-1.5 text-green-900">{activeFilters}</span>}</Button>{hasFilters&&!phone&&<Button type="button" variant="ghost" className="h-11 shrink-0 px-2 text-xs" onClick={clear}>{ui('Clear filters')}</Button>}</div>
-      {(!phone||showFilters)&&<ProductSortSelect value={sort} onChange={value=>update(setSort,value)} className="sm:max-w-xs"/>}
+      {(!phone||showFilters)&&<ProductSortSelect allowGrouping={allowGrouping} value={sort} onChange={value=>update(setSort,value)} className="sm:max-w-xs"/>}
       {phone&&showFilters&&hasFilters&&<Button type="button" variant="ghost" className="min-h-11 px-0 text-xs" onClick={clear}>{ui('Clear filters')}</Button>}
       <div id={'item-filters-'+filter} className={(showFilters?'grid':'hidden')+' grid-cols-2 gap-2 xl:flex xl:flex-wrap [&>select]:h-11 [&>select]:min-w-0 [&>select]:w-full xl:[&>select]:w-auto'}>
         {filter!=='all' && <select aria-label={ui(packaging?'Packaging type':'Item group')} value={group} onChange={e=>{update(setGroup,e.target.value);setFlavor('');setSize('');}} className="h-10 max-w-full rounded-md border bg-white px-3 text-sm"><option value="">{ui(packaging?'All packaging types':'All groups')}</option>{groups.map(value=><option key={value}>{value}</option>)}</select>}
@@ -62,10 +65,10 @@ export default function GroupedItems({ products, filter, quantities, balances, o
       <div className={showFilters?'':'hidden xl:block'}><ItemAttributeFilters facets={facets} selected={attributes} onChange={value=>update(setAttributes,value)}/></div>
     </div>
     {!filtered.length && <div className="rounded-xl border border-dashed bg-white p-8 text-center text-sm text-slate-500">{ui('No items match these filters.')}{hasFilters && <Button type="button" variant="link" onClick={clear}>{ui('Clear filters')}</Button>}</div>}
-    {!!visible.length&&(phone?<MobileStockList rows={visible} quantities={quantities} expanded={expanded} onOpen={(item,element)=>{anchor.current=element;setExpanded(item.id);}}/>:<div className={table?'divide-y rounded-xl border bg-white':'grid grid-cols-2 items-stretch gap-3 md:grid-cols-3 xl:grid-cols-4'}>
-      {visible.map(({item,variant},index)=><article data-stock-card key={item.id} className={table?'min-w-0':'min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white'}>
+    <StockBrowseSections sections={visible}>{section=>phone?<MobileStockList rows={section.rows} groupRows={!allowGrouping || sort==='family-size'&&section.size===null} showSizes={section.size===null} quantities={quantities} expanded={expanded} onOpen={(item,element)=>{anchor.current=element;setExpanded(item.id);}}/>:<div className={table?'divide-y rounded-xl border bg-white':'grid grid-cols-2 items-stretch gap-3 md:grid-cols-3 xl:grid-cols-4'}>
+      {section.rows.map(({item,variant},index)=><article data-stock-card key={item.id} className={table?'min-w-0':'min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white'}>
         <button type="button" aria-label={ui('Item details for {0}',item.name)} aria-haspopup="dialog" aria-expanded={expanded===item.id} onClick={event=>{anchor.current=event?.currentTarget;setExpanded(item.id);}} title={item.name} className={'flex w-full min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary '+(table?'items-center gap-3 p-3':'h-full flex-col')}>
-          {table?<ProductThumb product={item} name={item.name} size={48}/>:<ProductPhoto product={item} name={item.name} priority={index<2} className="h-28 w-full bg-slate-50 sm:h-36" imageClassName="p-3" sizes="(min-width: 1280px) 22vw, (min-width: 768px) 30vw, 45vw"/>}
+          {table?<ProductThumb product={item} name={item.name} size={48}/>:<ProductPhoto product={item} name={item.name} priority={section.offset+index<2} className="h-28 w-full bg-slate-50 sm:h-36" imageClassName="p-3" sizes="(min-width: 1280px) 22vw, (min-width: 768px) 30vw, 45vw"/>}
           <span className={table?'min-w-0 flex-1':'flex w-full min-w-0 flex-1 flex-col gap-3 p-3'}>
             <span className="block min-w-0">
               <span className="line-clamp-2 min-h-10 break-words text-sm font-semibold leading-5 text-slate-900 sm:text-base">{inventoryDisplayName(item,{includeSize:false})}</span>
@@ -77,7 +80,7 @@ export default function GroupedItems({ products, filter, quantities, balances, o
           </span>
         </button>
       </article>)}
-    </div>)}
+    </div>}</StockBrowseSections>
     {selected&&<ProductQuickView title={selected.name} focusRef={anchor} onClose={()=>setExpanded(null)}>
       <dl className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-3 text-xs">
         {selected.inventory_type!=='service'&&<><dt className="text-slate-500">{ui('On hand')}</dt><dd className="text-right font-semibold"><OnHandAmount item={selected} quantities={quantities} phone={phone}/></dd></>}
@@ -93,6 +96,6 @@ export default function GroupedItems({ products, filter, quantities, balances, o
         {onEdit&&<Button type="button" variant="outline" className="h-auto min-w-0 gap-1 whitespace-normal px-2 py-2 text-xs" aria-label={ui('Edit item details for {0}',selected.name)} onClick={()=>onEdit(selected)}><Pencil size={14} className="shrink-0"/>{ui('Edit item details')}</Button>}
       </div>}
     </ProductQuickView>}
-    <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500"><span aria-live="polite">{ui('Showing {0}–{1} of {2} items',ordered.length?offset+1:0,offset+visible.length,ordered.length)}</span><nav aria-label={ui('Inventory pages')} className="flex items-center gap-2"><Button variant="outline" size="sm" aria-label={ui('Previous item page')} disabled={currentPage===1} onClick={()=>{setPage(currentPage-1);setExpanded(null);}}>{ui('Previous')}</Button><span>{ui('Page {0} of {1}',currentPage,pages)}</span><Button variant="outline" size="sm" aria-label={ui('Next item page')} disabled={currentPage===pages} onClick={()=>{setPage(currentPage+1);setExpanded(null);}}>{ui('Next')}</Button></nav></div>
+    <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500"><span aria-live="polite">{ui('Showing {0}–{1} of {2} items',filtered.length?offset+1:0,Math.min(offset+25,filtered.length),filtered.length)}</span><nav aria-label={ui('Inventory pages')} className="flex items-center gap-2"><Button variant="outline" size="sm" aria-label={ui('Previous item page')} disabled={currentPage===1} onClick={()=>{setPage(currentPage-1);setExpanded(null);}}>{ui('Previous')}</Button><span>{ui('Page {0} of {1}',currentPage,pages)}</span><Button variant="outline" size="sm" aria-label={ui('Next item page')} disabled={currentPage===pages} onClick={()=>{setPage(currentPage+1);setExpanded(null);}}>{ui('Next')}</Button></nav></div>
   </div>;
 }

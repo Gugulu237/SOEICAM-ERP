@@ -129,6 +129,7 @@ export function CustomerDirectory({selectedId,back}) {
     setGpsTarget(null);setNotice(ui('GPS location saved.'));
   };
   const [receiptCustomer, setReceiptCustomer] = useState(null);
+  const [receiptRevision,setReceiptRevision] = useState(0);
   const paymentStatus = useCustomerPaymentStatus(customers, isAdmin);
 
   const load = useCallback(async () => {
@@ -144,6 +145,12 @@ export function CustomerDirectory({selectedId,back}) {
     }catch(e){setError(e.message || sourceMessage("Customer records could not load."));}finally{setLoading(false);}
   }, []);
 
+  function receiptPosted(){
+    setReceiptCustomer(null);
+    setNotice(ui('Payment posted directly to treasury'));
+    setReceiptRevision(n=>n+1);
+    load();
+  }
   useEffect(() => { load(); }, [load]);
   useEffect(()=>{setSelected(selectedId ? customers.find(c=>c.id===selectedId) || null : null);},[selectedId,customers]);
 
@@ -213,6 +220,7 @@ export function CustomerDirectory({selectedId,back}) {
               <PartnerDetail
                 key={selected.id}
                 partner={selected}
+                receiptRevision={receiptRevision}
                 onSale={(isAdmin||isCommercial)?startCustomerSale:undefined}
                 onReceive={canCollect?()=>setReceiptCustomer(selected):undefined}
                 canReportSpoilage={canReport}
@@ -227,7 +235,7 @@ export function CustomerDirectory({selectedId,back}) {
               </>
             ) : null}
         </div>}
-      {canCollect&&receiptCustomer&&(role==='cashier'?<CustomerReceivePayment key={receiptCustomer.id} customer={receiptCustomer} onClose={()=>setReceiptCustomer(null)} onDone={()=>{setReceiptCustomer(null);paymentStatus.refetch();load();}}/>:<CustomerCollectionDialog key={receiptCustomer.id} customer={receiptCustomer} onClose={()=>setReceiptCustomer(null)} onDone={()=>{setReceiptCustomer(null);setNotice(ui('Payment posted directly to treasury'));paymentStatus.refetch();load();}}/>)}
+      {canCollect&&receiptCustomer&&(role==='cashier'?<CustomerReceivePayment key={receiptCustomer.id} customer={receiptCustomer} onClose={()=>setReceiptCustomer(null)} onDone={receiptPosted}/>:<CustomerCollectionDialog key={receiptCustomer.id} customer={receiptCustomer} onClose={()=>setReceiptCustomer(null)} onDone={receiptPosted}/>)}
     </div>
   );
 }

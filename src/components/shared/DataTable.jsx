@@ -123,7 +123,7 @@ function MobileRecord({row,index,primary,columns,cell,onRowClick}) {
   const valueColumn=secondary.find(col=>['total','amount','balance','net_amount','total_amount','quantity','quantity_on_hand'].includes(col.key));
   const statusColumn=secondary.find(col=>['status','payment_status','is_active'].includes(col.key));
   const actions=secondary.filter(col=>!col.label || ['actions','selected','select'].includes(col.key));
-  const identifierColumn=secondary.find(col=>['document_number','invoice_number','order_number','request_number','entry_number','journal_number','payment_number','reference','reference_number'].includes(col.key));
+  const identifierColumn=secondary.find(col=>['document_number','invoice_number','bill_number','order_number','request_number','entry_number','journal_number','payment_number','reference','reference_number'].includes(col.key));
   const dateColumn=secondary.find(col=>['date','transaction_date','invoice_date','order_date','due_date','request_date','payment_date','entry_date'].includes(col.key));
   const summaryColumns=[identifierColumn,dateColumn,valueColumn,statusColumn].filter(col=>col&&!actions.includes(col));
   const details=secondary.filter(col=>!summaryColumns.includes(col)&&!actions.includes(col));

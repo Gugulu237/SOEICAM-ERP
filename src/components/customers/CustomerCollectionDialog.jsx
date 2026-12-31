@@ -29,11 +29,11 @@ export default function CustomerCollectionDialog({customer,invoiceId,onClose,onD
     {loadError?<p role="alert" className="text-sm text-red-700">{uiMessage(loadError)} <button type="button" className="underline" onClick={()=>setReload(n=>n+1)}>{ui('Retry')}</button></p>:!data?<p role="status">{ui('Loading customer payments...')}</p>:<>
       <div className="rounded-xl bg-emerald-50 p-3 text-sm"><p>{ui('Collected by')}: <strong>{data.collector.name}</strong></p>{data.cash_to_deposit>0&&<p className="mt-2 text-xs">{ui('Earlier collections awaiting deposit: {0}',formatXAF(data.cash_to_deposit))}</p>}</div>
       <fieldset disabled={busy} className="space-y-3">
-        <Input aria-label={ui('Search invoices')} placeholder={ui('Search invoices')} value={search} onChange={e=>setSearch(e.target.value)}/>
+        {invoiceId ? <div className="rounded-lg border p-3 text-sm">{invoices.length ? <><strong>{invoices[0].invoice_number}</strong><p>{ui('Available to receive')} · {formatXAF(maximum)}</p></> : <p role="status">{ui('No unpaid amount is available on this invoice.')}</p>}</div> : <><Input aria-label={ui('Search invoices')} placeholder={ui('Search invoices')} value={search} onChange={e=>setSearch(e.target.value)}/>
         <div className="max-h-48 overflow-y-auto rounded-lg border">
           {data.invoices.filter(i=>i.invoice_number?.toLowerCase().includes(search.toLowerCase())).map(i=><label key={i.id} className="flex min-h-12 items-center gap-3 border-b px-3 py-2 text-sm last:border-0"><input type="checkbox" checked={selected.includes(i.id)} disabled={!selected.includes(i.id)&&selected.length>=50} onChange={()=>choose(i)}/><span className="min-w-0 flex-1 break-words">{i.invoice_number}</span><strong>{formatXAF(i.available_amount)}</strong></label>)}
           {!data.invoices.length&&<p className="p-4 text-sm text-slate-500">{ui('No unpaid credit invoices available. Payments already being processed are excluded.')}</p>}
-        </div>
+        </div></>}
         <label className="block text-sm">{ui('Amount received (XAF)')}<Input aria-label={ui('Amount received (XAF)')} inputMode="decimal" type="number" min="0.01" max={maximum} step="0.01" value={amount} onChange={e=>setAmount(e.target.value)}/></label>
         <CashSaleDepositSelect accounts={data.cashAccounts||[]} value={treasuryAccountId} onChange={setTreasuryAccountId} label="Receive into account"/>
         <label className="block text-sm">{ui('Customer receipt reference')}<Input aria-label={ui('Customer receipt reference')} maxLength={150} value={reference} onChange={e=>setReference(e.target.value)}/></label>

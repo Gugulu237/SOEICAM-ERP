@@ -69,10 +69,10 @@ test('quick view keeps item actions together and closes when the catalogue page 
  }finally{r.cleanup();delete globalThis.__catalogueUI;}
 });
 
-test('photo catalogue keeps compact images and stock while hiding card metadata and retaining its compact table alternative',async()=>{
+test('photo and table catalogues display the same family/size sections and quantities',async()=>{
   const r=runtime(),render=await renderer(),props={products,filter:'finished',quantities:new Map([['a',24]]),onEdit(){},renderPrice:()=>{throw Error('Listing prices must not be rendered');},renderDetails:()=>null};
-  try{r.beforeRender();let html=render('Groups',props);assert.match(html,/grid-cols-3 items-start gap-2 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6/);assert.match(html,/h-14 w-full/);assert.match(html.replace(/<[^>]+>/g,' ').replace(/\s+/g,' '),/24 ea/);const cards=[...html.matchAll(/<article\b[\s\S]*?<\/article>/g)].map(match=>match[0]).join('');assert.doesNotMatch(cards,/Milk type:|Packaging type:|Skimmed|rounded-full|Yaourt/);assert.match(cards,/Brassé · Strawberry/);assert.match(cards,/>500 g</);assert.doesNotMatch(cards,/on hand|XAF/);assert.equal([...html.matchAll(/<article\b/g)].length,3);
-    r.beforeRender();html=render('Groups',{...props,table:true});assert.match(html,/width:36px/);assert.doesNotMatch(html,/aspect-\[4\/3\]/);
+  try{r.beforeRender();let html=render('Groups',props);const headings=markup=>[...markup.matchAll(/<h2[^>]*>(.*?)<\/h2>/g)].map(match=>match[1].replace(/<[^>]+>/g,'').trim());const photoSections=headings(html);assert.ok(photoSections.length);assert.match(html,/grid-cols-2[^"]*md:grid-cols-3/);assert.match(html,/<img\b/);assert.match(html.replace(/<[^>]+>/g,' ').replace(/\s+/g,' '),/24 ea/);const cards=[...html.matchAll(/<article\b[\s\S]*?<\/article>/g)].map(match=>match[0]).join('');assert.doesNotMatch(cards,/Milk type:|Packaging type:|Skimmed|rounded-full|Yaourt/);assert.match(cards,/Brassé · Strawberry/);assert.match(cards,/>500 g</);assert.doesNotMatch(cards,/on hand|XAF/);assert.equal([...html.matchAll(/<article\b/g)].length,3);
+    r.beforeRender();html=render('Groups',{...props,table:true});assert.deepEqual(headings(html),photoSections);assert.match(html,/divide-y rounded-xl border/);assert.match(html,/width:48px/);assert.doesNotMatch(html,/aspect-\[4\/3\]/);
   }finally{r.cleanup();delete globalThis.__catalogueUI;}
 });
 

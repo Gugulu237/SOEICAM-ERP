@@ -77,6 +77,24 @@ test('sale correction chooses safe metadata editing or the checked source revers
  }finally{state.cleanup();delete globalThis.__invoiceUI;}
 });
 
+test('payment from a customer invoice uses the billed account and reloads its posted paid status',async()=>{
+ const render=await ui(),state=hookRuntime();globalThis.__invoiceUI=state;
+ state.params={id:'delivery-branch',invoiceId:'invoice-1'};state.session={role:'cashier',allowedModules:['customers','cashier']};
+ let settled=false;
+ state.customerInvoice=async()=>({...structuredClone(saved),invoice:{...saved.invoice,customer_id:'billed-head-office',
+   status:settled?'paid':'posted',customer_balance:settled?0:1000}});
+ const draw=()=>{state.beforeRender();return render('detail',{fromCustomer:true});};
+ try{
+   draw();await state.flush();draw();
+   state.buttons.find(b=>b.label==='Receive Payment').onClick();draw();
+   assert.equal(state.payment.customer.id,'billed-head-office');assert.equal(state.payment.initialInvoice.id,'invoice-1');
+   settled=true;state.payment.onDone({payment:{status:'posted',journal_id:'receipt-journal'}});
+   draw();await state.flush();const html=draw();
+   assert.match(html,/>Paid<\/span>/);assert.ok(!state.buttons.some(b=>b.label==='Receive Payment'));
+   assert.ok(!state.buttons.some(b=>b.label==='Correct sale'));
+ }finally{state.cleanup();delete globalThis.__invoiceUI;}
+});
+
 test('customer invoice shows its original date and verified VAT, with history available by direct link',async()=>{
  const render=await ui();
  for(const phone of [true,false]){
@@ -101,10 +119,12 @@ test('customer invoice shows its original date and verified VAT, with history av
    assert.doesNotMatch(html,/VAT correction|VAT-INV-1|2026-10-19|View original invoice/);
    assert.deepEqual(calls[0],{customerId:'branch & town',invoiceId:'invoice-1',original:false});
    assert.equal(state.buttons.find(button=>button.label===(phone?'Print':'Print / PDF')).disabled,false);
-   assert.equal(state.buttons.some(button=>['Customize','Correct sale','Receive Payment','Review sale correction'].includes(button.label)),false);
+   assert.equal(state.buttons.some(button=>['Customize','Correct sale','Review sale correction'].includes(button.label)),false);
+   assert.ok(state.buttons.some(button=>button.label==='Receive Payment'));
    state.query+='&version=original';
    draw();await state.flush();assert.match(draw(),/Original invoice VAT figures/);
    assert.equal(calls.at(-1).original,true);
+   assert.ok(!state.buttons.some(button=>button.label==='Receive Payment'));
    state.buttons.find(button=>button.label==='View corrected VAT').onClick();
    draw();await state.flush();assert.doesNotMatch(draw(),/Original invoice VAT figures/);
    assert.equal(calls.at(-1).original,false);

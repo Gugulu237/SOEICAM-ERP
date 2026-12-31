@@ -1,4 +1,5 @@
-import {sortProductRows} from '@/lib/product-sorting';
+import {inventoryBrowseSections,inventoryPageSections} from '@/lib/inventory-browse';
+import StockBrowseSections from './StockBrowseSections';
 import ProductSortSelect from '@/components/shared/ProductSortSelect';
 import React, {useMemo, useRef, useState} from 'react';
 import {Search} from 'lucide-react';
@@ -7,7 +8,7 @@ import {stockOnHandGroups} from '@/lib/stock-on-hand';
 import {stockUnit} from '@/lib/item-units';
 import {businessDate} from '@/lib/business-date';
 import {formatDate, formatNumber} from '@/lib/formatters';
-import {ui} from '@/lib/i18n';
+import {getLocale,ui} from '@/lib/i18n';
 import {ProductPhoto} from '@/components/shared/ProductThumb';
 import {inventoryDisplayName, inventoryVariants} from '@/lib/inventory-groups';
 import {Button} from '@/components/ui/button';
@@ -48,14 +49,16 @@ function BatchDetails({group, location}) {
 
 export default function StockOnHand({products, balances, warehouses, warehouseId = ''}) {
   const [search, setSearch] = useState(''), [expiry, setExpiry] = useState('all'), [expanded, setExpanded] = useState(null), [page, setPage] = useState(1);
-  const [sort,setSort]=useState('name');
+  const [sort,setSort]=useState('family-size');
   const anchor=useRef(null);
   const date = businessDate();
   const matching = useMemo(() => stockOnHandGroups(products, balances, warehouses, {warehouseId, search, expiry, date}), [products, balances, warehouses, warehouseId, search, expiry, date]);
-  const groups=sortProductRows(matching,sort,row=>row.product);
-  const selected=groups.find(group=>group.product.id===expanded);
+  const locale=getLocale();
+  const sections=useMemo(()=>inventoryBrowseSections(matching,sort,row=>row.product),[matching,sort,locale]);
+  const selected=matching.find(group=>group.product.id===expanded);
   const location=warehouses.find(row=>row.id===warehouseId)?.name||ui('All locations');
-  const pages = Math.max(1, Math.ceil(groups.length / PAGE_SIZE)), currentPage = Math.min(page, pages);
+  const pages = Math.max(1, Math.ceil(matching.length / PAGE_SIZE)), currentPage = Math.min(page, pages);
+  const visible=inventoryPageSections(sections,(currentPage-1)*PAGE_SIZE,PAGE_SIZE);
   const filtered = search.trim() || expiry !== 'all';
   return <div className="min-w-0 space-y-3">
     <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
@@ -64,11 +67,11 @@ export default function StockOnHand({products, balances, warehouses, warehouseId
         <option value="all">{ui('All expiry dates')}</option><option value="7">{ui('Expires within 7 days')}</option><option value="30">{ui('Expires within 30 days')}</option><option value="expired">{ui('Expired')}</option><option value="undated">{ui('Expiry missing')}</option>
       </select>
     </div>
-    <ProductSortSelect value={sort} onChange={value=>{setSort(value);setPage(1);setExpanded(null);}} className="sm:max-w-xs"/>
+    <ProductSortSelect allowGrouping value={sort} onChange={value=>{setSort(value);setPage(1);setExpanded(null);}} className="sm:max-w-xs"/>
     <p className="sr-only">{ui('Open an item to see remaining quantities by lot, expiry and location. Earliest available expiry appears first.')}</p>
     {filtered && <p role="status" className="text-xs text-slate-600">{ui('Quantities below include only matching lots.')}</p>}
-    {!groups.length && <p role="status" className="rounded-xl border bg-white p-6 text-sm text-slate-500">{ui('No remaining stock matches these filters.')}</p>}
-    <div className="grid grid-cols-2 items-stretch gap-3 md:grid-cols-3 xl:grid-cols-4">{groups.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map(group => {
+    {!matching.length && <p role="status" className="rounded-xl border bg-white p-6 text-sm text-slate-500">{ui('No remaining stock matches these filters.')}</p>}
+    <StockBrowseSections sections={visible}>{section=><div className="grid grid-cols-2 items-stretch gap-3 md:grid-cols-3 xl:grid-cols-4">{section.rows.map(group => {
       const open = expanded === group.product.id, variant = inventoryVariants(group.product);
       return <section key={group.product.id} className="min-w-0 overflow-hidden rounded-2xl border bg-white">
         <button type="button" aria-label={ui('Stock details for {0}', group.product.name)} aria-haspopup="dialog" aria-expanded={open} onClick={event=>{anchor.current=event?.currentTarget;setExpanded(group.product.id);}} className="flex h-full w-full min-w-0 flex-col text-left hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary">
@@ -80,8 +83,8 @@ export default function StockOnHand({products, balances, warehouses, warehouseId
           </span>
         </button>
       </section>;
-    })}</div>
+    })}</div>}</StockBrowseSections>
     {selected&&<ProductQuickView title={selected.product.name} focusRef={anchor} onClose={()=>setExpanded(null)}><BatchDetails group={selected} location={location}/></ProductQuickView>}
-    {groups.length > PAGE_SIZE && <div className="flex items-center justify-between gap-2 text-sm"><Button variant="outline" disabled={currentPage <= 1} onClick={() => {setPage(currentPage - 1); setExpanded(null);}}>{ui('Previous')}</Button><span>{ui('Page {0} of {1}', currentPage, pages)}</span><Button variant="outline" disabled={currentPage >= pages} onClick={() => {setPage(currentPage + 1); setExpanded(null);}}>{ui('Next')}</Button></div>}
+    {matching.length > PAGE_SIZE && <div className="flex items-center justify-between gap-2 text-sm"><Button variant="outline" disabled={currentPage <= 1} onClick={() => {setPage(currentPage - 1); setExpanded(null);}}>{ui('Previous')}</Button><span>{ui('Page {0} of {1}', currentPage, pages)}</span><Button variant="outline" disabled={currentPage >= pages} onClick={() => {setPage(currentPage + 1); setExpanded(null);}}>{ui('Next')}</Button></div>}
   </div>;
 }

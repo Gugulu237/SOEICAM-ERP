@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {requireStaff,round2,today,audit} from './field-ops.js';
 import {readRecords} from './commercial-workspace.js';
+import {isOrderCashInvoice} from '../../lib/customer-receipt-status.js';
 import {validateAllocations,recordDirectCustomerReceipt,postConfirmedReceipt,receiptView} from './customer-receipts.js';
 import {cashSaleDestination,cashSaleOptions} from './sale-treasury.js';
 
@@ -24,12 +25,12 @@ export async function customerActivityAction(client,user,body) {
   const actor=await customerActivityActor(client,user,body.customerId),{customer,role}=actor,svc=client.asServiceRole,s=svc.entities;
   if(body.action==='customerCollectionWorkspace') {
     const [invoices,payments,collections,depositOptions]=await Promise.all([
-      readRecords(s.Invoice,{customer_id:customer.id,status:{$in:['posted','partially_paid','overdue']},balance:{$gt:0},payment_type:{$ne:'cash'}}),
+      readRecords(s.Invoice,{customer_id:customer.id,status:{$in:['posted','partially_paid','overdue']},balance:{$gt:0}}),
       readRecords(s.Payment,{payment_type:'customer_payment',party_id:customer.id,status:{$in:receiptStates}}),
       readRecords(s.CashCollection,{collector_user_id:user.id,collection_origin:'customer_receipt',outstanding_amount:{$gt:0}}),
       cashSaleOptions(s)
     ]);
-    const available=invoices.map(i=>({...pick(i,'id invoice_number invoice_date due_date balance'),available_amount:Math.max(0,round2(Number(i.balance)-payments.reduce((n,p)=>n+(p.receipt_allocations||[]).filter(a=>a.invoice_id===i.id).reduce((n,a)=>n+Number(a.amount),0),0)))}));
+    const available=invoices.filter(i=>!isOrderCashInvoice(i)).map(i=>({...pick(i,'id invoice_number invoice_date due_date balance'),available_amount:Math.max(0,round2(Number(i.balance)-payments.reduce((n,p)=>n+(p.receipt_allocations||[]).filter(a=>a.invoice_id===i.id).reduce((n,a)=>n+Number(a.amount),0),0)))}));
     return {...depositOptions,collector:{id:actor.id,user_id:user.id,name:actor.name},date:today(),invoices:available.filter(i=>i.available_amount>0).sort((a,b)=>String(a.due_date||a.invoice_date).localeCompare(String(b.due_date||b.invoice_date))),pending:payments.map(payment=>pick(payment,'id payment_number party_name amount payment_date collection_date reference status collector_name collector_user_id cashier_confirmed_name invoice_numbers')),cash_to_deposit:round2(collections.reduce((n,c)=>n+Number(c.outstanding_amount),0))};
   }
   if(body.action==='recordCustomerCollection') {

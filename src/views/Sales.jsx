@@ -26,7 +26,7 @@ import { useCurrentUser } from '@/hooks/useCurrentUser';
 import {canRecordAccountantStock} from '@/lib/accountant-stock-access';
 import PromotionExchangeHistory from '@/components/sales/PromotionExchangeHistory';
 import CompanySalesRegister from '@/components/sales/CompanySalesRegister';
-import { Plus,RefreshCw,ReceiptText,ClipboardList,FileText,Truck,Store,Gift } from 'lucide-react';
+import { Plus,RefreshCw,ReceiptText,ClipboardList,FileText,Truck,Store,Gift,BarChart3 } from 'lucide-react';
 const InvoiceWorkspace=dynamic(()=>import('@/components/sales/InvoiceWorkspace'));
 const FieldSalesPanel=dynamic(()=>import('@/components/sales/FieldSalesPanel'));
 const OutletReports=dynamic(()=>import('@/views/OutletReports'));
@@ -43,6 +43,8 @@ function SalesWorkspace({readOnly=false}) {
   useInterfaceLanguage();
   const {role,principalRole,employee,allowedModules}=useCurrentUser(),navigate=useNavigate(),[params,setParams]=useSearchParams(),backToMenu=useMenuBack('/sales');
   const accountingEntryAllowed=canRecordAccountantStock(principalRole||role,employee,allowedModules);
+  const canOpenReports = allowedModules?.includes('sales_reports') ?? ((principalRole || role) === 'admin');
+  const openReports = period => navigate('/sales-reports' + (period ? '?' + new URLSearchParams({from:period.from,to:period.to}) : ''));
   const choices=readOnly?[{key:'all',label:ui('Company sales'),Icon:ReceiptText},{key:'promotions',label:ui('Dégustations & exchanges'),Icon:Gift}]:[
     {key:'new',label:ui('New sale'),Icon:Plus},
     {key:'all',label:ui('All sales'),Icon:ReceiptText},
@@ -54,15 +56,16 @@ function SalesWorkspace({readOnly=false}) {
   const tab=choices.some(choice=>choice.key===params.get('tab')&&choice.key!=='new')?params.get('tab'):params.get('tab')==='home'?'home':phone?'all':'home';
   const selected=choices.find(choice=>choice.key===tab);
   const menuChoices=choices.filter(choice=>choice.key!=='field');
+  if(canOpenReports)menuChoices.splice(readOnly?1:2,0,{key:'reports',label:ui('Sales reports'),Icon:BarChart3});
   return <div className="min-w-0 space-y-5">
     {tab!=='promotions'&&!(phone&&tab==='all')&&<PageHeader back={tab!=='home'?{onClick:backToMenu,label:ui('Sales menu')}:undefined} title={phone&&tab==='all'?ui('Sales'):selected?.label||ui('Sales')} actions={tab!=='home'&&!readOnly&&<Button onClick={()=>navigate('/sales/new')}><Plus size={16} className="mr-1"/>{ui('New sale')}</Button>}/>}
     {tab==='home'?<nav aria-label={ui('Sales sections')} className={'mx-auto grid max-w-5xl grid-cols-2 gap-3 sm:gap-5 '+(menuChoices.length>4?'lg:grid-cols-3':'lg:grid-cols-4')}>
-      {menuChoices.map(({key,label,Icon})=><button key={key} type="button" aria-label={label} onClick={()=>key==='new'?navigate('/sales/new'):setParams({tab:key})} className="flex min-h-40 min-w-0 flex-col items-center justify-center gap-4 rounded-2xl border border-slate-200 bg-white px-3 py-6 text-center shadow-sm transition-colors hover:border-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 sm:min-h-48">
+      {menuChoices.map(({key,label,Icon})=><button key={key} type="button" aria-label={label} onClick={()=>key==='new'?navigate('/sales/new'):key==='reports'?openReports():setParams({tab:key})} className="flex min-h-40 min-w-0 flex-col items-center justify-center gap-4 rounded-2xl border border-slate-200 bg-white px-3 py-6 text-center shadow-sm transition-colors hover:border-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 sm:min-h-48">
         <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Icon size={28} strokeWidth={1.7} aria-hidden="true"/></span>
         <span className="break-words text-sm font-semibold text-slate-900 sm:text-base">{label}</span>
       </button>)}
     </nav>:<section aria-label={selected?.label}>
-      {tab==='all'&&<CompanySalesRegister readOnly={readOnly} onMenu={()=>setParams({tab:'home'})} onPromotions={()=>setParams({tab:'promotions'})}/>}
+      {tab==='all'&&<CompanySalesRegister readOnly={readOnly} onOpenReports={canOpenReports?openReports:undefined} onMenu={()=>setParams({tab:'home'})} onPromotions={()=>setParams({tab:'promotions'})}/>}
       {tab==='orders'&&<SalesOrders/>}
       {tab==='promotions'&&<PromotionExchangeHistory readOnly={readOnly} accountingEntryAllowed={accountingEntryAllowed} onBack={backToMenu}/>}
       {tab==='invoices'&&<InvoiceWorkspace/>}

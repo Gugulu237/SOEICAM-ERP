@@ -68,7 +68,7 @@ test('missing costs stay unknown and no bucket yield is inferred from a product 
 
 const require=createRequire(import.meta.url);
 let renderer;
-async function phoneCatalogue(products, balances) {
+async function phoneCatalogue(products, balances,filter='all') {
   renderer ||= build({
     stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';
       import GroupedItems from './src/components/inventory/GroupedItems.jsx';
@@ -89,7 +89,7 @@ async function phoneCatalogue(products, balances) {
   const render=await renderer, runtime=hookRuntime();
   globalThis.__mobileStock=runtime;
   const {quantities}=inventoryStockIndex(balances,[],undefined,products);
-  function draw(){runtime.beforeRender();return render({products,balances,quantities,filter:'all'});}
+  function draw(){runtime.beforeRender();return render({products,balances,quantities,filter});}
   function open(item){
     const button=runtime.buttons.find(button=>button['aria-label']==='Item details for '+item.name);
     assert.ok(button);button.onClick({currentTarget:{}});return draw();
@@ -112,6 +112,22 @@ test('phone stock highlights the recorded quantity; tapping the item opens price
     assert.match(details,/Gross margin/);assert.match(details,/Expired/);assert.match(details,/datetime="2000-01-01"/i);
     assert.match(details,/Some batch expiry dates are unknown/);
   } finally {catalogue.close();}
+});
+
+test('phone finished stock groups sizes before pagination and retains each SKU and its count',async()=>{
+  const products=[
+    {id:'big',name:'Brassé nature 1kg',size:'1 kg'},
+    {id:'bottle',name:'À boire fraise 330g'},
+    {id:'cup',name:'Brassé citron 250g'}
+  ].map(p=>({...p,inventory_type:'assembly',unit_of_measure:'ea'}));
+  const c=await phoneCatalogue(products,products.map((p,index)=>({product_id:p.id,quantity:index+2})),'finished');
+  try{
+    const html=c.draw(),headings=[...html.matchAll(/<h2[^>]*>(.*?)<\/h2>/g)].map(m=>m[1].replace(/<[^>]+>/g,'').trim());
+    assert.deepEqual(headings,['Brassé 250 g','Brassé 1000 g','Drinkable 330 g']);
+    const positions=['cup','big','bottle'].map(id=>html.indexOf('id="stock-quantity-'+id+'"'));
+    assert.ok(positions[0]>=0 && positions[0]<positions[1] && positions[1]<positions[2]);
+    assert.match(c.open(products[2]),/role="dialog" aria-label="Brassé citron 250g"/);
+  }finally{c.close();}
 });
 
 test('zero, fractional and unknown physical quantities remain distinct on phones and packaging expiry stays in details',async()=>{

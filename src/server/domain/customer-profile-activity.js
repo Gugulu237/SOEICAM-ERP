@@ -3,6 +3,7 @@ import {businessDate} from '../../lib/business-date.js';
 import {customerAcquisitionOwner} from '../../lib/customer-acquisition.js';
 import {companySalesRegister, postedInvoiceStatuses} from '../../lib/company-sales.js';
 import {isPrintableCustomerInvoice} from '../../lib/customer-mobile-summary.js';
+import {isOrderCashInvoice} from '../../lib/customer-receipt-status.js';
 import {isOpeningRecord} from '../../lib/opening-records.js';
 import {principalRole} from './roles.js';
 import {readRecords,rowsByIds} from './commercial-workspace.js';
@@ -114,7 +115,7 @@ async function financialActivity(stores,invoices,fields,destination,from,to) {
   const invoiceRows=invoices.filter(i=>i.invoice_date>=from && i.invoice_date<=to && !isOpeningRecord(i)).map(i=>{
     const point=destination(i);
     return {id:i.id,date:i.invoice_date,customer_id:point.customer_id,point:point.name,reference:i.invoice_number||i.id,
-      amount:Number(i.total)||0,balance:i.payment_type!=='cash' && ['posted','overdue','partially_paid'].includes(i.status)?Number(i.balance)||0:0,
+      status:i.status,amount:Number(i.total)||0,balance:!isOrderCashInvoice(i) && ['posted','overdue','partially_paid'].includes(i.status)?Number(i.balance)||0:0,
       printable:isPrintableCustomerInvoice(i)};
   }).sort(newest);
   return {sales,invoices:invoiceRows,unverified_sales:warnings+vatWarnings};

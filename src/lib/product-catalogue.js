@@ -4,13 +4,26 @@ import {compareProductSizes,sortProductRows} from './product-sorting.js';
 
 // Presentation only: compatible mass/volume labels group together without
 // changing stock units, product IDs, quantities or historical product records.
+function normalizePackSize(value) {
+  const size=canonicalSize(value);
+  const milligrams=size.match(/^(\d+(?:[.,]\d+)?)\s*mg$/i);
+  if(milligrams)return canonicalSize(Number(milligrams[1].replace(',','.'))/1000+' g');
+  const volume=normalizeProductText(size).trim().match(/^(\d+(?:\.\d+)?)\s*(ml|cl|l|litres?|liters?)$/);
+  if(!volume)return size;
+  const multiplier=volume[2]==='ml'?1:volume[2]==='cl'?10:1000;
+  return Math.round(Number(volume[1])*multiplier*1e6)/1e6+' ml';
+}
+export function cataloguePackSize(product,shown=productPresentation(product)) {
+  if(String(product.size??'').trim())return normalizePackSize(product.size);
+  const matches=String(product.name||'').match(/\b\d+(?:[.,]\d+)?\s*(?:kg|mg|ml|cl|g|l|grammes?|grams?|kilogrammes?|kilograms?|litres?|liters?)\b/gi)||[];
+  const sizes=new Set(matches.map(normalizePackSize));
+  if(sizes.size===1)return [...sizes][0];
+  return sizes.size?'':normalizePackSize(shown.size);
+}
 export function catalogueProduct(product) {
   const shown=productPresentation(product);
   const family=variantFamily(product)||'other';
-  const rawSize=product.size||shown.size||String(product.name||'').match(/\b\d+(?:[.,]\d+)?\s*(?:kg|mg|ml|cl|g|l)\b/i)?.[0]||'';
-  let size=canonicalSize(rawSize);
-  const volume=normalizeProductText(size).trim().match(/^(\d+(?:\.\d+)?)\s*(ml|cl|l)$/);
-  if(volume)size=(Number(volume[1])*({ml:1,cl:10,l:1000}[volume[2]]))+' ml';
+  const size=cataloguePackSize(product,shown);
   return {product,family,size,search:normalizeProductText([product.name,product.sku,product.category,product.flavor,shown.flavor,size].filter(Boolean).join(' '))};
 }
 export const CATALOGUE_FAMILIES=[['brasse','Brassé'],['boire','À boire'],['other','Other products']];

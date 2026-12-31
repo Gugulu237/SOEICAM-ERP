@@ -1,4 +1,5 @@
 import { uiMessage } from '@/lib/i18n';
+import { queryClientInstance } from '@/lib/query-client';
 import { supabaseBrowser } from '@/lib/supabase/browser';
 import { entityArguments } from '@/lib/record-input';
 import { createReadBatcher } from '@/lib/read-batcher';
@@ -76,7 +77,14 @@ export const erp = {
       const data = await functionReads.run(JSON.stringify([name,payload]), () => request(path,payload,{timeoutMs:30000}));
       return { data: structuredClone(data) };
     }
-    const data = await request(path,payload); invalidateERPReads(); return { data };
+    const data = await request(path,payload);
+    invalidateERPReads();
+    if ((name==='customerReceipts' || payload?.action==='recordCustomerCollection') && data?.payment?.status==='posted' && data.payment.journal_id) {
+      for (const key of ['customer-payment-status','receipt-open-invoices','customer-profile-activity','customer-headquarters-delivery-balances']) {
+        void queryClientInstance.invalidateQueries({queryKey:[key]});
+      }
+    }
+    return { data };
   } },
   integrations:{ Core:{ UploadFile:({ file })=>upload(file,false), UploadPrivateFile:({ file })=>upload(file,true), CreateFileSignedUrl:payload=>request('/api/files/sign',payload) } },
 };

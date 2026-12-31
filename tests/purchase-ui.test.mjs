@@ -7,7 +7,7 @@ import {purchasePermissions} from '../src/lib/purchase-workspace.js';
 const require=createRequire(import.meta.url);
 async function ui(){
   const output=await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Workspace,{PurchaseOrderDialog} from './src/components/purchases/PurchasesWorkspace.jsx';import SupplierWorkspace from './src/components/suppliers/SupplierWorkspace.jsx';export const render=(props,detail=false)=>renderToStaticMarkup(React.createElement(detail==='supplier'?SupplierWorkspace:detail?PurchaseOrderDialog:Workspace,props));`,resolveDir:process.cwd(),loader:'jsx'},bundle:true,format:'cjs',platform:'node',write:false,plugins:[{name:'purchase-ui',setup(b){
-    b.onResolve({filter:/^react$/},args=>/(?:PurchasesWorkspace|SupplierWorkspace|SupplierDialogs|DataTable)\.jsx$/.test(args.importer)?{path:'hooks',namespace:'fixture'}:undefined);
+    b.onResolve({filter:/^react$/},args=>/(?:PurchasesWorkspace|MobilePurchaseOverview|SupplierWorkspace|SupplierDialogs|DataTable)\.jsx$/.test(args.importer)?{path:'hooks',namespace:'fixture'}:undefined);
     b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`import React from ${JSON.stringify(require.resolve('react'))};export default {...React,createElement:(tag,props,...children)=>{globalThis.__purchaseUI.capture(tag,props,children);return React.createElement(tag,props,...children);}};export const useMemo=fn=>fn();export const useState=v=>globalThis.__purchaseUI.state('purchase',v);export const useRef=v=>globalThis.__purchaseUI.ref('purchase',v);export const useEffect=(fn,deps)=>globalThis.__purchaseUI.effect('purchase',fn,deps);export function useCallback(fn,deps){const slot=globalThis.__purchaseUI.ref('purchase',null);if(!slot.current || deps.some((v,i)=>!Object.is(v,slot.current.deps[i])))slot.current={fn,deps};return slot.current.fn;}`,resolveDir:process.cwd()}));
     const mocks={
       'next/dynamic':`import React from 'react';export default function dynamic(){return function Lazy(){globalThis.__purchaseUI.suppliersMounted=true;return React.createElement('p',null,'Supplier management loaded');};}`,
@@ -147,6 +147,59 @@ test('purchase landing opens four separate destinations without fetching registe
     r.buttons.find(b=>b['aria-label']==='Payments').onClick();draw();await r.flush();html=draw();assert.match(html,/PAYMENT-ONLY/);assert.doesNotMatch(html,/BILL-ONLY|Unpaid supplier bills|Overdue bills|New purchase order|Purchases sections/);assert.match(html,/Search purchase payments|Posted payments|Approved for release/);assert.equal(calls.at(-1).section,'payments');
     r.buttons.find(b=>b["aria-label"]==='Purchases menu').onClick();draw();await r.flush();draw();
     r.buttons.find(b=>b['aria-label']==='Suppliers').onClick();draw();assert.equal(r.suppliersMounted,true);
+  }finally{r.cleanup();delete globalThis.__purchaseUI;}
+});
+
+test('unpaid supplier bills reconcile to the clickable balance and return to all bills on phone and desktop',async()=>{
+  const render=await ui();
+  const ledger=[
+    ['OPEN','open',90,'2026-12-30'],['PARTIAL','partially_paid',40,'2026-12-04'],
+    ['OVERDUE','overdue',25,'2026-11-30'],['PAID','paid',0],['VOID','cancelled',80],
+    ['DRAFT','draft',100],['ZERO','open',0],['STALE','paid',1],
+  ].map(([id,status,balance,due_date])=>({id,bill_number:'REF-'+id,supplier_id:id,supplier_name:id+' supplier',
+    bill_date:'2026-11-01',due_date,total:100,amount_paid:100-balance,balance,status}));
+  for(const phone of [false,true]){
+    const r=runtime();r.phone=phone;r.query='section=bills';globalThis.__purchaseUI=r;
+    let bills=ledger;
+    r.request=async()=>({permissions:purchasePermissions('admin'),date:'2026-12-10',orders:[{...order,status:'approved',payment_terms:'credit'}],bills,payments:[]});
+    const draw=()=>{r.beforeRender();return render();};
+    try{
+      draw();await r.flush();let html=draw();
+      const link=html.match(/<a[^>]*href="([^"]*tab=unpaid[^"]*)"[^>]*>([\s\S]*?)<\/a>/);
+      assert.ok(link,'unpaid total is a link');
+      assert.match(link[2],/155 FCFA/);assert.match(link[2],/3 registered bills/);
+      assert.match(html,/REF-PAID/);assert.match(html,/Credit orders awaiting receipt/);
+      r.query=link[1].split('?')[1].replaceAll('&amp;','&');
+      html=draw();
+      for(const id of ['OPEN','PARTIAL','OVERDUE'])assert.match(html,new RegExp('REF-'+id));
+      for(const id of ['PAID','VOID','DRAFT','ZERO','STALE'])assert.doesNotMatch(html,new RegExp('REF-'+id));
+      assert.doesNotMatch(html,/Credit orders awaiting receipt/);
+      assert.ok(html.indexOf('REF-OVERDUE')<html.indexOf('REF-PARTIAL') && html.indexOf('REF-PARTIAL')<html.indexOf('REF-OPEN'));
+      if(phone){
+        const row=html.split('<article').slice(1).map(fragment=>fragment.split('</article>')[0]).find(fragment=>fragment.includes('REF-PARTIAL'));
+        assert.match(row.split('<details')[0],/40 FCFA/);
+      }
+      bills=bills.map(b=>({...b,status:'paid',balance:0}));
+      await r.buttons.find(b=>b.label==='Refresh').onClick();html=draw();
+      assert.match(html,/No unpaid supplier bills match this view/);assert.doesNotMatch(html,/REF-PARTIAL/);
+      r.buttons.find(b=>b.label==='All bills').onClick();html=draw();
+      assert.equal(new URLSearchParams(r.query).get('tab'),null);assert.match(html,/REF-PAID/);
+    }finally{r.cleanup();delete globalThis.__purchaseUI;}
+  }
+});
+
+test('the phone Purchases overview links the complete payable balance to the unpaid bill register',async()=>{
+  const render=await ui(),r=runtime();r.phone=true;globalThis.__purchaseUI=r;r.query='';
+  r.request=async()=>({date:'2026-12-10',permissions:purchasePermissions('admin'),orders:[],payments:[],
+    bills:[{id:'b',bill_number:'REF-OPEN',status:'partially_paid',balance:75,total:100,amount_paid:25,supplier_name:'Maker'},
+      {id:'p',bill_number:'REF-PAID',status:'paid',balance:0,total:45,supplier_name:'Maker'}]});
+  const draw=()=>{r.beforeRender();return render();};
+  try{
+    draw();await r.flush();assert.match(draw(),/75 FCFA/);
+    const payable=r.buttons.find(b=>b.title==='Unpaid supplier bills');
+    assert.ok(payable);payable.onClick();
+    assert.equal(r.query,'section=bills&tab=unpaid');
+    draw();await r.flush();const html=draw();assert.match(html,/REF-OPEN/);assert.doesNotMatch(html,/REF-PAID/);
   }finally{r.cleanup();delete globalThis.__purchaseUI;}
 });
 
