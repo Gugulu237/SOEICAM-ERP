@@ -4,6 +4,8 @@ import { build } from 'esbuild';
 import { PGlite } from '@electric-sql/pglite';
 import { fixture,user,date } from './helpers/cashier.mjs';
 import { payrollAction,payrollWorkspace } from '../src/server/domain/payroll-workspace.js';
+import { journalLifecycle } from '../src/server/domain/journal-lifecycle.js';
+import { postJournal } from '../src/server/domain/field-ops.js';
 import { canOpenFieldPath } from '../src/lib/permissions.js';
 import { guardMutation } from '../src/server/access.js';
 import { catalogueFromStored } from '../src/server/domain/role-catalogue.js';
@@ -238,7 +240,7 @@ test('posted wages in the earned month require reconciliation before approving s
  await wageJournal('PAYROLL',70000,{source_document_type:'PayrollRun'});
  await wageJournal('NON-SALARY',60000,{}, {id:'expense'});
  assert.deepEqual((await payrollWorkspace(s,gm,f.run.id)).prior_salary_postings,
-  {amount:60000,account_count:2,journal_count:2,journal_numbers:['A-MANUAL','B-SALARIES'],journals:[{id:manual.id,number:'A-MANUAL'},{id:salaries.id,number:'B-SALARIES'}]});
+  {amount:60000,account_count:2,journal_count:2,matchable:false,sources:[],journal_numbers:['A-MANUAL','B-SALARIES'],journals:[{id:manual.id,number:'A-MANUAL'},{id:salaries.id,number:'B-SALARIES'}]});
  await f.review();
  const before=await allState(s);
  await assert.rejects(f.approve(),/Reconcile the listed journals/);
@@ -248,6 +250,67 @@ test('posted wages in the earned month require reconciliation before approving s
  await f.approve();
  assert.equal((await payrollWorkspace(s,gm,f.run.id)).prior_salary_postings,null);
  assert.equal((await payrollWorkspace(s,f.cashier,f.run.id)).prior_salary_postings,null);
+});
+
+test('matched November salary vouchers book full earned payroll and reduce only the named employee payables',async t=>{
+ const day='2026-11-30'; t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-31T12:00:00Z')});
+ const f=await setup(undefined,{year:2026,month:11}),s=f.s;
+ await s.AccountingPeriod.update('period',{start_date:'2026-01-01',end_date:'2026-12-31'});
+ const employee=await s.Employee.create({full_name:'Second worker',base_salary:60000,role:'employee',status:'active'});
+ await f.call({action:'recalculate',runId:f.run.id,revision:f.run.payroll_revision});
+ await reviewAll(f);
+ const wage=await s.Account.create({account_number:'8030',name:'Administrative Salaries',account_type:'expense',normal_balance:'debit',is_posting:true,is_active:true,balance:0});
+ const {journal}=await postJournal({entities:s},{entryDate:'2026-11-18',description:'Signed salary sheet',sourceModule:'manual',sourceDocumentType:'manual_journal',sourceDocumentId:'voucher',userId:'gm',lines:[
+   {account_id:wage.id,debit:65000,description:'November wages'},{account_id:'expense',debit:1000,description:'Delivery fare'},
+   {account_id:'till-gl',credit:66000,description:'Two worker signatures on voucher'},
+ ]});
+ await s.TreasuryAccount.update('till',{balance:34000});
+ const treasuryBefore=await s.TreasuryAccount.list(),cashBefore=await s.Account.get('till-gl');
+ const prior=(await payrollWorkspace(s,gm,f.run.id)).prior_salary_postings;
+ assert.equal(prior.matchable,true);assert.equal(prior.amount,65000);assert.equal(prior.sources.length,1);
+ assert.match(prior.sources[0].description,/Two worker signatures/);
+ const debit=await s.JournalLine.get(prior.sources[0].line_id);
+ await s.JournalLine.update(debit.id,{party_type:'employee',party_id:employee.id});
+ const tagged=(await payrollWorkspace(s,gm,f.run.id)).prior_salary_postings;
+ assert.notEqual(tagged.token,prior.token);assert.equal(tagged.sources[0].employee_id,employee.id);
+ await assert.rejects(f.approve({accrualDate:day,priorSalaryToken:tagged.token,priorSalaryMatches:[
+   {sourceLineId:debit.id,employeeId:'cashier',amount:65000},
+ ]}),/Choose the payroll employee/);
+ await s.JournalLine.update(debit.id,{party_type:'',party_id:''});
+ await s.JournalEntry.update(journal.id,{payroll_matched_run_id:'other-posted-run'});
+ assert.equal((await payrollWorkspace(s,gm,f.run.id)).prior_salary_postings.matchable,false);
+ await s.JournalEntry.update(journal.id,{payroll_matched_run_id:''});
+ const payee=(id,amount)=>({sourceLineId:prior.sources[0].line_id,employeeId:id,amount});
+ const matches=[payee('cashier',5000),payee(employee.id,60000)];
+ const submit=(allocations,extra={})=>f.approve({accrualDate:day,priorSalaryToken:prior.token,priorSalaryMatches:allocations,...extra});
+ const before=await allState(s);
+ await assert.rejects(submit(matches,{priorSalaryToken:'stale'}),/Reconcile/);
+ await assert.rejects(submit(matches,{accrualDate:'2026-11-01'}),/accrual date/);
+ await assert.rejects(submit([payee('cashier',4000),matches[1]]),/in full/);
+ await assert.rejects(submit([payee(employee.id,65000)]),/net salary/);
+ await assert.rejects(submit([payee('not-employed',65000)]),/employee/);
+ assert.deepEqual(await allState(s),before);
+ const approved=await submit(matches);
+ assert.equal(approved.total_paid,65000);assert.equal(approved.total_outstanding,95000);
+ const view=await payrollWorkspace(s,f.cashier,f.run.id);
+ const first=view.lines.find(l=>l.employee_id==='cashier'),second=view.lines.find(l=>l.employee_id===employee.id);
+ assert.equal(first.payment_status,'partially_paid');assert.equal(first.amount_paid,5000);
+ assert.equal(second.payment_status,'paid');assert.equal(second.outstanding_amount,0);
+ assert.equal(second.prior_salary_payments[0].journal_id,journal.id);
+ assert.equal((await s.Account.get(f.wages.id)).balance,160000);
+ assert.equal((await s.Account.get(wage.id)).balance,0);assert.equal((await s.Account.get('expense')).balance,1000);
+ assert.equal((await s.Account.get(f.payable.id)).balance,95000);
+ assert.deepEqual(await s.TreasuryAccount.list(),treasuryBefore);assert.deepEqual(await s.Account.get('till-gl'),cashBefore);
+ assert.equal((await s.Payment.list()).length,0);assert.equal((await s.TreasuryTransaction.list()).length,0);
+ assert.equal((await submit([...matches].reverse())).journal_id,approved.journal_id);
+ await assert.rejects(submit([payee('cashier',65000)]),/changed in another window/);
+ await assert.rejects(journalLifecycle(s,gm,{action:'previewReversal',journalId:journal.id}),/allocated to approved payroll/);
+ await assert.rejects(f.pay(1,{lineId:second.id,date:'2026-12-31'}),/exceeds/);
+ const later=await f.pay(20000,{lineId:first.id,date:'2026-12-31'});
+ assert.equal(later.outstanding_amount,75000);assert.equal(later.amount_paid,25000);
+ assert.equal((await s.Account.get(f.payable.id)).balance,75000);
+ assert.equal((await s.Account.get('till-gl')).balance,14000);
+ assert.equal((await s.Account.get(f.wages.id)).balance,160000);
 });
 
 test('individual salary installments in a later month settle two employee liabilities without expensing payroll again',async t=>{

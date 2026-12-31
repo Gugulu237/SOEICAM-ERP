@@ -1,13 +1,14 @@
 # Monthly recurring expenses
 
-For monthly rent or internet service, open **Accounting → Recurring expenses → New recurring expense** and choose **House rent** or **Internet bill**. Check the selected expense account, payee and payable account, enter the amount, and review the first due date. If a schedule already exists, use **Edit** to change it. Each due charge appears in the workspace for accrual or payment.
+For monthly rent or internet service, open **Accounting → Recurring expenses → New recurring expense** and choose **House rent** or **Internet bill**. Check the selected expense account, payee and payable account, enter the amount, and review the first due date. If a schedule already exists, use **Edit** to change it. The House rent preset selects **Automatically accrue the monthly expense**. Check that the first service month is the first month still to be recognized.
 
 In Accounting → Recurring expenses, choose **New recurring expense**. Select an existing expense account or create one, then choose the monthly XAF amount, supplier or landlord, explicit payable counterpart, due day and first month. The payee and payable-management links open the existing setup pages. A top administrator must authorize these settings. Use separate posting accounts when different recurring obligations need different amounts or suppliers. Existing Chart of Accounts settings remain available too. Payroll's salary-expense account is managed through Payroll and cannot create a duplicate monthly supplier charge.
 
-Open **Recurring expenses** from Accounting, Expenses or Payables. Each enabled month appears once, including missed months. Entries are calculated when the screen opens; a daily refresh also catches a new month in an already open screen. There is no background financial posting or cron requirement. Saving a schedule does not recognize an expense, payable or cash payment. **Accrue due charges / pay later** previews a bounded selection of up to 60 due charges, then requires confirmation before the checked transaction recognizes them together. Unrecognized amounts and accrued unpaid bills remain separate; account/payee summaries show the actual unpaid obligations for rent, internet and other configured expenses.
+Open **Recurring expenses** from Accounting, Expenses or Payables. Each enabled month appears once, including missed months. When the GM authorizes automatic accrual, the running ERP checks every five minutes. It records the first charge on the selected expense date and subsequent charges on the first of each service month, with the landlord or supplier as the payee. After downtime it catches up in the original open periods. Closed periods require review. Existing monthly bills and prepaid coverage are respected. Cash changes when a payment is recorded. **Accrue due charges / pay later** previews a bounded selection of up to 60 due charges, then requires confirmation before the checked transaction recognizes them together. Unrecognized amounts and accrued unpaid bills remain separate; account/payee summaries show the actual unpaid obligations for rent, internet and other configured expenses.
 
 | User action | Accounting result |
 | --- | --- |
+| Automatically accrue the monthly expense | Debit expense and credit the named payee’s payable in the service month. The bill stays open until settlement. |
 | Accrue / pay later | Debit the expense and credit supplier payables. One bill remains unpaid. |
 | Pay now | Record the same expense and bill, then debit supplier payables and credit the selected treasury account. A partial payment leaves the remainder payable. |
 | Pay an accrued bill later | Clear the bill balance and treasury amount; do not record the expense again. |
@@ -21,6 +22,8 @@ Rate changes and pauses apply from next month or later. Historical rates, record
 Top administrators may configure, accrue and pay directly. Cashiers may review recurring charges and use the existing Payables / supplier payment request flow for accrued bills, with General Manager approval before cash release. Management report readers receive only aggregate unposted totals. Raw entity writes cannot forge recurring schedules, bills or payment evidence.
 
 Bills have deterministic account/month IDs. The checked transaction creates the expense journal, payable, optional approved payment, cash journal, allocation and audit marker together. A lost-response retry does not duplicate them; a failure rolls back the whole transaction. Payment verifies the original bill journal and settles its original payable account even if the posting rule has since changed.
+
+For rent already paid through a manual cash or bank journal, accrue the service months and choose **Match a recorded rent payment**. Select the unpaid months for the same landlord, enter the original journal number, and identify any transfer fee. Review the landlord, months and total before confirming. The original cash date and amount remain in treasury history. The matching journal clears the landlord’s payable and moves the fee to its expense account.
 
 ## Prepaid insurance
 

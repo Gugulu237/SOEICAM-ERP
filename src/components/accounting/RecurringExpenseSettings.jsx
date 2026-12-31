@@ -11,7 +11,7 @@ import {useCurrentUser} from '@/hooks/useCurrentUser';
 
 export function initialRecurringSettings(schedule){
   const latest=schedule?.versions?.at(-1),minimum=schedule?shiftMonth(businessDate().slice(0,7),1):businessDate().slice(0,7);
-  return {enabled:latest?.enabled||false,amount:latest?.amount||'',supplier_id:latest?.supplier_id||'',payable_account_id:latest?.payable_account_id||'',due_day:latest?.due_day||1,effective_month:latest?.effective_month>minimum?latest.effective_month:minimum};
+  return {enabled:latest?.enabled||false,auto_accrue:latest?.auto_accrue===true,amount:latest?.amount||'',supplier_id:latest?.supplier_id||'',payable_account_id:latest?.payable_account_id||'',due_day:latest?.due_day||1,effective_month:latest?.effective_month>minimum?latest.effective_month:minimum};
 }
 export default function RecurringExpenseSettings({value,onChange,existing,disabled,resources,canManage,payrollManaged=false,creatingSchedule=false}){
   const {isAdmin}=useCurrentUser(),[suppliers,setSuppliers]=useState([]),[payables,setPayables]=useState([]),[error,setError]=useState('');
@@ -42,9 +42,11 @@ export default function RecurringExpenseSettings({value,onChange,existing,disabl
         <label className="min-w-0 text-xs">{ui(existing?'Change from month':'First expense month')}<Input className="mt-1 w-full min-w-0" type="month" required min={minimumMonth} max={maximumMonth} value={value.effective_month} onChange={e=>selectMonth(e.target.value)}/></label>
         {!existing&&value.enabled&&validMonth&&<label className="min-w-0 text-xs">{ui('First expense date')}<Input className="mt-1 w-full min-w-0" type="date" required min={month+'-01'} max={monthEnd(month)} value={firstDate} onChange={e=>set('effective_date',e.target.value)}/></label>}
       </div>
+      {value.enabled&&!payrollManaged&&<label className="flex min-h-11 items-center justify-between gap-3 text-sm"><span>{ui('Automatically accrue the monthly expense')}</span><Switch aria-label={ui('Automatically accrue the monthly expense')} checked={value.auto_accrue===true} onCheckedChange={v=>set('auto_accrue',v)}/></label>}
+      {value.enabled&&value.auto_accrue&&<p className="text-xs text-slate-600">{ui('On the first expense date and then on the first of each month, the ERP records the expense and the amount owed to the payee. Record payments separately.')}</p>}
       {dueDate&&Number(value.amount)>0&&<p role="status" className="rounded-lg bg-secondary p-3 text-sm font-medium">{ui('First charge under these terms: {0}, due {1}.',formatAccountingXAF(value.amount),formatDate(dueDate+'T12:00:00'))}</p>}
       {!existing&&value.enabled&&validMonth&&month<currentMonth&&<p className="text-xs text-slate-600">{ui('Start in the first month you still need to record. If the rent is already in Payables or opening balances, settle the existing bill.')}</p>}
-      <p className="text-xs text-slate-500">{ui(existing?'Changes apply to future months. Existing charges and debts remain unchanged.':'Each month appears for review. Choose Pay now or Accrue to recognize the expense once.')}</p>
+      {(existing||!value.auto_accrue)&&<p className="text-xs text-slate-500">{ui(existing?'Changes apply to future months. Existing charges and debts remain unchanged.':'Each month appears for review. Choose Pay now or Accrue to recognize the expense once.')}</p>}
       {value.enabled&&<p className="text-xs text-slate-500">{ui('Use the fixed monthly charge, excluding loan principal. No recoverable VAT is calculated automatically.')}</p>}
     </>}
     {error&&<p role="alert" className="text-xs text-red-700">{uiMessage(error)}</p>}

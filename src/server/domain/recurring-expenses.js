@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {requireActiveContext,forbidden} from '../access.js';
 import {assertModule} from './role-catalogue.js';
-import {readRecords} from './commercial-workspace.js';
+import {readRecords,rowsByIds} from './commercial-workspace.js';
 import {postJournal,audit} from './field-ops.js';
 import {journalCents,journalDate} from './journal-validation.js';
 import {businessDate} from '../../lib/business-date.js';
@@ -32,6 +32,7 @@ function overdueAlerts(rows,today){
  const total=entries=>{let value=0;for(const row of entries){value+=journalCents(row.balance);if(!Number.isSafeInteger(value))throw Error('Use a narrower recurring expense reporting period.');}return value/100;};
  return {date:today,overdue_accrued_count:accrued.length,overdue_accrued_total:total(accrued),overdue_pending_count:pending.length,overdue_pending_total:total(pending)};
 }
+export {access as requireRecurringExpenseAccess};
 function access(context,write=false,reportOnly=false){
   const role=requireActiveContext(context);assertModule({...context,role},'accounting');
   if((!['admin','cashier'].includes(role)&&!(reportOnly&&canReadManagementAccounting(role,context.employee)))||write&&role!=='admin')throw forbidden('Only administrators can authorize recurring expenses.');
@@ -50,7 +51,8 @@ export async function requireRecurringOpenPeriod(stores,date){
 }
 export async function prepareRecurringExpense(stores,context,input,account,existing=null,today=businessDate()){
   access(context,true);
-  if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['enabled','amount','supplier_id','payable_account_id','effective_month','effective_date','due_day'].includes(k))||typeof input.enabled!=='boolean')throw Error('Enter valid monthly recurring expense settings.');
+  if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['enabled','amount','supplier_id','payable_account_id','effective_month','effective_date','due_day','auto_accrue'].includes(k))||typeof input.enabled!=='boolean')throw Error('Enter valid monthly recurring expense settings.');
+  if(input.auto_accrue!==undefined && typeof input.auto_accrue!=='boolean')throw Error('Choose a valid monthly recognition method.');
   if(!recurringExpenseAccount(account))throw Error('Monthly recurrence requires a debit-normal posting expense account.');
   if(input.enabled&&payrollManaged(account))throw Error('Salary expenses on the Payroll account are managed in Payroll. Do not create a second monthly bill.');
   if(!existing&&!input.enabled)return null;
@@ -73,7 +75,7 @@ export async function prepareRecurringExpense(stores,context,input,account,exist
   let payableId=input.enabled&&input.payable_account_id?String(input.payable_account_id):latest?.payable_account_id;
   if(!payableId){const rules=await readRecords(stores.PostingRule,{rule_key:'supplier_payable',is_active:true});if(rules.length!==1)throw Error('Configure one supplier payable posting rule in Accounting.');payableId=rules[0].account_id;}
   const payable=input.enabled?await payableAccount(stores,payableId):null;
-  const version={enabled:input.enabled,amount,supplier_id:supplierId,supplier_name:supplier?.name||latest.supplier_name,due_day:dueDay,effective_month:month,effective_date:serviceDate,payable_account_id:payableId,payable_account_name:payable?.name||latest?.payable_account_name||'',authorized_by:context.user.id,authorized_at:new Date().toISOString()};
+  const version={enabled:input.enabled,auto_accrue:input.enabled && (input.auto_accrue ?? latest?.auto_accrue ?? false)===true,amount,supplier_id:supplierId,supplier_name:supplier?.name||latest.supplier_name,due_day:dueDay,effective_month:month,effective_date:serviceDate,payable_account_id:payableId,payable_account_name:payable?.name||latest?.payable_account_name||'',authorized_by:context.user.id,authorized_at:new Date().toISOString()};
   return {version:1,revision:Number(existing?.revision||0)+1,versions:[...(existing?.versions||[]).filter(v=>v.effective_month!==month),version]};
 }
 function occurrence(account,month){
@@ -200,16 +202,8 @@ export async function paymentTreasury(stores,id,amount){
   if(balance<journalCents(amount))throw Error('Insufficient funds. Accrue the expense to pay later.');
   return {...t,ledger:gl};
 }
-export async function recordRecurringExpense(stores,context,body,{today=businessDate()}={}){
-  access(context,true);
-  if(['prepay','recognizePrepaid'].includes(body.action))return recordPrepayment(stores,context,body,{today});
-  if(!['accrue','pay'].includes(body.action)||!/^[\w-]{16,80}$/.test(body.requestKey||''))throw Error('Reopen the recurring expense form for a valid action and save reference.');
-  const eventId='REP-'+hash([context.user.id,body.requestKey]),payload=JSON.stringify(body),previous=await stores.AuditLog.get(eventId);
-  if(previous){if(previous.recurring_request_payload!==payload)throw Error('This reference belongs to a different recurring expense action.');return {...previous.recurring_result,reused:true};}
-  const account=await stores.Account.get(body.accountId),month=String(body.period||'');monthIndex(month);
-  if(month>today.slice(0,7))throw Error('Future recurring expenses cannot be posted.');
-  const row=account&&occurrence(account,month);
-  if(!row||row.token!==body.token)throw Error('The recurring charge changed. Refresh before posting.');
+async function monthlyExpenseBill(stores,account,row,actorId,today){
+  const month=row.period;
   const prepayments=await readRecords(stores.Bill,{accounting_source:'recurring_expense',recurring_prepaid:true,recurring_account_id:account.id});
   if(prepaidOccurrence(prepayments,account.id,month,today,{supplierId:row.supplier_id}))throw conflict('This service month is already covered by a prepayment.');
   let bill=await stores.Bill.get(row.id);
@@ -223,13 +217,71 @@ export async function recordRecurringExpense(stores,context,body,{today=business
     await requireRecurringOpenPeriod(stores,row.bill_date);
     const payable=await payableAccount(stores,row.payable_account_id);
     if((await readRecords(stores.JournalEntry,{source_module:'recurring_expenses',source_document_id:row.id})).length)throw Error('A journal already exists without its recurring bill. Reconcile before posting.');
-    bill=await stores.Bill.create({id:row.id,bill_number:'REC-'+month+'-'+hash(account.id).slice(0,10).toUpperCase(),supplier_id:supplier.id,supplier_name:supplier.name,bill_date:row.bill_date,due_date:row.due_date,total:row.amount,subtotal:row.amount,tax_total:0,amount_paid:0,balance:row.amount,status:'open',accounting_source:'recurring_expense',recurring_account_id:account.id,recurring_period:month,recurring_token:row.token,payable_account_id:payable.id,payable_account_name:payable.name,notes:account.name+' / '+month,created_by:context.user.id});
-    const {journal}=await postJournal(svc,{entryDate:row.bill_date,description:account.name+' / '+month,sourceModule:'recurring_expenses',sourceDocumentType:'Bill',sourceDocumentId:bill.id,userId:context.user.id,lines:[{account_id:account.id,account_number:account.account_number,account_name:account.name,debit:row.amount,credit:0},{account_id:payable.id,account_number:payable.account_number,account_name:payable.name,debit:0,credit:row.amount,party_type:'supplier',party_id:supplier.id}]});
+    bill=await stores.Bill.create({id:row.id,bill_number:'REC-'+month+'-'+hash(account.id).slice(0,10).toUpperCase(),supplier_id:supplier.id,supplier_name:supplier.name,bill_date:row.bill_date,due_date:row.due_date,total:row.amount,subtotal:row.amount,tax_total:0,amount_paid:0,balance:row.amount,status:'open',accounting_source:'recurring_expense',recurring_account_id:account.id,recurring_period:month,recurring_token:row.token,payable_account_id:payable.id,payable_account_name:payable.name,notes:account.name+' / '+month,created_by:actorId});
+    const {journal}=await postJournal(svc,{entryDate:row.bill_date,description:account.name+' / '+month,sourceModule:'recurring_expenses',sourceDocumentType:'Bill',sourceDocumentId:bill.id,userId:actorId,lines:[{account_id:account.id,account_number:account.account_number,account_name:account.name,debit:row.amount,credit:0},{account_id:payable.id,account_number:payable.account_number,account_name:payable.name,debit:0,credit:row.amount,party_type:'supplier',party_id:supplier.id}]});
     bill=await stores.Bill.update(bill.id,{journal_id:journal.id});
     const balance=Number(supplier.balance||0),balanceCents=Math.round(balance*100)+journalCents(row.amount);
     if(!Number.isFinite(balance)||!Number.isSafeInteger(balanceCents)||Math.abs(balance*100-Math.round(balance*100))>0.0001)throw Error('Reconcile the supplier balance before posting.');
     await stores.Supplier.update(supplier.id,{balance:balanceCents/100});
   }
+  return bill;
+}
+
+// The worker may recognize only a configured, GM-authorized service month.
+// It shares the monthly bill ID and accounting transaction lock with manual accrual.
+export async function runAutomaticExpenseAccruals(stores,transact,{today=businessDate(),afterId='',limit=100}={}) {
+  const accounts=(await readRecords(stores.Account,{recurring_expense:{$exists:true}}))
+    .filter(account=>account.recurring_expense?.versions?.some(v=>v.enabled && v.auto_accrue===true));
+  const bills=await rowsByIds(stores.Bill,'recurring_account_id',accounts.map(a=>a.id),{accounting_source:'recurring_expense'});
+  const booked=new Set(bills.map(b=>b.id)), prepaid=bills.filter(b=>b.recurring_prepaid), due=[], issues=[];
+  for(const account of accounts){
+    try {
+      for(const month of recurringMonths(account.recurring_expense,today.slice(0,7))){
+        const version=recurringVersion(account.recurring_expense,month);
+        if(!version?.enabled || version.auto_accrue!==true)continue;
+        const row=occurrence(account,month);
+        if(row.bill_date>today || booked.has(row.id) || prepaidOccurrence(prepaid,account.id,month,today,{supplierId:row.supplier_id}))continue;
+        due.push({key:account.id+'/'+month,row});
+      }
+    }catch{issues.push({account_id:account.id,message:'Review the recurring expense schedule and prepaid coverage.'});}
+  }
+  due.sort((a,b)=>a.key.localeCompare(b.key));
+  const start=due.findIndex(item=>item.key.localeCompare(afterId)>0);
+  const ordered=start>0?[...due.slice(start),...due.slice(0,start)]:due;
+  const batch=ordered.slice(0,limit);
+  let posted=0;
+  for(const {row} of batch){
+    try{
+      const created=await transact(async()=>{
+        const account=await stores.Account.get(row.account_id);
+        const version=recurringVersion(account?.recurring_expense,row.period);
+        if(!version?.enabled || version.auto_accrue!==true || !version.authorized_by || occurrence(account,row.period).token!==row.token)return false;
+        if(await stores.Bill.get(row.id))return false;
+        const bill=await monthlyExpenseBill(stores,account,row,version.authorized_by,today);
+        await stores.AuditLog.create({action:'auto_accrue_recurring_expense',module:'accounting',entity_type:'Bill',entity_id:bill.id,
+          user_id:version.authorized_by,audit_source:'server_verified',description:account.name+' / '+row.period,
+          recurring_period:row.period,recurring_account_id:account.id,recurring_journal_id:bill.journal_id,
+          recurring_authorized_at:version.authorized_at,recurring_automatic:true});
+        return true;
+      });
+      if(created)posted++;
+    }catch(error){issues.push({account_id:row.account_id,period:row.period,message:error.code?'Review the recurring bill or accounting period.':error.message});}
+  }
+  return {posted,issues,afterId:batch.length && batch.length<ordered.length ? batch.at(-1).key : ''};
+}
+
+export async function recordRecurringExpense(stores,context,body,{today=businessDate()}={}){
+  access(context,true);
+  if(['prepay','recognizePrepaid'].includes(body.action))return recordPrepayment(stores,context,body,{today});
+  if(!['accrue','pay'].includes(body.action)||!/^[\w-]{16,80}$/.test(body.requestKey||''))throw Error('Reopen the recurring expense form for a valid action and save reference.');
+  const eventId='REP-'+hash([context.user.id,body.requestKey]),payload=JSON.stringify(body),previous=await stores.AuditLog.get(eventId);
+  if(previous){if(previous.recurring_request_payload!==payload)throw Error('This reference belongs to a different recurring expense action.');return {...previous.recurring_result,reused:true};}
+  const account=await stores.Account.get(body.accountId),month=String(body.period||'');monthIndex(month);
+  if(month>today.slice(0,7))throw Error('Future recurring expenses cannot be posted.');
+  const row=account&&occurrence(account,month);
+  if(!row||row.token!==body.token)throw Error('The recurring charge changed. Refresh before posting.');
+  let bill=await monthlyExpenseBill(stores,account,row,context.user.id,today);
+  const svc={entities:stores};
   let payment=null;
   if(body.action==='pay'){
     const amount=cents(body.amount,'payment amount')/100,date=journalDate(body.date),reference=String(body.reference||'').trim();

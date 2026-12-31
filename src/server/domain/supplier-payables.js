@@ -13,7 +13,7 @@ export async function purchaseSettlementLimit(stores,po,billId){
 const payable=account=>active(account)&&account.account_type==='liability'&&account.normal_balance==='credit';
 const fail=()=>Error('Reconcile the original supplier journal and account before making this payment.');
 
-async function verifiedJournal(stores,id){
+export async function verifiedJournal(stores,id){
   const journal=id?await stores.JournalEntry.get(id):null;
   if(!journal||journal.status!=='posted'||journal.reversed_by_journal||journal.reversal_of)throw fail();
   journalDate(journal.entry_date);
@@ -56,7 +56,7 @@ export async function supplierPrepaymentAccount(stores){
   return account;
 }
 
-async function supplierPaymentSource(stores,payment){
+export async function supplierPaymentSource(stores,payment){
   if(payment.status!=='posted'||payment.party_type!=='supplier'||payment.payment_type!=='supplier_payment'||!journalCents(payment.amount))throw fail();
   const {journal,lines}=await verifiedJournal(stores,payment.journal_id);
   const tx=journal.source_document_type==='TreasuryTransaction'?await stores.TreasuryTransaction.get(journal.source_document_id):null;

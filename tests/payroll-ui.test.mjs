@@ -9,8 +9,8 @@ import { canOpenFieldPath } from '../src/lib/permissions.js';
 const require=createRequire(import.meta.url);let compiled;
 async function renderer() {
   if(compiled)return compiled;
-  const out=await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Payroll from './src/components/payroll/PayrollWorkspace.jsx';export const render=()=>renderToStaticMarkup(React.createElement(Payroll));export const markup=element=>renderToStaticMarkup(element);`,resolveDir:process.cwd(),loader:'jsx'},bundle:true,format:'cjs',platform:'node',write:false,plugins:[{name:'payroll-ui',setup(b){
-    b.onResolve({filter:/^react$/},a=>/(PayrollWorkspace|PayrollSettlementPanel|PayrollAdvancePanel|MobilePayslipCard)\.jsx$/.test(a.importer)?{path:a.importer,namespace:'hooks'}:undefined);
+  const out=await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Payroll from './src/components/payroll/PayrollWorkspace.jsx';export const render=()=>renderToStaticMarkup(React.createElement(Payroll));export const markup=element=>renderToStaticMarkup(element);export {setLanguage} from './src/lib/i18n.js';`,resolveDir:process.cwd(),loader:'jsx'},bundle:true,format:'cjs',platform:'node',write:false,plugins:[{name:'payroll-ui',setup(b){
+    b.onResolve({filter:/^react$/},a=>/(PayrollWorkspace|PayrollSourceMatches|PayrollSettlementPanel|PayrollAdvancePanel|MobilePayslipCard)\.jsx$/.test(a.importer)?{path:a.importer,namespace:'hooks'}:undefined);
     b.onLoad({filter:/.*/,namespace:'hooks'},a=>({contents:`import React from ${JSON.stringify(require.resolve('react'))};const key=${JSON.stringify(a.path)};export default {...React,createElement:(tag,props,...children)=>{globalThis.__payrollUI.capture(tag,props,children);return React.createElement(tag,props,...children);}};export const useState=v=>globalThis.__payrollUI.state(key,v),useRef=v=>globalThis.__payrollUI.ref(key,v),useEffect=(f,d)=>globalThis.__payrollUI.effect(key,f,d);export const useCallback=(fn,deps)=>{const slot=globalThis.__payrollUI.ref(key,null);if(!slot.current||deps.some((value,index)=>!Object.is(value,slot.current.deps[index])))slot.current={fn,deps};return slot.current.fn;};`,resolveDir:process.cwd()}));
     const mocks={
       '@/hooks/usePhoneLayout':'export const usePhoneLayout=()=>Boolean(globalThis.__payrollUI.phone);',
@@ -22,16 +22,16 @@ async function renderer() {
       '@/components/ui/dialog':`import React from 'react';export const Dialog=({children})=>React.createElement('div',null,children);export const DialogContent=Dialog,DialogDescription=Dialog,DialogHeader=Dialog,DialogTitle=Dialog;`,
     };
     b.onResolve({filter:/^@\//},a=>mocks[a.path]?{path:a.path,namespace:'leaf'}:undefined);b.onLoad({filter:/.*/,namespace:'leaf'},a=>({contents:mocks[a.path],resolveDir:process.cwd()}));
-  }}]});const mod={exports:{}};new Function('require','module','exports',out.outputFiles[0].text)(require,mod,mod.exports);compiled=mod.exports.render;compiled.markup=mod.exports.markup;return compiled;
+  }}]});const mod={exports:{}};new Function('require','module','exports',out.outputFiles[0].text)(require,mod,mod.exports);compiled=mod.exports.render;compiled.markup=mod.exports.markup;compiled.setLanguage=mod.exports.setLanguage;return compiled;
 }
 const current=businessDate();
 const data=role=>({role,runs:[{id:'run',period_name:current.slice(0,7),status:role==='cashier'?'posted':'calculated'}],run:{id:'run',period_name:current.slice(0,7),status:role==='cashier'?'posted':'calculated',payroll_workflow_version:2,payroll_revision:1,total_gross:1000,total_net:1000,total_paid:0,total_outstanding:1000,payroll_posted_date:current.slice(0,8)+'01',payroll_approval_date:current},lines:[{id:'line',employee_id:'staff',employee_name:'Employee',base_salary:1000,gross_pay:1000,net_pay:1000,requested_base_salary:1000,amount_paid:0,outstanding_amount:1000}],treasury_accounts:[{id:'till',name:'Cash desk',balance:600}],accounts:[],payments:[],history:[]});
-async function setup(role,{workspace=data(role),phone=false,search=''}={}) {
+async function setup(role,{workspace=data(role),phone=false,search='',language='en'}={}) {
   const render=await renderer(),r=hookRuntime(),before=r.beforeRender.bind(r),capture=r.capture.bind(r),old={fetch:globalThis.fetch,window:globalThis.window,document:globalThis.document};
   r.workspace=workspace;r.phone=phone;r.search=search;r.elements=[];r.inputs=[];r.capture=(tag,props,children)=>{capture(tag,props,children);r.elements.push({tag,props:props || {},children});};r.beforeRender=()=>{before();r.elements=[];r.inputs=[];};globalThis.__payrollUI=r;
-  globalThis.fetch=async()=>Response.json(r.workspace);globalThis.window={addEventListener(){},removeEventListener(){}};globalThis.document={visibilityState:'visible',addEventListener(){},removeEventListener(){}};
+  globalThis.fetch=async()=>Response.json(r.workspace);globalThis.window={addEventListener(){},removeEventListener(){}};globalThis.document={documentElement:{},visibilityState:'visible',addEventListener(){},removeEventListener(){}};render.setLanguage(language);
   const paint=()=>{r.beforeRender();return render();};paint();await r.flush();paint();
-  const close=()=>{r.cleanup();Object.assign(globalThis,old);delete globalThis.__payrollUI;};
+  const close=()=>{render.setLanguage('en');r.cleanup();Object.assign(globalThis,old);delete globalThis.__payrollUI;};
   const field=(name,value)=>{const element=r.elements.find(e=>e.props.label===name);assert.ok(element,name);element.children[0].props.onChange({target:{value}});};
   const action=name=>{const cell=r.table.columns.find(c=>c.key==='_action').render(null,r.table.data[0]);const button=cell.props.children.find(c=>c && c.props.children===name);assert.ok(button,name);button.props.onClick();};
   return {r,paint,close,field,action,markup:render.markup};
@@ -42,6 +42,44 @@ test('GM can edit and save an individual requested payslip; failed saves retain 
     assert.match(html,/Connection interrupted/);assert.equal(r.inputs.find(p=>p['aria-label']==='Base pay for this period').value,'1100');assert.equal(requests[0].changes.adjustment_reference,'CONTRACT-001');assert.equal(requests[0].revision,1);assert.equal(requests[0].action,'reviewLine');
   }finally{f.close();}
 });
+
+
+test('French payroll names the employee and amount fields for each historical allocation',async()=>{
+  const workspace=data('admin'),date=current.slice(0,8)+'01';
+  workspace.prior_salary_postings={amount:100,matchable:true,token:'verifie',sources:[
+    {journal_id:'journal-id',journal_number:'JV-100',line_id:'l',date,amount:100},
+  ]};
+  const gm=await setup('admin',{workspace,language:'fr',phone:true});
+  try{
+    assert.match(gm.paint(),/Rapprocher les salaires déjà versés/);
+    assert.ok(gm.r.elements.some(e=>e.tag==='select'&&e.props['aria-label']==='Salarié pour JV-100, affectation 1'));
+    assert.ok(gm.r.inputs.some(input=>input['aria-label']==='Montant pour JV-100, affectation 1'));
+  }finally{gm.close();}
+  const cashier=await setup('cashier',{language:'fr',phone:true});
+  try{
+    const html=cashier.paint();
+    assert.match(html,/Règlements par salarié/);assert.match(html,/aria-label="État du règlement"/);
+    assert.doesNotMatch(html,/Employee salary payments|Employee settlement|Payment status/);
+  }finally{cashier.close();}
+});
+
+test('GM can select the second worker and review only that payslip',async()=>{
+  const workspace=data('admin');
+  workspace.lines.push({...workspace.lines[0],id:'slip-b',employee_id:'b',employee_name:'Second worker',net_pay:300,base_salary:300});
+  const f=await setup('admin',{workspace,phone:true}),{r,paint}=f,requests=[];
+  r.save=async body=>{requests.push(body);return {};};
+  try{
+    r.elements.find(e=>e.tag==='select'&&e.props['aria-label']==='Review payslip').props.onChange({target:{value:'slip-b'}});
+    assert.match(paint(),/Payslip [—-] Second worker/);
+    r.inputs.find(input=>input['aria-label']==='Base pay for this period').onChange({target:{value:'350'}});
+    paint();f.field('Review / adjustment reason','Contract review');paint();f.field('Contract / attendance / payroll evidence reference','NOV-REVIEW');
+    paint();r.elements.find(e=>e.tag==='input'&&e.props.type==='checkbox').props.onChange({target:{checked:true}});
+    paint();await r.buttons.find(b=>b.label==='Save reviewed payslip').onClick();
+    assert.equal(requests.length,1);assert.equal(requests[0].lineId,'slip-b');assert.equal(Number(requests[0].changes.base_salary),350);
+    assert.equal(workspace.lines[0].base_salary,1000);
+  }finally{f.close();}
+});
+
 test('Cashier receives full/partial payment controls without salary-edit or approval controls and retains the retry reference after failure',async()=>{
   const f=await setup('cashier'),{r,paint}=f,requests=[];r.save=async body=>{requests.push(body);throw Error('Insufficient funds');};
   try{assert.equal(r.buttons.some(b=>/Approve & record|New payroll run/.test(b.label)),false);f.action('Pay salary');paint();r.elements.find(e=>e.tag==='select' && e.props['aria-label']==='Salary treasury account').props.onChange({target:{value:'till'}});paint();r.buttons.find(b=>b.label==='Use available amount').onClick();paint();assert.equal(r.inputs.find(p=>p['aria-label']==='Salary payment amount').value,'600');f.field('Receipt / transfer reference','SALARY-001');paint();await r.buttons.find(b=>b.label==='Record salary payment').onClick();assert.match(paint(),/Insufficient funds/);assert.ok(r.elements.find(e=>e.tag==='fieldset'&&e.props.disabled));await r.buttons.find(b=>b.label==='Retry salary payment').onClick();paint();assert.equal(requests[0].amount,'600');assert.equal(requests[0].requestKey,requests[1].requestKey);assert.equal(requests[0].lineId,'line');assert.equal(requests[0].accountId,'till');
@@ -94,6 +132,54 @@ test('a December payroll link prepares only December or opens an existing earned
   try{await cashier.r.flush();assert.match(cashier.paint(),/No approved payroll for December 2026/);assert.ok(!cashier.r.buttons.some(b=>b.label==='Prepare salary requests'));}finally{cashier.close();}
 });
 
+
+
+test('GM reviews a payslip and splits an earlier 95,000 FCFA salary payment between two employees before approval',async()=>{
+  const workspace=data('admin'),date=current.slice(0,8)+'01';
+  workspace.lines[0]={...workspace.lines[0],base_salary:125000,net_pay:125000,payroll_reviewed_by:'gm'};
+  workspace.lines.push({...workspace.lines[0],id:'second-slip',employee_id:'second',employee_name:'Second employee',base_salary:75000,net_pay:75000});
+  workspace.run.total_net=200000;
+  workspace.prior_salary_postings={amount:95000,journal_count:1,matchable:true,token:'review-signature',sources:[
+    {journal_id:'cash-journal',journal_number:'JV-NOV',line_id:'wages-debit',date,amount:95000,description:'Salary paid from petty cash'},
+  ]};
+  const f=await setup('admin',{workspace}),{r,paint}=f,requests=[];
+  const button=label=>r.buttons.find(b=>b.label===label);
+  const assign=(n,id)=>r.elements.find(e=>e.tag==='select'&&e.props['aria-label']==='Employee for JV-NOV, allocation '+n).props.onChange({target:{value:id}});
+  const amount=(n,value)=>r.inputs.find(input=>input['aria-label']==='Amount for JV-NOV, allocation '+n).onChange({target:{value}});
+  r.save=async input=>{requests.push(input);return {};};
+  try{
+    assert.match(paint(),/Salary paid from petty cash/);assert.equal(button('Approve & record payables').disabled,true);
+    r.elements.find(e=>e.tag==='select'&&e.props['aria-label']==='Review payslip').props.onChange({target:{value:'second-slip'}});
+    paint();assert.equal(r.inputs.find(input=>input['aria-label']==='Base pay for this period').value,'75000');
+    assert.equal(button('Save reviewed payslip').disabled,false);
+    await button('Save reviewed payslip').onClick();paint();
+    assert.equal(requests[0].action,'reviewLine');assert.equal(requests[0].lineId,'second-slip');
+    assign(1,'second');assert.match(paint(),/Matched payments exceed net pay for Second employee/);
+    amount(1,'50000');paint();button('Split payment').onClick();paint();
+    assign(2,'staff');paint();assert.equal(button('Approve & record payables').disabled,false);
+    button('Approve & record payables').onClick();let html=paint();assert.match(html,/Earlier salary payments/);assert.match(html,/105,000 XAF/);
+    await r.buttons.filter(b=>b.label==='Approve & record payables').at(-1).onClick();
+    assert.equal(requests.length,2);assert.equal(requests[1].priorSalaryToken,'review-signature');
+    assert.deepEqual(requests[1].priorSalaryMatches,[{sourceLineId:'wages-debit',employeeId:'second',amount:50000},{sourceLineId:'wages-debit',employeeId:'staff',amount:45000}]);
+  }finally{f.close();}
+});
+
+test('cashier filters names by settlement and sees earlier journals only for the selected employee',async()=>{
+  const workspace=data('cashier'),base=workspace.lines[0];
+  workspace.lines.push({...base,id:'part',employee_id:'second',employee_name:'Second employee',amount_paid:250,outstanding_amount:750,prior_salary_payments:[{journal_id:'j2',journal_number:'JV-PAID-2',source_line_id:'line2',date:current,amount:250}]},
+    {...base,id:'full',employee_id:'third',employee_name:'Paid employee',amount_paid:1000,outstanding_amount:0});
+  const f=await setup('cashier',{workspace,phone:true}),{r,paint}=f;
+  const filter=label=>r.buttons.find(b=>b['aria-pressed']!==undefined&&b.label.startsWith(label)).onClick();
+  try{
+    filter('Partly paid');paint();assert.deepEqual(r.table.data.map(row=>row.id),['part']);
+    r.elements.find(e=>e.tag==='select'&&e.props['aria-label']==='Employee settlement').props.onChange({target:{value:'part'}});
+    const html=paint();assert.match(html,/Earlier salary payment/);assert.match(html,/href="\/accounting\/journals\/j2"/);
+    filter('Paid');assert.doesNotMatch(paint(),/JV-PAID-2/);assert.deepEqual(r.table.data.map(row=>row.id),['full']);
+    r.elements.find(e=>e.tag==='select'&&e.props['aria-label']==='Employee settlement').props.onChange({target:{value:'full'}});
+    paint();assert.equal(r.buttons.find(b=>b.label==='Pay selected').disabled,true);
+    filter('Unpaid');paint();assert.deepEqual(r.table.data.map(row=>row.id),['line']);
+  }finally{f.close();}
+});
 
 test('Cashier selects one employee, enters an actual partial amount and sees salary and treasury remainders',async()=>{
  const workspace=data('cashier');workspace.run.total_net=1600;workspace.run.total_gross=1600;workspace.run.total_paid=200;workspace.run.total_outstanding=1400;workspace.lines[0]={...workspace.lines[0],amount_paid:200,outstanding_amount:800};workspace.lines.push({...workspace.lines[0],id:'second-line',employee_id:'second',employee_name:'Second employee',net_pay:600,base_salary:600,gross_pay:600,amount_paid:0,outstanding_amount:600});workspace.payments=[{id:'paid-first',payroll_line_id:'line',party_name:'Employee',payment_date:current,amount:200,payment_number:'SAL-FIRST',reference:'FIRST-INSTALLMENT',treasury_account_name:'Cash desk'}];

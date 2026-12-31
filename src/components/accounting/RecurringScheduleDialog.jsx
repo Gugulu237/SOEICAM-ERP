@@ -29,6 +29,7 @@ export default function RecurringScheduleDialog({data,account,onClose,onDone,onR
  function chooseCommonExpense(preset){
    const chartMatches=accounts.filter(row=>!row.payroll_managed&&row.account_number===preset.accountNumber);
    const matches=chartMatches.length?chartMatches:accounts.filter(row=>!row.payroll_managed&&preset.names.test(row.name?.trim()));
+   setSettings(previous=>({...previous,auto_accrue:preset.label==='House rent'}));
    setNewName(ui(preset.label));
    setNewNumber('');
    choose(matches.length===0?'__new__':matches.length===1&&!matches[0].recurring_expense?matches[0].id:'');
@@ -44,7 +45,7 @@ export default function RecurringScheduleDialog({data,account,onClose,onDone,onR
 
   <RecurringExpenseSettings value={settings} onChange={setSettings} existing={selected?.recurring_expense} resources={data} canManage={data.can_manage} payrollManaged={selected?.payroll_managed} creatingSchedule={!account} disabled={busy}/>
   <p className="text-xs text-slate-600">{ui('Choose the first month not already included in an opening balance or another bill.')}</p>
-  <p className="text-xs text-slate-600">{ui('Saving a schedule does not post an expense, create a payable or pay cash. Review due charges separately to recognize them.')}</p>
+  {!settings.auto_accrue&&<p className="text-xs text-slate-600">{ui('Saving a schedule does not post an expense, create a payable or pay cash. Review due charges separately to recognize them.')}</p>}
   <div className="flex flex-wrap items-center gap-3 text-xs"><a className="inline-flex min-h-11 items-center font-semibold text-primary underline" href="/purchases?section=suppliers" target="_blank" rel="noreferrer">{ui('Add or manage payees')}</a><a className="inline-flex min-h-11 items-center font-semibold text-primary underline" href="/accounting?tab=accounts" target="_blank" rel="noreferrer">{ui('Manage payable accounts')}</a><Button type="button" variant="outline" size="sm" disabled={busy} onClick={onRefresh}>{ui('Refresh account and payee choices')}</Button></div>
   {selected?.recurring_expense?.versions?.length>0&&<details className="rounded-xl border p-3"><summary className="cursor-pointer text-sm font-semibold">{ui('Saved schedule versions')}</summary><div className="mt-2 divide-y">{selected.recurring_expense.versions.map((version,index)=><div key={index} className="py-2 text-xs"><strong>{version.effective_month} · {ui(version.enabled?'Active':'Paused')}</strong><p className="mt-1 text-muted-foreground">{formatXAF(version.amount)} · {version.supplier_name} · {ui('Due day each month')} {version.due_day}</p><p className="mt-1 text-muted-foreground">{ui('Payable counterpart')}: {version.payable_account_name||(data.payable_accounts||[]).find(row=>row.id===version.payable_account_id)?.name||ui('Saved payable account')}</p></div>)}</div></details>}
   {error&&<p role="alert" className="text-sm text-red-700">{uiMessage(error)}</p>}<DialogFooter><Button type="button" variant="outline" onClick={onClose}>{ui('Cancel')}</Button><Button type="submit" disabled={!valid}>{ui(busy?'Saving...':'Save recurring expense')}</Button></DialogFooter>

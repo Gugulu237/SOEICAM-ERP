@@ -10,7 +10,7 @@ let compiled;
 async function renderer(){
  if(compiled)return compiled;
  const output=await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Workspace,{ChargeDialog} from './src/views/RecurringExpenses.jsx';import Schedule from './src/components/accounting/RecurringScheduleDialog.jsx';import Prepay from './src/components/accounting/PrepaidExpenseDialog.jsx';import PrepaidRegister,{PrepaidRecognitionDialog} from './src/components/accounting/PrepaidExpenseRegister.jsx';import Due from './src/components/accounting/RecurringDueDialog.jsx';import Settings from './src/components/accounting/RecurringExpenseSettings.jsx';export const render=(kind,props)=>renderToStaticMarkup(React.createElement({settings:Settings,charge:ChargeDialog,schedule:Schedule,due:Due,workspace:Workspace,prepay:Prepay,prepaidRegister:PrepaidRegister,recognize:PrepaidRecognitionDialog}[kind],props));`,resolveDir:process.cwd(),loader:'jsx'},bundle:true,jsx:'automatic',platform:'node',format:'cjs',write:false,plugins:[{name:'recurring-ui',setup(b){
-  const component=/(RecurringExpenses|RecurringExpenseSettings|RecurringScheduleDialog|RecurringDueDialog|PrepaidExpenseDialog|PrepaidExpenseRegister)\.jsx$/;
+  const component=/(RecurringExpenses|RecurringExpenseSettings|RecurringScheduleDialog|RecurringDueDialog|PrepaidExpenseDialog|PrepaidExpenseRegister|RentPaymentMatchDialog)\.jsx$/;
   b.onResolve({filter:/^react\/jsx-runtime$/},a=>component.test(a.importer)?{path:'jsx',namespace:'capture'}:undefined);
   b.onLoad({filter:/.*/,namespace:'capture'},()=>({contents:`import {jsx as x,jsxs as xs,Fragment} from ${JSON.stringify(require.resolve('react/jsx-runtime'))};export {Fragment};export const jsx=(tag,props,key)=>{globalThis.__recurringUI.capture(tag,props,props?.children);return x(tag,props,key);};export const jsxs=(tag,props,key)=>{globalThis.__recurringUI.capture(tag,props,props?.children);return xs(tag,props,key);};`,resolveDir:process.cwd()}));
   b.onResolve({filter:/^react$/},a=>component.test(a.importer)?{path:a.importer,namespace:'hooks'}:undefined);
@@ -149,10 +149,10 @@ test('rent and internet shortcuts reuse company accounts, retain drafts and open
  try{
   draw();await r.flush();assert.match(draw(),/href="\/payroll"[^>]*>Monthly payroll/);
   data.can_manage=false;assert.doesNotMatch(draw(),/>Monthly payroll</);data.can_manage=true;
-  draw();click('House rent');draw();assert.equal(accountSelect().value,rent.id);
+  draw();click('House rent');assert.match(draw(),/Record payments separately/);assert.equal(accountSelect().value,rent.id);
   assert.equal(element(r,'select',e=>e.props['aria-label']==='Payable counterpart').value,'test-payable');
   element(r,'input',e=>e.props.max==='1000000000000').onChange({target:{value:'23000'}});
-  draw();click('Internet bill');assert.match(draw(),/A monthly schedule already exists for Connexion/);
+  draw();click('Internet bill');assert.doesNotMatch(draw(),/Record payments separately/);assert.match(draw(),/A monthly schedule already exists for Connexion/);
   assert.equal(accountSelect().value,'');assert.equal(element(r,'option',e=>e.props.value===internet.id).disabled,true);
   assert.equal(button(r,'Save recurring expense').disabled,true);button(r,'Edit recurring expense').onClick();assert.deepEqual(edits,[internet]);
   data.accounts=data.accounts.filter(a=>a!==internet);draw();click('Internet bill');draw();assert.equal(accountSelect().value,'__new__');
@@ -222,6 +222,50 @@ test('recurring landing exposes direct setup and grouped real unpaid balances wi
   assert.match(mobile.slice(0,firstDrawer),/href="\/payroll\?month=2026-11"/);
   assert.match(mobile.slice(0,firstDrawer),/Accrue due charges \/ pay later/);
   assert.equal(calls.length,1);assert.equal(calls[0],undefined);
+ }finally{r.cleanup();globalThis.window=previousWindow;delete globalThis.__recurringUI;}
+});
+
+test('December rent matching reviews older unpaid bills across periods and confirms the original payment',async()=>{
+ const render=await renderer(),r=runtime(),previousWindow=globalThis.window;
+ globalThis.__recurringUI=r;r.phone=true;
+ globalThis.window={addEventListener(){},removeEventListener(){},matchMedia:()=>({matches:true})};
+ const period={from:'2026-12-01',to:'2026-12-31'},calls=[];
+ const rent=(month,supplier='landlord',paid=false)=>({...row,id:month,bill_id:'bill-'+month,period:month,
+   account_number:'6300',supplier_id:supplier,supplier_name:supplier==='landlord'?'Bailleur principal':'Second landlord',
+   bill_date:month+'-01',due_date:month+'-01',amount:130000,balance:paid?0:130000,status:paid?'paid':'open'});
+ const october=rent('2026-10'),november=rent('2026-11'),december=rent('2026-12','other'),paid=rent('2026-09','landlord',true);
+ const data={...setupData(),date:'2026-12-31',accounts:[{id:'rent',name:'Rent',account_number:'6300'}],summaries:[],pending_total:0};
+ const preview={supplierName:'Bailleur principal',journalNumber:'JV-DEC',paymentDate:'2026-12-10',serviceMonths:['2026-10','2026-11'],amount:260000,feeAmount:0,total:260000,reviewToken:'b'.repeat(64)};
+ r.request=async(body,range)=>{
+   calls.push({body,range});
+   if(!body)return {...data,rows:range?.from?[december]:[paid,october,november,december]};
+   if(body.action==='previewRentMatch')return preview;
+   assert.equal(body.action,'matchRentPayment');return {};
+ };
+ const draw=()=>{r.beforeRender();return render('workspace',{});};
+ const checkboxes=()=>r.elements.filter(e=>e.tag==='input'&&e.props.type==='checkbox').map(e=>e.props);
+ try{
+   draw();await r.flush();draw();
+   element(r,'period-picker').onChange(period);draw();await r.flush();
+   const filtered=draw();assert.doesNotMatch(filtered,/Bailleur principal/);assert.match(filtered,/Second landlord/);
+   button(r,'Match a recorded rent payment').onClick();draw();await r.flush();
+   const open=draw();assert.match(open,/Bailleur principal/);assert.equal(checkboxes().length,3);
+   assert.deepEqual(calls.map(c=>c.range),[{from:'',to:''},period,undefined]);assert.ok(calls.every(c=>c.body===undefined));
+   assert.equal(button(r,'Review match').disabled,true);
+   element(r,'input',e=>e.props.maxLength===100).onChange({target:{value:' JV-DEC '}});draw();
+   checkboxes()[0].onChange({target:{checked:true}});draw();assert.equal(checkboxes()[2].disabled,true);
+   checkboxes()[1].onChange({target:{checked:true}});draw();
+   assert.equal(button(r,'Review match').disabled,false);
+   const form=()=>element(r,'form');await form().onSubmit({preventDefault(){}});
+   const review=draw();assert.match(review,/2026-10, 2026-11/);assert.match(review,/260[,\s]000/);assert.match(review,/JV-DEC/);
+   let writes=calls.flatMap(c=>c.body?[c.body]:[]);
+   assert.deepEqual(writes,[{journalNumber:'JV-DEC',billIds:[october.bill_id,november.bill_id],feeAmount:0,feeAccountId:'',action:'previewRentMatch'}]);
+   assert.ok(button(r,'Confirm rent match'));assert.equal(checkboxes().length,0);
+   await form().onSubmit({preventDefault(){}});
+   const completed=draw();assert.match(completed,/Rent payment matched to the selected months/);
+   writes=calls.flatMap(c=>c.body?[c.body]:[]);
+   assert.deepEqual(writes[1],{...writes[0],action:'matchRentPayment',reviewToken:preview.reviewToken});assert.equal(writes.length,2);
+   assert.deepEqual(calls.at(-1).range,period);assert.equal(element(r,'period-picker').from,period.from);
  }finally{r.cleanup();globalThis.window=previousWindow;delete globalThis.__recurringUI;}
 });
 

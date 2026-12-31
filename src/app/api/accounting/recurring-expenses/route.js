@@ -2,6 +2,7 @@ import {authenticateRequest,apiError,checkOrigin} from '@/server/auth';
 import {serviceEntities} from '@/server/entities';
 import {database,transaction} from '@/server/db';
 import {recurringExpenseWorkspace,recordRecurringExpense,configureRecurringExpense,previewDueAccrual,accrueDueExpenses} from '@/server/domain/recurring-expenses';
+import {rentPaymentMatch} from '@/server/domain/rent-payment-match';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const headers={'Cache-Control':'private, no-store'};
@@ -20,6 +21,10 @@ export async function POST(request){
     return Response.json(await transaction(async()=>{
       if(['configure','prepay'].includes(body.action))await database().unsafe('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['chart-of-accounts']);
       await database().unsafe('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['recurring-expenses']);
+      if(['previewRentMatch','matchRentPayment'].includes(body.action)){
+        await database().unsafe('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['manual-journals']);
+        return rentPaymentMatch(serviceEntities,context,body);
+      }
       if(body.action==='configure')return configureRecurringExpense(serviceEntities,context,body);
       if(body.action==='previewDueAccrual')return previewDueAccrual(serviceEntities,context,body);
       if(body.action==='accrueDue')return accrueDueExpenses(serviceEntities,context,body);

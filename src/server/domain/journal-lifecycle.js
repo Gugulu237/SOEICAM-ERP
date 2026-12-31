@@ -13,6 +13,8 @@ export async function journalLifecycle(stores,context,body,{atomicCorrectionPlan
  const journal=await stores.JournalEntry.get(String(body.journalId||''));
  if(!journal)throw Error('Choose an existing journal.');
  if(!isManualJournal(journal))throw Error('Use the original business workflow to correct this journal and its linked stock, cash or payroll records.');
+ if(journal.rent_matched_journal_id && ['reverse','correctManual','previewCorrection','previewReversal'].includes(body.action))throw Error('This journal settled rent bills. Review its rent settlement before correcting the journal.');
+ if(journal.payroll_matched_run_id && ['reverse','correctManual','previewCorrection','previewReversal'].includes(body.action))throw Error('This salary payment is allocated to approved payroll. Reconcile the payroll allocation before changing its journal.');
  if(body.action==='updateDraft')return updateManualDraft(stores,context,body,journal);
  if(body.action==='previewCorrection')return previewManualCorrection(stores,context,body,journal);
  if(body.action==='correctManual')return correctManualJournal(stores,context,body,journal,(next,plan)=>journalLifecycle(stores,context,next,{atomicCorrectionPlan:plan}));

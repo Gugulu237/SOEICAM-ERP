@@ -13,6 +13,7 @@ const built = await build({
     "export {serviceEntities} from './src/server/entities.js';",
     "export {computeActivity,netProfit} from './src/lib/statements.js';",
     "export {postJournal} from './src/server/domain/field-ops.js';",
+    "export {runAutomaticExpenseAccruals} from './src/server/domain/recurring-expenses.js';",
     "export {runDuePrepayments} from './src/server/domain/recurring-prepayment-run.js';",
   ].join('\n') },
   bundle: true, format: 'esm', platform: 'node', write: false, tsconfig: 'jsconfig.json',
@@ -29,7 +30,7 @@ const built = await build({
     builder.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:modules[args.path]}));
   }}],
 });
-const {GET,POST,serviceEntities:s,computeActivity,netProfit,postJournal,runDuePrepayments} =
+const {GET,POST,serviceEntities:s,computeActivity,netProfit,postJournal,runDuePrepayments,runAutomaticExpenseAccruals} =
   await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text+'\n//# sourceURL=recurring-http-fixture.mjs').toString('base64'));
 
 const endpoint = 'http://localhost/api/accounting/recurring-expenses';
@@ -110,6 +111,141 @@ test('rent entered in December accrues to its service months and settlement affe
   assert.equal((await s.Payment.list()).length,1);
   assert.equal((await s.TreasuryTransaction.list()).length,1);
   assert.deepEqual((await s.Bill.list()).map(b=>Number(b.balance)).sort((a,b)=>a-b),[0,130000]);
+});
+
+test('matches a December cash journal to October and November rent and the actual December fee once',async t=>{
+  const fixture=await seed(t,'2026-12-04');
+  await action({action:'configure',requestKey:crypto.randomUUID(),accountId:'rent',expectedRevision:0,
+    settings:{enabled:true,amount:130000,supplier_id:'company',payable_account_id:'supplier-ap',
+      effective_month:'2026-10',effective_date:'2026-10-01',due_day:28}});
+  const rows=(await workspace()).rows.filter(r=>r.period<'2026-12').map(selection);
+  const proposal=await action({action:'previewDueAccrual',rows});
+  await action({action:'accrueDue',rows,confirmed:true,reviewToken:proposal.token,requestKey:crypto.randomUUID()});
+  const source=await fixture.transaction(async()=>{
+    const {journal}=await postJournal({entities:s},{entryDate:'2026-12-04',description:'Rent paid in arrears',
+      sourceModule:'manual',sourceDocumentType:'manual_journal',sourceDocumentId:'MAN-rent-test',userId:'finance-test',
+      lines:[{account_id:'rent',debit:263000,credit:0},{account_id:'cash',debit:0,credit:263000}]});
+    await s.TreasuryAccount.update('bank',{balance:237000});
+    return journal;
+  });
+  const bills=await s.Bill.list(),request={journalNumber:source.journal_number,billIds:bills.map(b=>b.id),feeAmount:3000,feeAccountId:'insurance'};
+  const preview=()=>action({...request,action:'previewRentMatch'});
+  const previewError=change=>action({...request,...change,action:'previewRentMatch'},false);
+  assert.match((await previewError({billIds:[bills[0].id]})).error,/equal/);
+  assert.match((await previewError({feeAccountId:'rent'})).error,/fee/);
+  assert.match((await previewError({billIds:[bills[0].id,bills[0].id]})).error,/Select/);
+  const first=await preview();
+  assert.deepEqual(first.serviceMonths,['2026-10','2026-11']);
+  assert.deepEqual([first.amount,first.feeAmount,first.total],[260000,3000,263000]);
+  assert.equal((await s.Payment.list()).length,0);
+  const pending=await s.Payment.create({bill_id:bills[0].id,payment_type:'supplier_payment',party_type:'supplier',party_id:'company',payment_date:'2026-12-04',status:'approved',amount:130000});
+  assert.match((await previewError({})).error,/payments or allocations/);
+  await s.Payment.update(pending.id,{status:'cancelled'});
+  const commit={...request,action:'matchRentPayment',reviewToken:first.reviewToken};
+  assert.match((await action(commit,false)).error,/changed/);
+  const second=await preview();
+  commit.reviewToken=second.reviewToken;
+  const saved=await action(commit);
+  assert.equal((await action(commit)).reused,true);
+  assert.match((await action({...commit,feeAmount:2000},false)).error,/already/);
+  const period=await statements();
+  assert.equal(period('2026-10-01','2026-10-31').profit,-130000);
+  assert.equal(period('2026-11-01','2026-11-30').profit,-130000);
+  const dec=period('2026-12-01','2026-12-31');
+  assert.equal(dec.profit,-3000);
+  assert.equal(dec.activity.rent.period,0);
+  assert.equal(dec.activity.cash.period,-263000);
+  assert.equal(dec.activity['supplier-ap'].closing,0);
+  assert.equal((await s.Supplier.get('company')).balance,0);
+  assert.equal((await s.TreasuryAccount.get('bank')).balance,237000);
+  assert.equal((await s.TreasuryTransaction.list()).length,0);
+  assert.equal((await s.PaymentAllocation.list()).length,2);
+  assert.deepEqual((await s.Bill.list()).map(b=>[b.status,b.amount_paid,b.balance]),[['paid',130000,0],['paid',130000,0]]);
+  const payment=await s.Payment.get(saved.paymentId);
+  assert.deepEqual([payment.amount,payment.payment_date,payment.rent_payment_source_journal_id],[260000,'2026-12-04',source.id]);
+  assert.equal((await s.JournalEntry.get(source.id)).rent_matched_journal_id,saved.adjustmentJournalId);
+});
+
+test('rent match uses only the verified remaining debt and rejects reversed or closed-period cash journals',async t=>{
+  const fixture=await seed(t,'2026-12-05');
+  await action({action:'configure',requestKey:crypto.randomUUID(),accountId:'rent',expectedRevision:0,
+    settings:{enabled:true,amount:130000,supplier_id:'company',payable_account_id:'supplier-ap',
+      effective_month:'2026-11',effective_date:'2026-11-01',due_day:28}});
+  const rows=(await workspace()).rows.filter(r=>r.period==='2026-11').map(selection);
+  const due=await action({action:'previewDueAccrual',rows});
+  await action({action:'accrueDue',rows,confirmed:true,reviewToken:due.token,requestKey:crypto.randomUUID()});
+  const row=(await workspace()).rows.find(r=>r.period==='2026-11');
+  await action({action:'pay',...selection(row),requestKey:crypto.randomUUID(),treasuryAccountId:'bank',
+    date:'2026-12-01',amount:10000,reference:'First instalment'});
+  const {journal}=await fixture.transaction(()=>postJournal({entities:s},{entryDate:'2026-12-04',description:'Balance of rent',
+    sourceModule:'manual',sourceDocumentType:'manual_journal',sourceDocumentId:'MAN-rent-partial',userId:'finance-test',
+    lines:[{account_id:'rent',debit:120000,credit:0},{account_id:'cash',debit:0,credit:120000}]}));
+  const request={action:'previewRentMatch',journalNumber:journal.journal_number,billIds:[row.bill_id],feeAmount:0};
+  await s.JournalEntry.update(journal.id,{reversed_by_journal:'existing-reversal'});
+  assert.match((await action(request,false)).error,/reversed/);
+  await s.JournalEntry.update(journal.id,{reversed_by_journal:''});
+  const annual=(await s.AccountingPeriod.list()).find(p=>p.fiscal_year==='2026');
+  await s.AccountingPeriod.update(annual.id,{status:'closed'});
+  assert.match((await action(request,false)).error,/open accounting period/);
+  await s.AccountingPeriod.update(annual.id,{status:'open'});
+  const preview=await action(request);
+  assert.equal(preview.amount,120000);
+  await action({...request,action:'matchRentPayment',reviewToken:preview.reviewToken});
+  assert.deepEqual((await s.PaymentAllocation.list()).map(a=>a.amount).sort((a,b)=>a-b),[10000,120000]);
+  assert.equal((await s.Supplier.get('company')).balance,0);
+  const period=await statements();
+  assert.equal(period('2026-11-01','2026-11-30').profit,-130000);
+  assert.equal(period('2026-12-01','2026-12-31').profit,0);
+  assert.equal(period('2026-12-01','2026-12-31').activity.cash.period,-130000);
+});
+
+test('automatic rent accrues 130,000 per service month, pays landlord arrears once and resumes after downtime',async t=>{
+  const fixture=await seed(t,'2026-11-04');
+  const setup={enabled:true,auto_accrue:true,amount:130000,supplier_id:'company',payable_account_id:'supplier-ap',
+    effective_month:'2026-11',effective_date:'2026-11-07',due_day:28};
+  await action({action:'configure',requestKey:crypto.randomUUID(),accountId:'rent',expectedRevision:0,settings:setup});
+  await action({action:'configure',requestKey:crypto.randomUUID(),accountId:'insurance',expectedRevision:0,settings:{...setup,auto_accrue:false}});
+  const tick=()=>runAutomaticExpenseAccruals(s,fixture.transaction);
+  assert.equal((await tick()).posted,0);
+  t.mock.timers.setTime(noon('2026-12-15'));
+  const december=await tick();
+  assert.deepEqual(december.issues,[]);
+  assert.equal(december.posted,2);
+  assert.equal((await tick()).posted,0);
+  assert.equal((await s.Supplier.get('company')).balance,260000);
+  assert.equal((await s.TreasuryTransaction.list()).length,0);
+  assert.equal((await s.AuditLog.filter({action:'auto_accrue_recurring_expense'})).length,2);
+  const rentBills=(await workspace()).rows.filter(r=>r.account_id==='rent');
+  assert.deepEqual(rentBills.map(row=>row.bill_date),['2026-11-07','2026-12-01']);
+  assert.deepEqual(rentBills.map(row=>row.due_date),['2026-11-28','2026-12-28']);
+  const novemberBill=rentBills.find(row=>row.period==='2026-11');
+  await action({action:'pay',...selection(novemberBill),requestKey:crypto.randomUUID(),treasuryAccountId:'bank',date:'2026-12-15',amount:130000,reference:'November rent settled'});
+  const check=await statements();
+  assert.equal(check('2026-11-01','2026-11-30').profit,-130000);
+  assert.equal(check('2026-12-01','2026-12-31').profit,-130000);
+  assert.equal(check('2026-12-01','2026-12-31').activity.cash.period,-130000);
+  assert.equal((await s.Supplier.get('company')).balance,130000);
+  await action({action:'configure',requestKey:crypto.randomUUID(),accountId:'rent',expectedRevision:1,settings:{...setup,enabled:false,effective_month:'2027-01',effective_date:'2027-01-01'}});
+  t.mock.timers.setTime(noon('2027-01-05'));
+  assert.equal((await tick()).posted,0);
+  assert.equal((await s.Bill.list()).length,2);
+});
+
+test('automatic rent skips prepaid months and retries locked periods in their original month',async t=>{
+  const fixture=await seed(t,'2026-10-05');
+  await action({action:'prepay',requestKey:crypto.randomUUID(),accountId:'rent',supplierId:'company',
+    payableAccountId:'supplier-ap',treasuryAccountId:'bank',paymentDate:'2026-10-05',reference:'October prepayment',startMonth:'2026-10',months:1,total:130000});
+  await action({action:'configure',requestKey:crypto.randomUUID(),accountId:'rent',expectedRevision:0,settings:{
+    enabled:true,amount:130000,auto_accrue:true,supplier_id:'company',payable_account_id:'supplier-ap',effective_month:'2026-10',due_day:1}});
+  const lock=await s.AccountingPeriod.create({name:'November',fiscal_year:'2026',period_number:11,start_date:'2026-11-01',end_date:'2026-11-30',status:'locked'});
+  t.mock.timers.setTime(noon('2026-12-05'));
+  const tick=()=>runAutomaticExpenseAccruals(s,fixture.transaction);
+  const first=await tick();assert.equal(first.posted,1);assert.deepEqual(first.issues.map(i=>i.period),['2026-11']);
+  assert.equal((await s.Supplier.get('company')).balance,130000);
+  await s.AccountingPeriod.update(lock.id,{status:'open'});
+  assert.equal((await tick()).posted,1);
+  assert.equal((await tick()).posted,0);
+  assert.deepEqual((await s.Bill.list()).filter(b=>!b.recurring_prepaid).map(b=>b.bill_date).sort(),['2026-11-01','2026-12-01']);
 });
 
 test('an annual prepaid premium pays once, expenses each coverage month and exhausts its asset exactly', async t => {
