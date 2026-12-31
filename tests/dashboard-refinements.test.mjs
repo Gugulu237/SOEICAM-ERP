@@ -57,7 +57,9 @@ test('Payroll stays inside Employee Dashboard without a separate sidebar entry a
  try{
   const markup=ui.renderSidebar();assert.match(markup,/href="\/team-workspaces"/);assert.doesNotMatch(markup,/Payroll|Approval history|My issued stock|href="\/(?:approval-history|payroll|my-stock)"/);
   globalThis.__dashboardState=0;assert.match(ui.renderEmployee(),/href="\/team-workspaces\?section=payroll"[^>]*>Payroll/);
-  await assert.rejects(ui.PayrollPage({searchParams:Promise.resolve({run:'run-1'})}),{location:'/team-workspaces?section=payroll&run=run-1'});
+  await assert.rejects(ui.PayrollPage({searchParams:Promise.resolve({run:'run-1',month:'2026-11'})}),{location:'/team-workspaces?section=payroll&run=run-1'});
+  await assert.rejects(ui.PayrollPage({searchParams:Promise.resolve({month:'2026-11'})}),{location:'/team-workspaces?section=payroll&month=2026-11'});
+  await assert.rejects(ui.PayrollPage({searchParams:Promise.resolve({month:'2026-13'})}),{location:'/team-workspaces?section=payroll'});
  }finally{delete globalThis.__dashboardSession;delete globalThis.__dashboardParams;delete globalThis.__dashboardState;}
 });
 

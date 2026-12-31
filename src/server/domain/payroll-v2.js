@@ -5,7 +5,7 @@ import { requireActiveContext, forbidden } from '../access.js';
 import { assertModule } from './role-catalogue.js';
 import { readRecords } from './commercial-workspace.js';
 import { round2, postJournal, today } from './field-ops.js';
-import { PAYSLIP_MONEY_FIELDS, payslipAmounts, payrollMoney, payrollPaymentDateFloor, payrollRunMonth } from '../../lib/payroll-values.js';
+import { PAYSLIP_MONEY_FIELDS, payslipAmounts, payrollMoney, payrollPaymentDateFloor, payrollReviewMonth, payrollRunMonth } from '../../lib/payroll-values.js';
 import {authorizePayrollAdvance,disbursePayrollAdvance} from './payroll-advances.js';
 import {allocateAdvances,advanceBalance,eligibleAdvances,payrollAdvances,recordAdvanceOffsets} from './payroll-advance-recovery.js';
 import {accruedSalariesPlan,accruedSalariesAccount,isEmployeeAdvanceAccount} from './payroll-ledger-accounts.js';
@@ -47,9 +47,17 @@ export async function payrollWorkspace(stores,context,runId='') {
   const role=access(context),query=role==='admin'?{}:{status:'posted',payroll_workflow_version:2};
   const runs=(await readRecords(stores.PayrollRun,query)).sort((a,b)=>
     payrollRunMonth(b).localeCompare(payrollRunMonth(a)) || String(b.created_date || '').localeCompare(String(a.created_date || '')));
-  const currentMonth=today().slice(0,7);
-  const currentOrPast=runs.find(row=>payrollRunMonth(row) && payrollRunMonth(row)<=currentMonth);
-  const run=runId?await stores.PayrollRun.get(runId):currentOrPast || runs.at(-1);
+  const businessDay=today();
+  const currentMonth=businessDay.slice(0,7);
+  const reviewMonth=payrollReviewMonth(businessDay);
+  let run;
+  if(runId) {
+    run=await stores.PayrollRun.get(runId);
+  } else if(role==='admin' && reviewMonth!==currentMonth) {
+    run=runs.find(row=>payrollRunMonth(row)===reviewMonth);
+  } else {
+    run=runs.find(row=>payrollRunMonth(row) && payrollRunMonth(row)<=currentMonth) || runs.at(-1);
+  }
   if(runId && (!run || role!=='admin' && (run.status!=='posted' || run.payroll_workflow_version!==2)))throw forbidden('Choose an approved payroll run.');
   const [lines,payments,treasury,accounts,history,staff,advances]=await Promise.all([
     run?readRecords(stores.PayrollLine,{payroll_id:run.id}):[],run?paymentsFor(stores,run.id):[],
@@ -66,6 +74,8 @@ export async function payrollWorkspace(stores,context,runId='') {
   const priorPostings=role==='admin' && run && run.status!=='posted' ? await priorSalaryPostings(stores,accounts,payrollRunMonth(run),treasury) : null;
   const visibleLines=paid.lines.map(line=>{
     const visible={...line,available_advance:available.get(line.employee_id)||0};
+    const startAfterMonth=staff.byId.get(line.employee_id)?.startAfterMonth;
+    if(startAfterMonth)visible.start_after_payroll_month=startAfterMonth;
     if(role!=='admin'&&line.sales_earnings){const {sources,...amounts}=line.sales_earnings;visible.sales_earnings=amounts;}
     return visible;
   });
@@ -226,7 +236,9 @@ export async function payrollAction(stores,context,body) {
   if(['create','recalculate'].includes(body.action)) {
     const existing=body.action==='recalculate'?await stores.PayrollRun.get(String(body.runId || '')):null;
     if(body.action==='recalculate' && (!existing || !openStatuses.includes(existing.status)))throw Error('Only an unapproved payroll run can be recalculated.');
-    if(existing){revision(existing,body);const previous=await readRecords(stores.PayrollLine,{payroll_id:existing.id});if(previous.some(l=>l.payroll_reviewed_by))throw Error('Reviewed payslips retain their adjustments. Edit the payslip instead of recalculating the run.');}
+    if(existing)revision(existing,body);
+    const previous=existing?await readRecords(stores.PayrollLine,{payroll_id:existing.id}):[];
+    if(previous.some(l=>l.payroll_reviewed_by))throw Error('Reviewed payslips retain their adjustments. Edit the payslip instead of recalculating the run.');
     if(!existing && !/^[\w-]{16,80}$/.test(body.requestKey || ''))throw Error('A valid payroll save reference is required.');
     const month=Number(existing?.month ?? body.month),year=Number(existing?.year ?? body.year);
     if(!Number.isInteger(month) || month<1 || month>12 || !Number.isInteger(year) || year<2000 || year>2200)throw Error('Choose a valid payroll month and year.');
@@ -234,16 +246,17 @@ export async function payrollAction(stores,context,body) {
     const reused=!existing && (await stores.PayrollRun.filter({payroll_request_key:body.requestKey},'id',1))[0];
     if(reused){if(payrollRunMonth(reused)!==period_name)throw conflict('This save reference belongs to another payroll period.');return reused;}
     await assertUniquePayrollMonth(stores,period_name,existing?.id);
-    const staff=await payrollEmployeeData(stores,period_name),employees=staff.rows.filter(row=>row.employee.status==='active').map(row=>row.employee);
-    if(!employees.length)throw Error('Add active employees before calculating payroll.');
-    const lines=employees.map(employee=>{
-      const {snapshot}=staff.byId.get(employee.id),{amounts,requested}=requestedPay(snapshot);
+    const staff=await payrollEmployeeData(stores,period_name);
+    const retained=previous.filter(line=>staff.byId.get(line.employee_id)?.startAfterMonth);
+    const lines=staff.rows.filter(row=>row.eligibleForDraft).map(({employee,snapshot})=>{
+      const {amounts,requested}=requestedPay(snapshot);
       return {...amounts,...requested,...snapshot,employee_id:employee.id,payroll_line_revision:0,status:'calculated'};
     });
-    const changes={period_name,month,year,status:'calculated',...total(lines),payroll_workflow_version:2,payroll_revision:Number(existing?.payroll_revision || 0)+1,approved_by:'',approved_at:'',...(existing?{}:{payroll_request_key:body.requestKey,created_by:context.user.email})};
+    if(!lines.length&&!retained.length)throw Error('No active employees qualify for this payroll month.');
+    const changes={period_name,month,year,status:'calculated',...total([...lines,...retained]),payroll_workflow_version:2,payroll_revision:Number(existing?.payroll_revision || 0)+1,approved_by:'',approved_at:'',...(existing?{}:{payroll_request_key:body.requestKey,created_by:context.user.email})};
     const run=existing?await stores.PayrollRun.update(existing.id,changes):await stores.PayrollRun.create(changes);
-    if(existing)await stores.PayrollLine.deleteMany({payroll_id:existing.id});
-    await stores.PayrollLine.bulkCreate(lines.map(l=>({...l,payroll_id:run.id})));
+    if(existing)await stores.PayrollLine.deleteMany({payroll_id:existing.id,...(retained.length?{id:{$nin:retained.map(line=>line.id)}}:{})});
+    if(lines.length)await stores.PayrollLine.bulkCreate(lines.map(l=>({...l,payroll_id:run.id})));
     await log(stores,context,run,'calculate_payroll',`Prepared salary requests ${period_name}; statutory amounts require individual review`);return run;
   }
   const run=await stores.PayrollRun.get(String(body.runId || ''));if(!run)throw Error('Choose an existing payroll run.');
@@ -254,13 +267,13 @@ export async function payrollAction(stores,context,body) {
     let added=0,updated=0;
     for(const row of staff.rows){
       const {employee,snapshot}=row,line=lines.find(line=>line.employee_id===employee.id);
+      if(!line&&!row.eligibleForDraft)continue;
+      if(line?.employee_source_fingerprint===snapshot.employee_source_fingerprint)continue;
       const {amounts,requested}=requestedPay(snapshot);
       if(!line){
-        if(employee.status!=='active')continue;
         await stores.PayrollLine.create({...amounts,...requested,...snapshot,employee_id:employee.id,payroll_id:run.id,payroll_line_revision:0,status:'calculated'});
         added++;continue;
       }
-      if(line.employee_source_fingerprint===snapshot.employee_source_fingerprint)continue;
       let values=amounts;
       if(line.payroll_reviewed_by||line.adjustment_reason){
         // Preserve documented adjustments. Refresh the sales portion only if the
@@ -270,12 +283,14 @@ export async function payrollAction(stores,context,body) {
         values=autoVariable&&delta&&Math.round(Number(line.net_pay)*100)+delta>=0
           ? {variable_pay:amounts.variable_pay,gross_pay:round2(Number(line.gross_pay)+delta/100),net_pay:round2(Number(line.net_pay)+delta/100)} : {};
       }
-      await stores.PayrollLine.update(line.id,{...values,...requested,...snapshot,payroll_reviewed_by:'',payroll_reviewed_at:'',payroll_review_revision:null,payroll_line_revision:Number(line.payroll_line_revision||0)+1,status:'calculated'});
+      // Retain all historical amounts when the employee's recorded start falls after this month.
+      const refreshedPay=row.startAfterMonth?{}:{...values,...requested};
+      await stores.PayrollLine.update(line.id,{...refreshedPay,...snapshot,payroll_reviewed_by:'',payroll_reviewed_at:'',payroll_review_revision:null,payroll_line_revision:Number(line.payroll_line_revision||0)+1,status:'calculated'});
       updated++;
     }
     if(!added&&!updated)return {run,reused:true,added,updated};
     const all=await readRecords(stores.PayrollLine,{payroll_id:run.id}),saved=await stores.PayrollRun.update(run.id,{...total(all),status:'calculated',payroll_workflow_version:2,payroll_revision:Number(run.payroll_revision||0)+1});
-    await log(stores,context,saved,'sync_payroll_employees',`Updated payroll from current employee records: ${added} added, ${updated} refreshed. Existing reviewed amounts retained for renewed review.`,{added,updated,retained_employee_ids:lines.filter(line=>!staff.byId.has(line.employee_id)||staff.byId.get(line.employee_id).employee.status!=='active').map(line=>line.employee_id)});
+    await log(stores,context,saved,'sync_payroll_employees',`Updated payroll from current employee records: ${added} added, ${updated} refreshed. Existing reviewed amounts retained for renewed review.`,{added,updated,retained_employee_ids:lines.filter(line=>!staff.byId.get(line.employee_id)?.eligibleForDraft).map(line=>line.employee_id)});
     return {run:saved,added,updated};
   }
   if(body.action==='reviewLine') {

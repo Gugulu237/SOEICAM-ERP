@@ -13,6 +13,7 @@ import {ui,uiMessage,getLocale} from '@/lib/i18n';
 import {useLocaleRender} from '@/lib/localization';
 import {useNavigate} from '@/lib/router';
 import {businessDate} from '@/lib/business-date';
+import {payrollReviewMonth} from '@/lib/payroll-values';
 import {formatXAF,formatDate} from '@/lib/formatters';
 import {recurringExpenseRequest} from '@/lib/recurring-expense-client';
 import PageHeader from '@/components/shared/PageHeader';
@@ -69,7 +70,7 @@ export default function RecurringExpenses(){
   }
   const boundedPeriod=!!(period.from||period.to);
   const currentMonth=(data?.date||businessDate()).slice(0,7);
-  const payrollMonth=period.from && period.to && period.from.slice(0,7)===period.to.slice(0,7)?period.from.slice(0,7):currentMonth;
+  const payrollMonth=period.from && period.to && period.from.slice(0,7)===period.to.slice(0,7)?period.from.slice(0,7):payrollReviewMonth(data?.date||businessDate());
   const summaryRows=(data?.rows||[]).filter(row=>(!row.payroll_managed||row.bill_id)&&(boundedPeriod||row.period===currentMonth));
   const rows=(data?.rows||[]).filter(r=>(filter==='all'||filter==='overview'&&(r.period===data?.date?.slice(0,7)||r.balance>0)||filter==='pending'&&r.status==='pending'||filter==='unpaid'&&['open','partially_paid','overdue'].includes(r.status)&&r.balance>0)&&[r.account_name,r.supplier_name,r.period].join(' ').toLocaleLowerCase().includes(query.toLocaleLowerCase()));
   const setupTools = <>

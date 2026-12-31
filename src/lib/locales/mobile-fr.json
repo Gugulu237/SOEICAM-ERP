@@ -1,4 +1,7 @@
 {
+  "Starts on {0}": "Prise de fonction le {0}",
+  "This employee starts on {0}, after this payroll month. Check the amount earned before saving the payslip.": "La date d’entrée en fonction de cet employé, le {0}, est postérieure au mois de paie. Vérifiez le montant dû avant d’enregistrer le bulletin.",
+  "No active employees qualify for this payroll month.": "Aucun employé actif ne remplit les conditions pour ce mois de paie.",
   "Choose a separate expense account for the stated transfer fee.": "Choisissez un compte de charges distinct pour les frais de transfert indiqués.",
   "Choose an original posted rent payment journal that has not already been matched or reversed.": "Choisissez l’écriture de paiement du loyer d’origine, déjà comptabilisée et encore disponible pour le rapprochement.",
   "Enter a unique, existing rent payment journal number.": "Saisissez le numéro unique d’une écriture de paiement de loyer existante.",
@@ -52,6 +55,7 @@
   "Estimated net pay": "Salaire net estimé",
   "cash customer": "Client au comptant",
   "Supply receipt photo": "Photo du reçu de livraison",
+  "Review salaries earned in {0}. Approval records the expense in that month’s profit and loss.": "Vérifiez les salaires acquis en {0}. L’approbation inscrit la charge au compte de résultat de ce mois.",
   "Prepare {0} payroll": "Préparer la paie de {0}",
   "Choose the month the salaries were earned.": "Choisissez le mois auquel se rapportent les salaires.",
   "Approval records salary expense and salaries payable for this month. Record each payment when money is paid.": "La validation comptabilise la charge de salaires et les salaires à payer pour ce mois. Enregistrez chaque règlement lors du versement.",

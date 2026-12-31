@@ -18,6 +18,16 @@ export function payslipAmounts(input) {
 }
 
 
+export function previousPayrollMonth(businessDateString) {
+  const year=Number(businessDateString.slice(0,4)),month=Number(businessDateString.slice(5,7));
+  return new Date(Date.UTC(year,month-1,0)).toISOString().slice(0,7);
+}
+
+export function payrollReviewMonth(businessDateString) {
+  const currentMonth=businessDateString.slice(0,7);
+  return currentMonth>='2026-12'?previousPayrollMonth(businessDateString):currentMonth;
+}
+
 export function payrollRunMonth(run) {
   if (/^\d{4}-(0[1-9]|1[0-2])$/.test(run?.period_name)) return run.period_name;
   const month=Number(run?.month), year=Number(run?.year);

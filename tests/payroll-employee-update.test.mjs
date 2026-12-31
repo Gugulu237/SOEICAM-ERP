@@ -32,6 +32,38 @@ test('employee changes flag an unapproved payslip; syncing preserves GM adjustme
  assert.equal(line.requested_base_salary,130000);assert.equal(line.base_salary,120000);assert.equal(line.net_pay,120000);assert.equal(line.payroll_reviewed_by,'');assert.equal(line.employee_data_changed,false);assert.equal(data.lines.length,2);
  const retry=await f.call({action:'syncEmployees',runId:f.run.id,revision:await f.revision()});assert.equal(retry.reused,true);assert.equal((await f.s.PayrollLine.filter({payroll_id:f.run.id})).length,2);
 });
+test('an earned month includes hires up to its last day, skips later hires on creation and sync, and tolerates missing start dates',async()=>{
+ const {entities:s}=await fixture(),call=body=>payrollAction(s,gm,body);
+ const hire=(id,start_date)=>s.Employee.create({id,full_name:id,status:'active',role:'employee',base_salary:100,start_date});
+ await hire('last-day','2024-02-29');await hire('next-month','2024-03-01');
+ const run=await call({action:'create',requestKey:crypto.randomUUID(),year:2024,month:2});
+ const names=async runId=>(await s.PayrollLine.filter({payroll_id:runId})).map(line=>line.employee_name).sort();
+ assert.deepEqual(await names(run.id),['Cashier','last-day']);
+ await hire('new-eligible','2024-02-01');await hire('new-later','2024-03-05');
+ const synced=await call({action:'syncEmployees',runId:run.id,revision:run.payroll_revision});
+ assert.equal(synced.added,1);assert.deepEqual(await names(run.id),['Cashier','last-day','new-eligible']);
+ const march=await call({action:'create',requestKey:crypto.randomUUID(),year:2024,month:3});
+ assert.deepEqual(await names(march.id),['Cashier','last-day','new-eligible','new-later','next-month']);
+});
+test('an existing payslip with a later start date survives recalculation and sync for a documented review',async()=>{
+ const {entities:s}=await fixture(),call=body=>payrollAction(s,gm,body);
+ await s.Employee.update('cashier',{base_salary:500});
+ const run=await call({action:'create',requestKey:crypto.randomUUID(),year:2024,month:2});
+ const [line]=await s.PayrollLine.filter({payroll_id:run.id});
+ await s.Employee.update('cashier',{start_date:'2024-03-15',base_salary:750});
+ const {lines:[flagged]}=await payrollWorkspace(s,gm,run.id);
+ assert.equal(flagged.start_after_payroll_month,'2024-03-15');assert.equal(flagged.employee_data_changed,true);
+ const recalculated=await call({action:'recalculate',runId:run.id,revision:run.payroll_revision});
+ assert.equal(recalculated.total_gross,500);assert.deepEqual(await s.PayrollLine.get(line.id),line);
+ const {run:synced}=await call({action:'syncEmployees',runId:run.id,revision:recalculated.payroll_revision});
+ const retained=await s.PayrollLine.get(line.id);
+ assert.equal(retained.requested_base_salary,500);assert.equal(retained.gross_pay,500);
+ const {run:reviewed}=await call({action:'reviewLine',runId:run.id,lineId:line.id,revision:synced.payroll_revision,changes:{
+   base_salary:0,allowances:0,variable_pay:0,unpaid_time_amount:0,statutory_deductions:0,other_deductions:0,
+   statutory_reviewed:true,adjustment_reason:'Employment began the following month',adjustment_reference:'TEST-CONTRACT',
+ }});
+ assert.equal(reviewed.total_gross,0);assert.equal((await s.PayrollLine.get(line.id)).payroll_reviewed_by,gm.user.id);
+});
 test('unreviewed salary requests refresh from employees while posted payroll and payments remain unchanged',async()=>{
  const f=await setup();await f.s.Employee.update('cashier',{base_salary:140000});await f.call({action:'syncEmployees',runId:f.run.id,revision:await f.revision()});
  let line=await f.s.PayrollLine.get(f.line.id);assert.equal(line.base_salary,140000);assert.equal(line.requested_base_salary,140000);

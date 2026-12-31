@@ -362,7 +362,8 @@ test('December earns its own payable with November wages and a historical month 
  await s.JournalLine.create({journal_id:manual.id,account_id:'till-gl',debit:0,credit:360000,status:'posted'});
  await s.Account.update(f.wages.id,{balance:360000});
  await s.PayrollRun.create({period_name:'2027-01',month:1,year:2027,status:'calculated'});
- assert.equal((await payrollWorkspace(s,gm)).run.id,f.run.id);
+ assert.equal((await payrollWorkspace(s,gm)).run.id,prior.id);
+ assert.equal((await payrollWorkspace(s,gm,f.run.id)).run.id,f.run.id);
  await assert.rejects(f.call({action:'create',month:11,year:2026,requestKey:crypto.randomUUID()}),/already exists/);
  const tillBefore=(await s.TreasuryAccount.get('till')).balance;
  await f.review();const approved=await f.approve();
@@ -372,12 +373,25 @@ test('December earns its own payable with November wages and a historical month 
  assert.equal((await s.TreasuryAccount.get('till')).balance,tillBefore);
  assert.deepEqual(await s.PayrollRun.get(prior.id),prior);
  t.mock.timers.setTime(new Date(january+'T12:00:00Z').valueOf());
+ assert.equal((await payrollWorkspace(s,gm)).run.id,f.run.id);
  await f.pay(45000,{date:january});
  const state=await payrollWorkspace(s,f.cashier,f.run.id);
  assert.equal(state.run.total_outstanding,55000);
  assert.equal((await s.Account.get(f.payable.id)).balance,55000);
  assert.equal((await s.Account.get(f.wages.id)).balance,460000);
  assert.equal((await s.TreasuryAccount.get('till')).balance,tillBefore-45000);
+});
+
+test('review month changes at midnight in Douala and an absent run stays available for preparation',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:new Date('2026-11-30T22:59:59Z')});
+ const f=await setup(undefined,{year:2026,month:10});
+ assert.equal((await payrollWorkspace(f.s,gm)).run.id,f.run.id);
+ t.mock.timers.setTime(new Date('2026-11-30T23:00:00Z').valueOf());
+ const workspace=await payrollWorkspace(f.s,gm);
+ assert.equal(workspace.run,null);
+ assert.deepEqual(workspace.lines,[]);
+ assert.deepEqual(workspace.runs.map(run=>run.id),[f.run.id]);
+ assert.equal((await payrollWorkspace(f.s,gm,f.run.id)).run.id,f.run.id);
 });
 
 test('settlement requires the original posted employee payable credit',async()=>{

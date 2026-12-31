@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { createRequire } from 'node:module';
 import { hookRuntime } from './helpers/commercial-ui.mjs';
 import {businessDate} from '../src/lib/business-date.js';
-import {payrollAccrualSuggestion} from '../src/lib/payroll-values.js';
+import {payrollAccrualSuggestion,payrollReviewMonth} from '../src/lib/payroll-values.js';
 import { canOpenFieldPath } from '../src/lib/permissions.js';
 const require=createRequire(import.meta.url);let compiled;
 async function renderer() {
@@ -44,6 +44,19 @@ test('GM can edit and save an individual requested payslip; failed saves retain 
 });
 
 
+test('reviewing an existing out-of-period employee displays the recorded start date in both languages',async()=>{
+  const workspace=data('admin');workspace.lines[0].start_after_payroll_month='2024-03-15';
+  for(const [language,message] of [['en',/This employee starts on/],['fr',/date d’entrée en fonction/]]){
+    const f=await setup('admin',{workspace,language});
+    try{
+      const line=f.r.table.data[0];
+      f.r.table.columns.find(column=>column.key==='employee_name').render(line.employee_name,line).props.onClick();
+      const html=f.paint(),dateLabel=new Intl.DateTimeFormat(language+'-CM',{year:'numeric',month:'short',day:'numeric',timeZone:'Africa/Douala'}).format(new Date('2024-03-15T12:00:00Z'));
+      assert.match(html,message);assert.ok(html.includes(dateLabel));
+    }finally{f.close();}
+  }
+});
+
 test('French payroll names the employee and amount fields for each historical allocation',async()=>{
   const workspace=data('admin'),date=current.slice(0,8)+'01';
   workspace.prior_salary_postings={amount:100,matchable:true,token:'verifie',sources:[
@@ -69,6 +82,7 @@ test('GM can select the second worker and review only that payslip',async()=>{
   const f=await setup('admin',{workspace,phone:true}),{r,paint}=f,requests=[];
   r.save=async body=>{requests.push(body);return {};};
   try{
+    assert.match(paint(),/Second worker · 300 XAF · Review required/);
     r.elements.find(e=>e.tag==='select'&&e.props['aria-label']==='Review payslip').props.onChange({target:{value:'slip-b'}});
     assert.match(paint(),/Payslip [—-] Second worker/);
     r.inputs.find(input=>input['aria-label']==='Base pay for this period').onChange({target:{value:'350'}});
@@ -89,8 +103,15 @@ test('cashier route permissions allow Payroll while operational and commercial s
   assert.equal(canOpenFieldPath('cashier','/payroll'),true);for(const role of ['commercial','driver','production_manager'])assert.equal(canOpenFieldPath(role,'/payroll'),false);
 });
 
-test('GM can start the current earned month from mobile while the earlier month stays separate',async()=>{
-  const workspace=data('admin');
+test('manager review moves to the previous earned month from December, including a year boundary',()=>{
+  assert.equal(payrollReviewMonth('2026-11-30'),'2026-11');
+  assert.equal(payrollReviewMonth('2026-12-01'),'2026-11');
+  assert.equal(payrollReviewMonth('2027-01-31'),'2026-12');
+  assert.equal(payrollReviewMonth('2028-03-01'),'2028-02');
+});
+
+test('GM can prepare the review month explicitly from mobile while the selected run stays separate',async()=>{
+  const workspace=data('admin'),reviewMonth=payrollReviewMonth(current);
   workspace.run.period_name=workspace.runs[0].period_name='2020-11';
   const f=await setup('admin',{workspace,phone:true}),{r,paint}=f,requests=[];
   r.save=async body=>{requests.push(body);return {id:'new-period'};};
@@ -99,13 +120,31 @@ test('GM can start the current earned month from mobile while the earlier month 
     assert.match(f.markup(r.table.mobileRow(workspace.lines[0])),/Estimated net pay/);
     r.buttons.find(b=>b.label.startsWith('Prepare ')&&b.label.endsWith(' payroll')).onClick();
     paint();
-    assert.equal(r.inputs.find(i=>i.type==='month').value,current.slice(0,7));
+    assert.equal(r.inputs.find(i=>i.type==='month').value,reviewMonth);
     await r.buttons.find(b=>b.label==='Prepare salary requests').onClick();
     assert.equal(requests.length,1);
     assert.equal(requests[0].action,'create');
-    assert.equal(requests[0].month,Number(current.slice(5,7)));
-    assert.equal(requests[0].year,Number(current.slice(0,4)));
+    assert.equal(requests[0].month,Number(reviewMonth.slice(5,7)));
+    assert.equal(requests[0].year,Number(reviewMonth.slice(0,4)));
     assert.equal(r.selectedRun,'new-period');
+  }finally{f.close();}
+});
+
+test('a missing review month leaves older runs selectable and opens no draft until requested',async()=>{
+  const workspace=data('admin');
+  workspace.runs[0].period_name='2020-02';workspace.run=null;workspace.lines=[];
+  const f=await setup('admin',{workspace}),{r,paint}=f;
+  try{
+    const html=paint();
+    assert.match(html,/Review salaries earned in /);
+    const period=r.elements.find(e=>e.tag==='select'&&e.props['aria-label']==='Payroll period');
+    assert.equal(period.props.value,'');
+    assert.equal(period.children.flat(Infinity).filter(Boolean)[0].props.value,'');
+    assert.ok(r.buttons.some(b=>b.label.startsWith('Prepare ')&&b.label.endsWith(' payroll')));
+    assert.ok(!r.buttons.some(b=>b.label==='Prepare salary requests'||b.label==='Approve & record payables'));
+    assert.equal(r.selectedRun,undefined);
+    period.props.onChange({target:{value:'run'}});
+    assert.equal(r.selectedRun,'run');
   }finally{f.close();}
 });
 

@@ -245,9 +245,9 @@ test('December rent matching reviews older unpaid bills across periods and confi
  const draw=()=>{r.beforeRender();return render('workspace',{});};
  const checkboxes=()=>r.elements.filter(e=>e.tag==='input'&&e.props.type==='checkbox').map(e=>e.props);
  try{
-   draw();await r.flush();draw();
+   draw();await r.flush();assert.match(draw(),/href="\/payroll\?month=2026-11"[^>]*>Monthly payroll/);
    element(r,'period-picker').onChange(period);draw();await r.flush();
-   const filtered=draw();assert.doesNotMatch(filtered,/Bailleur principal/);assert.match(filtered,/Second landlord/);
+   const filtered=draw();assert.match(filtered,/href="\/payroll\?month=2026-12"[^>]*>Monthly payroll/);assert.doesNotMatch(filtered,/Bailleur principal/);assert.match(filtered,/Second landlord/);
    button(r,'Match a recorded rent payment').onClick();draw();await r.flush();
    const open=draw();assert.match(open,/Bailleur principal/);assert.equal(checkboxes().length,3);
    assert.deepEqual(calls.map(c=>c.range),[{from:'',to:''},period,undefined]);assert.ok(calls.every(c=>c.body===undefined));

@@ -11,8 +11,8 @@ import { useLocaleRender } from '@/lib/localization';
 import { erp } from '@/api/erpClient';
 import { useBack, useSearchParams } from '@/lib/router';
 import { businessDate } from '@/lib/business-date';
-import { formatDateTime } from '@/lib/formatters';
-import { PAYSLIP_MONEY_FIELDS,payslipAmounts,payrollRunMonth,payrollPaymentDateFloor,payrollAccrualSuggestion,salaryPaymentPreview } from '@/lib/payroll-values';
+import { formatDate,formatDateTime } from '@/lib/formatters';
+import { PAYSLIP_MONEY_FIELDS,payslipAmounts,payrollReviewMonth,payrollRunMonth,payrollPaymentDateFloor,payrollAccrualSuggestion,salaryPaymentPreview } from '@/lib/payroll-values';
 import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
 import {isInDateRange} from '@/lib/accounting-period';
 import PageHeader from '@/components/shared/PageHeader';
@@ -132,12 +132,13 @@ export default function PayrollWorkspace({embedded=false}) {
     {key:'_review',label:ui('Review / settlement'),render:(_,l)=><span className="text-xs">{run.status==='posted'?l.outstanding_amount===0?Number(l.net_pay)===0?ui('No amount due'):ui('Paid'):l.amount_paid>0?ui('Partly paid'):ui('Awaiting payment'):l.payroll_reviewed_by?ui('Reviewed'):ui('Review required')}</span>},
     {key:'_action',label:ui('Actions'),render:(_,l)=><div className="flex gap-2"><Button size="sm" variant="outline" disabled={loading || working} onClick={()=>openLine(l)}>{editable?ui('Review payslip'):ui('View payslip')}</Button>{canPay && l.outstanding_amount>0 && <Button size="sm" disabled={loading || working} onClick={()=>openSalary(l)}>{ui('Pay salary')}</Button>}</div>},
   ];
-  const currentMonth=businessDate().slice(0,7);
-  const needsCurrentRun=isGM && !data.runs.some(item=>payrollRunMonth(item)===currentMonth);
+  const today=businessDate(),reviewMonth=payrollReviewMonth(today);
+  const needsReviewRun=isGM && !data.runs.some(item=>payrollRunMonth(item)===reviewMonth);
+  const emptyPeriod=missingApprovedMonth?linkedPeriod:isGM && !run?reviewMonth:'';
   const requestedMonth=form?.kind==='new'?form.period:'';
   const validMonth=payrollMonthPattern.test(requestedMonth);
   const existingRun=validMonth && data?.runs.find(item=>payrollRunMonth(item)===requestedMonth);
-  const openNew=()=>{setError('');setForm({kind:'new',period:currentMonth});};
+  const openNew=()=>{setError('');setForm({kind:'new',period:needsReviewRun?reviewMonth:today.slice(0,7)});};
   function prepareMonth(){
     if(!validMonth || working)return;
     if(existingRun){
@@ -149,18 +150,19 @@ export default function PayrollWorkspace({embedded=false}) {
     return save({action:'create',month,year,requestKey:createKey.current+'-'+requestedMonth},'Payroll prepared for review');
   }
   const newRunAction=isGM && <Button disabled={working || loading} onClick={openNew}>
-    {needsCurrentRun?ui('Prepare {0} payroll',monthLabel(currentMonth)):ui('New payroll run')}
+    {needsReviewRun?ui('Prepare {0} payroll',monthLabel(reviewMonth)):ui('New payroll run')}
   </Button>;
-  const payrollTools=<><Button variant="outline" disabled={loading || working} onClick={()=>load()}>{ui('Refresh')}</Button>{editable&&<Button variant="outline" disabled={loading||working} onClick={()=>save({action:'syncEmployees',runId:run.id,revision:Number(run.payroll_revision||0)},'Payroll updated from employee records')}>{ui('Update from employees')}</Button>}{(!phone||!needsCurrentRun)&&newRunAction}</>;
-  const periodPicker=<Field label="Payroll period"><select aria-label={ui('Payroll period')} className={control} value={missingApprovedMonth?'':run?.id || ''} disabled={working||paymentUnresolved} onChange={e=>setParams(q=>{q.delete('month');q.set('run',e.target.value);return q;})}>{missingApprovedMonth&&<option value="">{monthLabel(linkedPeriod)}</option>}{!data?.runs.length && !missingApprovedMonth && <option value="">{ui('No payroll runs yet')}</option>}{data?.runs.map(r=><option key={r.id} value={r.id}>{payrollRunMonth(r)?monthLabel(payrollRunMonth(r)):r.period_name} · {r.status==='posted'?ui('Approved'):ui('Under review')}</option>)}</select></Field>;
+  const payrollTools=<><Button variant="outline" disabled={loading || working} onClick={()=>load()}>{ui('Refresh')}</Button>{editable&&<Button variant="outline" disabled={loading||working} onClick={()=>save({action:'syncEmployees',runId:run.id,revision:Number(run.payroll_revision||0)},'Payroll updated from employee records')}>{ui('Update from employees')}</Button>}{(!phone||!needsReviewRun)&&newRunAction}</>;
+  const periodPicker=<Field label="Payroll period"><select aria-label={ui('Payroll period')} className={control} value={missingApprovedMonth?'':run?.id || ''} disabled={working||paymentUnresolved} onChange={e=>setParams(q=>{q.delete('month');q.set('run',e.target.value);return q;})}>{emptyPeriod&&<option value="">{monthLabel(emptyPeriod)}</option>}{!data?.runs.length && !emptyPeriod && <option value="">{ui('No payroll runs yet')}</option>}{data?.runs.map(r=><option key={r.id} value={r.id}>{payrollRunMonth(r)?monthLabel(payrollRunMonth(r)):r.period_name} · {r.status==='posted'?ui('Approved'):ui('Under review')}</option>)}</select></Field>;
   const phoneTools=<details className="relative shrink-0"><summary aria-label={ui('Payroll tools')} className="flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-xl border bg-white [&::-webkit-details-marker]:hidden"><MoreHorizontal size={20}/></summary><div className="absolute right-0 top-14 z-40 flex w-[min(20rem,calc(100vw_-_2rem))] flex-col gap-3 rounded-xl border bg-white p-3 shadow-lg">{periodPicker}{payrollTools}{isGM&&run?.status==='approved'&&!run.journal_id&&<Button variant="outline" onClick={()=>setForm({kind:'return',reason:'',revision:run.payroll_revision||0})}>{ui('Return for review')}</Button>}</div></details>;
   return <div data-sleek-screen="payroll" className="space-y-4">
-    {phone?<header className="flex items-center gap-3"><button type="button" aria-label={ui('Back')} onClick={back} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border bg-white"><ArrowLeft size={20}/></button><div className="min-w-0 flex-1"><h1 className="text-xl font-bold leading-tight">{ui('Payroll')}</h1><p className="mt-0.5 text-xs text-muted-foreground">{missingApprovedMonth?monthLabel(linkedPeriod):run?.period_name?(earnedMonth?monthLabel(earnedMonth):run.period_name)+' · '+ui(run.status==='posted'?'Approved':'Under review'):'-'}</p></div>{phoneTools}</header>:<PageHeader title={ui('Payroll')} subtitle={embedded?undefined:ui('Review employee payslips, approve amounts and settle outstanding salaries.')} actions={payrollTools}/>}
+    {phone?<header className="flex items-center gap-3"><button type="button" aria-label={ui('Back')} onClick={back} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border bg-white"><ArrowLeft size={20}/></button><div className="min-w-0 flex-1"><h1 className="text-xl font-bold leading-tight">{ui('Payroll')}</h1><p className="mt-0.5 text-xs text-muted-foreground">{emptyPeriod?monthLabel(emptyPeriod):run?.period_name?(earnedMonth?monthLabel(earnedMonth):run.period_name)+' · '+ui(run.status==='posted'?'Approved':'Under review'):'-'}</p></div>{phoneTools}</header>:<PageHeader title={ui('Payroll')} subtitle={embedded?undefined:ui('Review employee payslips, approve amounts and settle outstanding salaries.')} actions={payrollTools}/>}
     {error && !form && <p role="alert" className="rounded-md bg-red-50 p-3 text-sm text-red-800">{uiMessage(error)}</p>}{notice && <p role="status" className="rounded-md bg-green-50 p-3 text-sm text-green-900">{notice}</p>}
     {paymentUnresolved&&pendingSalary.current&&<div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-white p-3 text-xs"><p>{ui('A salary installment still needs confirmation. Resolve it before starting another payment.')}</p><Button variant="outline" disabled={working} onClick={()=>setForm(pendingSalary.current.form)}>{ui('Resolve salary payment')}</Button></div>}
     {loading && !data?<p role="status">{ui('Loading payroll...')}</p>:<>
       {!phone&&<div className="flex flex-wrap items-center justify-between gap-3">{periodPicker}{isGM && run?.status==='approved' && !run.journal_id && <Button variant="outline" onClick={()=>setForm({kind:'return',reason:'',revision:run.payroll_revision || 0})}>{ui('Return for review')}</Button>}{editable && <Button disabled={approvalDisabled} onClick={openApproval}>{ui('Approve & record payables')}</Button>}</div>}
-      {phone&&needsCurrentRun&&newRunAction}
+      {isGM && (editable || !run) && (earnedMonth || emptyPeriod) && <p className="text-sm text-muted-foreground">{ui('Review salaries earned in {0}. Approval records the expense in that month’s profit and loss.',monthLabel(earnedMonth||emptyPeriod))}</p>}
+      {phone&&needsReviewRun&&newRunAction}
       {form?.kind!=='approve'&&priorWagesNotice}
       {missingApprovedMonth && <p role="status" className="rounded-lg border p-3 text-sm">{ui('No approved payroll for {0}.',monthLabel(linkedPeriod))}</p>}
       {run && !missingApprovedMonth && <>{phone&&run.status!=='posted'&&<section aria-label={ui('Payroll summary')} className="grid grid-cols-3 gap-2 rounded-xl border bg-secondary p-4">{[[ui(netLabel),formatXAF(run.total_net)],[ui('Net change from requested base'),(netChange>0?'+':'')+formatXAF(netChange)],[ui('Review required'),String(data.lines.length-reviewed)]].map(([label,value])=><div key={label} className="min-w-0"><p className="text-[11px] text-muted-foreground">{label}</p><strong className="mt-1 block break-words text-sm tabular-nums">{value}</strong></div>)}</section>}<div className={(phone?'hidden ':'')+"flex flex-wrap gap-x-6 gap-y-2 rounded-lg border bg-white px-4 py-3 text-sm"}><span>{ui('Gross')}: <strong>{formatXAF(run.total_gross)}</strong></span><span>{ui(netLabel)}: <strong>{formatXAF(run.total_net)}</strong></span>{posted&&<><span>{ui('Paid')}: <strong>{formatXAF(run.total_paid)}</strong></span><span>{ui('Outstanding')}: <strong>{formatXAF(run.total_outstanding)}</strong></span></>}{editable && <span>{ui('Payslips reviewed')}: {reviewed}/{data.lines.length}</span>}</div>
@@ -171,7 +173,7 @@ export default function PayrollWorkspace({embedded=false}) {
       {employeeFilter&&<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-white p-3 text-xs"><p>{ui('Employee payslips')}: {visibleLines[0]?.employee_current_name||visibleLines[0]?.employee_name||ui('No payslip in this run')}</p><button type="button" className="min-h-11 font-semibold text-primary underline" onClick={()=>setParams(q=>{q.delete('employee');return q;})}>{ui('Show all employees')}</button></div>}
       {editable&&<Field label="Review payslip"><select aria-label={ui('Review payslip')} className={control}
         value={form?.kind==='line'?form.line.id:''} disabled={loading||working} onChange={event=>{const line=visibleLines.find(row=>row.id===event.target.value);if(line)openLine(line);}}>
-        <option value="">{ui('Choose an employee')}</option>{visibleLines.map(line=><option key={line.id} value={line.id}>{line.employee_current_name||line.employee_name} · {ui(line.payroll_reviewed_by?'Reviewed':'Review required')}</option>)}
+        <option value="">{ui('Choose an employee')}</option>{visibleLines.map(line=><option key={line.id} value={line.id}>{line.employee_current_name||line.employee_name} · {formatXAF(line.net_pay)} · {ui(line.payroll_reviewed_by?'Reviewed':'Review required')}{line.start_after_payroll_month?' · '+ui('Starts on {0}',formatDate(line.start_after_payroll_month)):''}</option>)}
       </select></Field>}
       <DataTable mobileRow={line=><MobilePayslipCard line={line} posted={run.status==='posted'} editable={editable} canPay={canPay} disabled={loading||working} onOpen={()=>openLine(line)} onPay={()=>openSalary(line)}/>} columns={columns} data={filteredLines} stateKey="payroll-hierarchy" searchFields={['employee_name','employee_current_name','employee_role_label']} emptyMessage={ui(statusFilter==='all'?'No employee payslips in this run.':'No employees with this payment status.')}/>
       {(!!registerPayments.length || !!data.history.length) && <AccountingPeriodPicker {...historyPeriod} allowOpen onChange={setHistoryPeriod}/>}
@@ -187,6 +189,7 @@ export default function PayrollWorkspace({embedded=false}) {
         <Button disabled={working || !validMonth} onClick={prepareMonth}>{existingRun?ui('Open Payroll'):working?ui('Saving...'):ui('Prepare salary requests')}</Button>
       </fieldset>}
       {form?.kind==='line'&&<p className="text-sm text-slate-600">{ui(form.line.employee_role_label||'')} · {ui('Current employee base')}: {formatXAF(form.line.employee_current_base_salary??form.line.requested_base_salary??form.line.base_salary)}{form.line.employee_data_changed&&<strong className="ml-2 text-slate-800">{ui('Employee information changed; review these details before approval.')}</strong>}</p>}
+      {editable&&form?.kind==='line'&&form.line.start_after_payroll_month&&<p role="note" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">{ui('This employee starts on {0}, after this payroll month. Check the amount earned before saving the payslip.',formatDate(form.line.start_after_payroll_month))}</p>}
       {isGM&&form?.kind==='line'&&<PayrollCommissionSources line={form.line}/>}
       {form?.kind==='line' && <fieldset disabled={working || !editable} className="space-y-4"><div className="rounded-md bg-slate-50 p-3 text-xs">{ui('Requested base')}: {formatXAF(form.line.requested_base_salary ?? form.line.base_salary)} · {ui('This period only; the employee contract salary is retained.')}</div>
       {form.line.sales_earnings && <dl className="grid gap-3 rounded-lg border p-3 text-sm sm:grid-cols-2">
