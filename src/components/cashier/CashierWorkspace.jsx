@@ -29,6 +29,8 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/use-toast';
 import ReceiptField from './ReceiptField';
+import SavingsDialog from './SavingsDialog';
+import SavingsPanel from './SavingsPanel';
 import { WorkspaceHero, WorkspaceMetrics, WorkspacePanel } from '@/components/home/WorkspaceParts';
 
 const sum = (rows, field) => rows.reduce((n, row) => n + Number(row[field] || 0), 0);
@@ -82,14 +84,20 @@ export default function CashierWorkspace({ data, preview = false, afterPrimaryAc
   },[date,reload,example,preview,data]);
   const source=example?exampleData(data):result?.date===date?result.value:null;
   const s=source||{},accounts=s.accounts||[],movements=s.movements||[],handovers=s.handovers||[],payments=s.payments||[],expenses=s.expenses||[];
-  const operatingAccounts=accounts.filter(a=>a.account_type!=='petty_cash'&&a.gl_account_id);
   const canAct=!!source&&!preview,refresh=()=>setReload(n=>n+1);
   const open=(kind,document)=>{if(canAct)setDialog({kind,document,requestKey:crypto.randomUUID()});};
   const done=outcome=>{setDialog(null);refresh();toast({title:outcome?.customerReceipt?ui(outcome.payment?.status==='posted'?'Payment posted directly to treasury':'Payment ready to post'):outcome?.acknowledgementReference?ui('Cash received'):ui('Cash desk updated'),description:outcome?.payment?.treasury_account_name||outcome?.acknowledgementReference});};
   const floats=accounts.filter(a=>a.account_type==='petty_cash');
   const approved=payments.filter(p=>p.status==='approved'),approvedExpenses=expenses.filter(e=>e.status==='approved');
-  const receipts=movements.filter(m=>m.transaction_type==='receipt');
-  const savings=movements.filter(m=>m.transaction_type==='transfer_out'&&m.source==='daily_savings');
+  const receipts=movements.filter(m=>m.transaction_type==='receipt'&&m.source!=='capital_injection');
+  const savingsAccounts=s.savingsAccounts||[];
+  const savingsMovements=s.savingsMovements||movements.filter(m=>m.transaction_type==='transfer_out'&&m.source==='daily_savings');
+  const savingsDone=transaction=>{
+    setDialog(null);
+    if(transaction.transaction_date)setDate(transaction.transaction_date);
+    refresh();
+    toast({title:ui(transaction.source==='capital_injection'?'Capital deposit posted':'Transfer posted'),description:[formatXAF(transaction.amount),transaction.journal_number].filter(Boolean).join(' · ')});
+  };
   const pendingDeposits=cashDepositors(s);
   return <div className="min-w-0 space-y-4">
     {tab==='home'&&renderHome?renderHome({source:{...s,date},ready:!!source,canAct,open,setTab,afterPrimaryActions,refresh,loading,error,onDate:setDate}):tab==='home'&&phone?<MobileCashDeskHome source={s} ready={!!source} canAct={canAct} date={date} onDate={setDate} loading={loading} error={error} open={open} setTab={setTab} refresh={refresh} pendingDeposits={pendingDeposits} afterPrimaryActions={afterPrimaryActions} renderReceipt={item=><CashActionDialog key={[item.id,item.document.expected_amount,item.document.received_amount].join(':')} kind={item.kind} document={item.document} source={s} embedded readOnly={!canAct||item.blocked} onDone={done}/>} />:<>
@@ -128,10 +136,8 @@ export default function CashierWorkspace({ data, preview = false, afterPrimaryAc
         <CashierActivityHistory key={date} register="expenses" date={date} refreshKey={reload} preview={preview} fallback={expenses.filter(e=>e.status==='paid')}>{history=><Register records={history} columns={[ui('Date'),ui('Expense'),ui('Amount'),ui('Receipt')]} row={e=>[formatDate(e.paid_date||e.request_date),e.title,formatXAF(e.amount),<Button size="sm" variant="outline" disabled={!canAct} onClick={()=>open('attachment',e)}>{e.receipt_url?ui('View / replace receipt'):ui('File receipt')}</Button>]}/>}</CashierActivityHistory>
         <Link className="mt-4 inline-block text-xs underline" to="/expenses">{ui('Open larger expense requests')}</Link>
       </WorkspacePanel>}
-      {tab==='accounts'&&<div className="space-y-4"><WorkspacePanel help title={ui('Daily savings')} subtitle={ui('Move cash into an available reserve or mobile money account. Savings are a transfer, not another sale or an expense. Bank accounts remain administrator-only.')}>
-        <p className="mb-4 text-2xl font-bold">{formatXAF(sum(savings,'amount'))}</p><Button disabled={!canAct||operatingAccounts.length<2} onClick={()=>open('savings')}>{ui('Record daily savings')}</Button>{operatingAccounts.length<2&&<p role="status" className="mt-3 text-xs text-slate-600">{ui('Ask an administrator to add a permitted savings destination.')}</p>}
-        <Register records={savings} columns={[ui('Reference'),ui('Amount'),ui('From account')]} row={m=>[m.reference||m.transaction_number,formatXAF(m.amount),m.treasury_account_name]}/>
-      </WorkspacePanel><details className="rounded-xl border bg-white p-4"><summary className="cursor-pointer text-sm font-medium">{ui('Cash account activity')}</summary><div className="mt-4"><Button variant="outline" disabled={!canAct||accounts.length<2} onClick={()=>open('transfer')}>{ui('Transfer between accounts')}</Button><CashierActivityHistory key={date} register="movements" date={date} refreshKey={reload} preview={preview} fallback={movements}>{history=><Register records={history} columns={[ui('Date'),ui('Reference'),ui('Account'),ui('Movement'),ui('Amount')]} row={m=>[formatDate(m.transaction_date),m.transaction_number,m.treasury_account_name,<Status value={m.transaction_type}/>,formatXAF(m.amount)]}/>}</CashierActivityHistory></div></details></div>}
+      {tab==='accounts'&&<div className="space-y-4"><SavingsPanel accounts={savingsAccounts} records={savingsMovements} date={date} canAct={canAct} ready={!!source} open={open}/>
+      <details className="rounded-xl border bg-white p-4"><summary className="cursor-pointer text-sm font-medium">{ui('Cash account activity')}</summary><div className="mt-4"><CashierActivityHistory key={date} register="movements" date={date} refreshKey={reload} preview={preview} fallback={movements}>{history=><Register records={history} columns={[ui('Date'),ui('Reference'),ui('Account'),ui('Movement'),ui('Amount')]} row={m=>[formatDate(m.transaction_date),m.transaction_number,m.treasury_account_name,<Status value={m.transaction_type}/>,formatXAF(m.amount)]}/>}</CashierActivityHistory></div></details></div>}
       {tab==='payments'&&<WorkspacePanel help title={ui('Approved payments')} subtitle={ui('Only administrator-approved expenses and supplier payments can be released. Cheques retain the required signatures.')}>
         <div className="space-y-3">{approvedExpenses.map(e=><div key={e.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3"><div className="min-w-0"><p className="break-words text-sm font-semibold">{e.title}</p><p className="text-sm">{formatXAF(e.amount)}</p></div><Button size="sm" disabled={!canAct} onClick={()=>open('expense',e)}>{ui('Pay expense')}</Button></div>)}{approved.map(p=><div key={p.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3"><div className="min-w-0"><p className="break-words text-sm font-semibold">{p.party_name}</p><p className="text-xs text-slate-500">{p.payment_number}</p><p className="text-sm">{formatXAF(p.amount)}</p></div>{p.payment_method!=='cheque'&&p.po_id?<Button size="sm" disabled={!canAct} onClick={()=>open('release',p)}>{ui('Release payment')}</Button>:<Link className="text-sm underline" to="/cashier?view=cheques">{ui('Cheque desk')}</Link>}</div>)}</div>
         {!approved.length&&!approvedExpenses.length&&<p className="py-4 text-sm text-slate-500">{ui('No approved payments to release.')}</p>}
@@ -141,7 +147,7 @@ export default function CashierWorkspace({ data, preview = false, afterPrimaryAc
       </section>
     </div>}
     </>}
-    {dialog&&canAct&&(dialog.kind==='receive'?<CashDepositorPicker source={s} onClose={()=>setDialog(null)} onSelect={item=>setDialog({kind:item.kind,document:item.document,requestKey:crypto.randomUUID(),fromPicker:true})}/>:<CashActionDialog key={dialog.requestKey} {...dialog} source={s} onBack={dialog.fromPicker?()=>open('receive'):undefined} onClose={()=>setDialog(null)} onDone={done}/>)}
+    {dialog&&canAct&&(['savings','capital'].includes(dialog.kind)?<SavingsDialog key={dialog.requestKey} kind={dialog.kind} requestKey={dialog.requestKey} activityDate={date} accounts={savingsAccounts} onClose={()=>setDialog(null)} onDone={savingsDone}/>:dialog.kind==='receive'?<CashDepositorPicker source={s} onClose={()=>setDialog(null)} onSelect={item=>setDialog({kind:item.kind,document:item.document,requestKey:crypto.randomUUID(),fromPicker:true})}/>:<CashActionDialog key={dialog.requestKey} {...dialog} source={s} onBack={dialog.fromPicker?()=>open('receive'):undefined} onClose={()=>setDialog(null)} onDone={done}/>)}
   </div>;
 }
 
@@ -184,14 +190,14 @@ export function CashActionDialog(props){
 
 function CashEntryDialog({kind,document:doc,requestKey,source,onBack,onClose,onDone,embedded=false,readOnly=false}){
  const interfaceLanguage=useInterfaceLanguage();void interfaceLanguage;
- const handover=kind==='handover'||kind==='daily',expense=kind==='petty'||kind==='expense',transfer=['transfer','savings','replenish'].includes(kind);
- const titles={attachment:'File expense receipt',resolve:'Resolve a received handover',transfer:'Transfer funds',savings:'Record daily savings',replenish:'Top up petty cash',petty:'Petty cash',expense:'Pay approved expense',request:'Record purchase payment',release:'Release approved supplier payment',receipt:'Receive customer payment',handover:'Receive cash',daily:'Receive daily cash',staff_receipt:'Receive staff customer collection'};
+ const handover=kind==='handover'||kind==='daily',expense=kind==='petty'||kind==='expense',transfer=['transfer','replenish'].includes(kind);
+ const titles={attachment:'File expense receipt',resolve:'Resolve a received handover',transfer:'Transfer funds',replenish:'Top up petty cash',petty:'Petty cash',expense:'Pay approved expense',request:'Record purchase payment',release:'Release approved supplier payment',receipt:'Receive customer payment',handover:'Receive cash',daily:'Receive daily cash',staff_receipt:'Receive staff customer collection'};
  const [receiptOptions,setReceiptOptions]=useState(null),[receiptOptionsError,setReceiptOptionsError]=useState('');
  const invoiceReceipt=kind==='receipt',customerReceipt=invoiceReceipt||kind==='staff_receipt';
  const recordedDeposit=kind==='staff_receipt'||invoiceReceipt&&doc.payment_type==='cash';
- const accounts=customerReceipt?(receiptOptions?.cashAccounts||[]).filter(a=>invoiceReceipt||a.account_type==='cash'):(source.accounts||[]).filter(a=>a.gl_account_id&&(kind==='petty'?a.account_type==='petty_cash':['savings','replenish'].includes(kind)?a.account_type!=='petty_cash':true));
- const destinations=(source.accounts||[]).filter(a=>a.gl_account_id&&(kind==='replenish'?a.account_type==='petty_cash':kind==='savings'?a.account_type!=='petty_cash':true));
- const [form,setForm]=useState({date:businessDate(),accountId:kind==='release'?doc.treasury_account_id:accounts.length===1?accounts[0].id:'',toAccountId:kind==='replenish'&&destinations.length===1?destinations[0].id:'',amount:doc?.available_amount??(handover?Math.max(0,Number(doc.expected_amount||0)-Number(doc.received_amount||0)):doc?.amount)??'',description:kind==='savings'?ui('Daily savings'):kind==='replenish'?ui('Petty cash top-up'):doc?.title||'',reference:'',payee:'',category:'other',departmentId:source.departments?.length===1?source.departments[0].id:'',expenseAccountId:doc?.expense_account_id||'',orderId:'',varianceReason:'',disputed:doc?.status==='disputed',receiptFileUri:doc?.receipt_url||''});
+ const accounts=customerReceipt?(receiptOptions?.cashAccounts||[]).filter(a=>invoiceReceipt||a.account_type==='cash'):(source.accounts||[]).filter(a=>a.gl_account_id&&(kind==='petty'?a.account_type==='petty_cash':kind==='replenish'?a.account_type!=='petty_cash':true));
+ const destinations=(source.accounts||[]).filter(a=>a.gl_account_id&&(kind!=='replenish'||a.account_type==='petty_cash'));
+ const [form,setForm]=useState({date:businessDate(),accountId:kind==='release'?doc.treasury_account_id:accounts.length===1?accounts[0].id:'',toAccountId:kind==='replenish'&&destinations.length===1?destinations[0].id:'',amount:doc?.available_amount??(handover?Math.max(0,Number(doc.expected_amount||0)-Number(doc.received_amount||0)):doc?.amount)??'',description:kind==='replenish'?ui('Petty cash top-up'):doc?.title||'',reference:'',payee:'',category:'other',departmentId:source.departments?.length===1?source.departments[0].id:'',expenseAccountId:doc?.expense_account_id||'',orderId:'',varianceReason:'',disputed:doc?.status==='disputed',receiptFileUri:doc?.receipt_url||''});
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),flight=useRef(false);
  useEffect(()=>{
   if(!customerReceipt||readOnly)return;
@@ -223,8 +229,8 @@ function CashEntryDialog({kind,document:doc,requestKey,source,onBack,onClose,onD
     const result=await customerReceiptAction(invoiceReceipt?'confirm':'confirmCollection',{...paymentDetails,requestKey:retainedRequestKey,treasuryAccountId:form.accountId,date:form.date,amount:Number(form.amount),...(recordedDeposit?{}:{reference:form.reference})});
     onDone({...result,customerReceipt:true});
    }
-   else{const actions={transfer:'cashierTransfer',savings:'cashierTransfer',replenish:'cashierTransfer',petty:'cashierPettyExpense',expense:'cashierPayExpense',request:'recordPurchasePayment',release:'cashierReleasePayment',handover:'confirmHandover',daily:'cashierReceiveDailyCash',attachment:'cashierAttachReceipt',resolve:'cashierResolveHandover'};
-    const {data}=await invokeFieldOps({...form,amount:Number(form.amount),action:actions[kind],requestKey:retainedRequestKey,purpose:kind==='savings'?'daily_savings':kind==='replenish'?'petty_cash_replenishment':undefined,expenseId:['expense','attachment'].includes(kind)?doc.id:undefined,paymentId:kind==='release'?doc.id:undefined,handoverId:['handover','resolve'].includes(kind)?doc.id:undefined,treasuryAccountId:form.accountId,receivedAmount:Number(form.amount),...(kind==='daily'?{collectionDate:doc.collection_date,commercialId:doc.commercial_id,collectionIds:doc.collection_ids,expectedAmount:doc.requestable}:{})});
+   else{const actions={transfer:'cashierTransfer',replenish:'cashierTransfer',petty:'cashierPettyExpense',expense:'cashierPayExpense',request:'recordPurchasePayment',release:'cashierReleasePayment',handover:'confirmHandover',daily:'cashierReceiveDailyCash',attachment:'cashierAttachReceipt',resolve:'cashierResolveHandover'};
+    const {data}=await invokeFieldOps({...form,amount:Number(form.amount),action:actions[kind],requestKey:retainedRequestKey,purpose:kind==='replenish'?'petty_cash_replenishment':undefined,expenseId:['expense','attachment'].includes(kind)?doc.id:undefined,paymentId:kind==='release'?doc.id:undefined,handoverId:['handover','resolve'].includes(kind)?doc.id:undefined,treasuryAccountId:form.accountId,receivedAmount:Number(form.amount),...(kind==='daily'?{collectionDate:doc.collection_date,commercialId:doc.commercial_id,collectionIds:doc.collection_ids,expectedAmount:doc.requestable}:{})});
     onDone(data);
    }
   }catch(e){setError(errorMessage(e));}finally{flight.current=false;setBusy(false);}
@@ -237,7 +243,7 @@ function CashEntryDialog({kind,document:doc,requestKey,source,onBack,onClose,onD
  {!receiptOnly&&!resolveOnly&&<div className={embedded?"grid grid-cols-2 gap-3":"grid gap-4 sm:grid-cols-2"}>
  {kind==='request'&&<div className="sm:col-span-2"><Field title={ui('Confirmed purchase order')}><Select value={form.orderId} onChange={value=>{set('orderId',value);set('amount',source.orders.find(p=>p.id===value)?.total||'');}} options={(source.orders||[]).map(p=>({id:p.id,name:p.po_number+' · '+p.supplier_name+' · '+formatXAF(p.total)}))}/></Field></div>}
  <Field title={handover||customerReceipt?ui('Receive into account'):ui('From account')}><Select value={form.accountId} onChange={value=>set('accountId',value)} options={accounts.map(a=>({id:a.id,name:customerReceipt?a.name:a.name+' · '+formatXAF(a.balance)}))}/></Field>
- {transfer&&<Field title={kind==='savings'?ui('Savings destination'):kind==='replenish'?ui('Petty cash float'):ui('Transfer to account')}><Select value={form.toAccountId} onChange={value=>set('toAccountId',value)} options={destinations.filter(a=>a.id!==form.accountId).map(a=>({id:a.id,name:a.name}))}/></Field>}
+ {transfer&&<Field title={kind==='replenish'?ui('Petty cash float'):ui('Transfer to account')}><Select value={form.toAccountId} onChange={value=>set('toAccountId',value)} options={destinations.filter(a=>a.id!==form.accountId).map(a=>({id:a.id,name:a.name}))}/></Field>}
  {!(embedded&&handover)&&<Field title={ui('Amount (XAF)')}><Input type="number" min="0.01" step="0.01" max={kind==='petty'?source.pettyCashLimit:kind==='receipt'?doc.available_amount:handover?Math.max(0,Number(doc.expected_amount||0)-Number(doc.received_amount||0)):undefined} required disabled={fixedAmount} value={form.amount} onChange={e=>set('amount',e.target.value)}/></Field>}
  <Field title={ui('Transaction date')}><Input type="date" max={businessDate()} required value={form.date} onChange={e=>set('date',e.target.value)}/></Field>
  {expense&&<Field title={kind==='petty'?ui('Expense category'):ui('Expense ledger account')}><Select value={form.expenseAccountId} onChange={value=>set('expenseAccountId',value)} options={(kind==='petty'?pettyAccounts:source.expenseAccounts||[]).map(a=>({id:a.id,name:a.name}))}/></Field>}

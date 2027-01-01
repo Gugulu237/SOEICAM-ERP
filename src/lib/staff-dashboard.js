@@ -13,7 +13,7 @@ export function cashierSnapshot(data = {}) {
   const approvedPayments = (data.payments || []).filter(p => p.status === 'approved');
   const cheques = (data.payments || []).filter(p => p.status === 'draft' && p.payment_method === 'cheque' && (!p.cheque_gm_signed_at || !p.cheque_pm_signed_at));
   return { balance: total((data.accounts || []).filter(a => a.is_active !== false), 'balance'),
-    receipts: total(movements.filter(t => t.transaction_type === 'receipt'), 'amount'),
+    receipts: total(movements.filter(t => t.transaction_type === 'receipt' && t.source!=='capital_injection'), 'amount'),
     expenses: total(movements.filter(t => t.transaction_type === 'expense'), 'amount'), approvedPayments, cheques,
     readyAmount: total(approvedPayments, 'amount'), handovers: data.handovers || [],
     handoverAmount: (data.handovers || []).reduce((sum, h) => sum + Math.max(0, (Number(h.offered_amount) || 0) - (Number(h.received_amount) || 0)), 0),

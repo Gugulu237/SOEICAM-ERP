@@ -11,11 +11,12 @@ import { requestDailyCash } from './daily-cash-handover.js';
 import {purchaseSettlementLimit,billSupplierPayable,supplierPrepaymentAccount} from './supplier-payables.js';
 import {cashDepositors} from '../../lib/cashier-receipts.js';
 import {isConfirmedPendingCustomerReceipt} from '../../lib/customer-receipt-status.js';
+import {isSavingsMovement,postCashMovement,recordSavings,savingsAccountTypes} from './cash-movements.js';
 
 // All mutations run in the API route's serializable transaction. Request keys
 // survive lost responses; balances, journals and source documents commit once.
 export const PETTY_CASH_LIMIT = 50000;
-export const CASHIER_ACTIONS = ['cashierWorkspace', 'cashierReceiveDailyCash', 'cashierRequestHandover', 'cashierHandoverHistory', 'cashierTransfer', 'cashierPettyExpense', 'cashierPayExpense', 'recordPurchasePayment', 'cashierRequestPayment', 'cashierReleasePayment', 'cashierAttachReceipt', 'cashierResolveHandover', 'confirmHandover'];
+export const CASHIER_ACTIONS = ['cashierWorkspace', 'cashierReceiveDailyCash', 'cashierRequestHandover', 'cashierHandoverHistory', 'cashierTransfer', 'cashierSavings', 'cashierPettyExpense', 'cashierPayExpense', 'recordPurchasePayment', 'cashierRequestPayment', 'cashierReleasePayment', 'cashierAttachReceipt', 'cashierResolveHandover', 'confirmHandover'];
 const pick = (row, fields) => Object.fromEntries(fields.map(field => [field, row[field]]));
 const rows = (records, fields) => records.map(row => pick(row, fields.split(' ')));
 const amountOf = value => {
@@ -63,6 +64,7 @@ async function budgetUse(svc, departmentId, date, amount) {
 }
 
 const movementFields='id transaction_number treasury_account_id treasury_account_name transaction_type amount transaction_date description reference source source_document_number journal_id';
+const savingsFields=movementFields+' counterparty_account_id counterparty_account_name receipt_url journal_number';
 const supplierPaymentFields='id payment_number party_name amount payment_date status payment_method treasury_account_id treasury_account_name po_id cheque_gm_signed_at cheque_pm_signed_at';
 const expenseFields='id request_number title amount status payee department_name department_id expense_account_id treasury_account_name receipt_url paid_date request_date';
 
@@ -95,7 +97,7 @@ async function activityHistory(stores,role,body){
   return {...period,rows:rows(matching,fields)};
 }
 
-async function workspace(svc, date, role, purchasingAdmin) {
+async function workspace(svc, date, role, purchasingAdmin, canRecordSavings) {
   const [accounts, movements, handovers, collections, invoices, receipts, payments, expenses, gl, departments, customers, orders, sales, employees] = await Promise.all([
     readRecords(svc.entities.TreasuryAccount),
     readRecords(svc.entities.TreasuryTransaction, { transaction_date: date }),
@@ -122,6 +124,8 @@ async function workspace(svc, date, role, purchasingAdmin) {
     ...movements.filter(tx=>tx.source==='cash_sale'&&accounts.some(a=>a.id===tx.treasury_account_id&&a.account_type==='cash')).map(tx=>({id:'sale-'+tx.id,customer_name:tx.customer_name,document_number:tx.source_document_number,amount:tx.amount,received:tx.amount,collector:tx.treasury_account_name,status:'posted',date:tx.transaction_date})),
   ];
   return { role, date, pettyCashLimit: PETTY_CASH_LIMIT,
+    savingsAccounts:canRecordSavings?rows(accounts.filter(a=>a.is_active===true&&savingsAccountTypes.includes(a.account_type)&&(!a.currency||a.currency==='XAF')),'id name account_type'):[],
+    savingsMovements:canRecordSavings?rows(movements.filter(isSavingsMovement),savingsFields):[],
     accounts: rows(accounts.filter(a=>a.is_active===true&&canUseTreasury(role,a)), 'id name account_type balance gl_account_id float_limit custodian'),
     movements: rows(movements.filter(m=>role==='admin'||accounts.some(a=>a.id===m.treasury_account_id&&canUseTreasury(role,a))), movementFields),
     handovers: rows(visibleTreasuryDocuments(role,handovers,accounts), 'id handover_number handover_date commercial_id commercial_name status expected_amount offered_amount received_amount variance variance_reason treasury_account_name acknowledgement_reference requested_by_cashier requested_at cashier_name agent_deposit_reported_at agent_deposit_reported_amount agent_deposit_cashier_name'),
@@ -169,7 +173,13 @@ export async function cashierAction(base44, user, body) {
   if(directPurchase&&!purchasingAdmin)throw forbidden('Purchases are reserved for administrators.');
   if(directPurchase)base44.auth.assertModule?.('purchases');
   if (action === 'cashierWorkspace' && body.view==='activityHistory')return activityHistory(svc.entities,purchasingAdmin?'admin':'cashier',body);
-  if (action === 'cashierWorkspace') return body.view==='confirmations'?confirmationQueue(svc,date,role):workspace(svc, date, role, purchasingAdmin);
+  const canRecordSavings=['admin','cashier'].includes(principalRole(user,employee));
+  if (action === 'cashierWorkspace') return body.view==='confirmations'?confirmationQueue(svc,date,role):workspace(svc, date, role, purchasingAdmin,canRecordSavings);
+  if(action==='cashierSavings'){
+    if(!canRecordSavings)throw forbidden('Only cashiers and administrators can record savings.');
+    if(typeof body.requestKey!=='string'||!/^[A-Za-z0-9_-]{8,100}$/.test(body.requestKey))throw Error('A valid cash request key is required; reopen the cash form');
+    return recordSavings(base44,user,body,date,`${user.id}:${action}:${body.requestKey}`,actor);
+  }
   for(const id of [body.accountId,body.treasuryAccountId,body.toAccountId].filter(Boolean))assertTreasuryAccess(role,await svc.entities.TreasuryAccount.get(id));
   if(action==='cashierReceiveDailyCash'){
     const collectionDate=dateOf(body.collectionDate);
@@ -292,18 +302,12 @@ export async function cashierAction(base44, user, body) {
     amount = amountOf(body.amount); description = textOf(body.description, 'a transfer purpose');
     const destination = await treasury(svc, body.toAccountId, role);
     if(body.purpose && !['daily_savings','petty_cash_replenishment'].includes(body.purpose))throw Error('Choose a valid transfer purpose');
-    if(body.purpose==='daily_savings' && [account.account_type,destination.account_type].includes('petty_cash'))throw Error('Daily savings cannot use the petty cash float');
+    if(body.purpose==='daily_savings')throw Error('Use Savings and attach the receipt before posting.');
     if(body.purpose==='petty_cash_replenishment' && (destination.account_type!=='petty_cash'||account.account_type==='petty_cash'))throw Error('Choose an operating cash account and a petty cash destination');
-    if (account.id === destination.id) throw Error('Select different source and destination accounts');
+    if (account.id === destination.id || account.ledger.id===destination.ledger.id) throw Error('Select different source and destination accounts');
     funds(account, amount);
-    const tx = await svc.entities.TreasuryTransaction.create({ transaction_number: number('TRF'), treasury_account_id: account.id, treasury_account_name: account.name, counterparty_account_id: destination.id, counterparty_account_name: destination.name, source: body.purpose || 'cash_transfer', transaction_type: 'transfer_out', amount, transaction_date: date, description, reference: textOf(body.reference, 'a transfer reference'), cashier_request_key: key, created_by: user.id });
-    const { journal } = await postJournal(svc, { entryDate: date, description: `Transfer ${account.name} to ${destination.name}: ${description}`, sourceModule: 'treasury', sourceDocumentType: 'TreasuryTransaction', sourceDocumentId: tx.id, userId: user.id, lines: [line(destination.ledger, amount, 0), line(account.ledger, 0, amount)] });
-    await svc.entities.TreasuryTransaction.update(tx.id, { journal_id: journal.id });
-    await svc.entities.TreasuryTransaction.create({ transaction_number: number('TRF'), treasury_account_id: destination.id, treasury_account_name: destination.name, counterparty_account_id: account.id, counterparty_account_name: account.name, source: body.purpose || 'cash_transfer', transaction_type: 'transfer_in', amount, transaction_date: date, description, reference: tx.reference, source_document_id: tx.id, journal_id: journal.id, created_by: user.id });
-    await svc.entities.TreasuryAccount.update(account.id, { balance: round2(Number(account.balance || 0) - amount) });
-    await svc.entities.TreasuryAccount.update(destination.id, { balance: round2(Number(destination.balance || 0) + amount) });
-    await audit(svc, { action: 'treasury_transfer', module: 'cashier', entityType: 'TreasuryTransaction', entityId: tx.id, userId: user.id, description: `${actor} transferred ${amount} XAF from ${account.name} to ${destination.name}` });
-    return { transaction: { ...tx, journal_id: journal.id } };
+    return postCashMovement(svc,{from:account,to:destination,credit:account.ledger,source:body.purpose||'cash_transfer',
+      amount,date,description,reference:textOf(body.reference,'a transfer reference'),key,user,actor});
   }
   if (action === 'cashierPayExpense') {
     document = await svc.entities.ExpenseRequest.get(body.expenseId);

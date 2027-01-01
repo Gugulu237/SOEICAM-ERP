@@ -21,6 +21,15 @@ async function renderer(){
  }}]});const m={exports:{}};new Function('require','module','exports',output.outputFiles[0].text)(require,m,m.exports);return m.exports.render;
 }
 const journal={id:'journal',journal_number:'JV-PAGED',entry_date:'2026-09-30',status:'posted',source_module:'opening_balances',source_document_type:'OpeningBalances',total_debit:1000,total_credit:1000};
+test('a posted savings journal offers its private deposit receipt to the reviewer',async()=>{
+ const r=hookRuntime(),render=await renderer();
+ r.client={entities:{JournalEntry:{get:async()=>({...journal,source_module:'treasury',source_document_type:'TreasuryTransaction',savings_receipt_uri:'private/test-receipt'})},JournalLine:{filter:async()=>({items:[],has_more:false})}}};
+ globalThis.__journalDetail=r;
+ try {
+  r.beforeRender();render();await r.flush();r.beforeRender();
+  const html=render();assert.match(html,/View deposit receipt/);assert.doesNotMatch(html,/href="private\//);
+ } finally {r.cleanup();delete globalThis.__journalDetail;}
+});
 test('journal detail renders every API page rather than treating the pagination envelope as an array',async()=>{
  const r=hookRuntime(),render=await renderer(),reads=[];r.client={entities:{JournalEntry:{get:async()=>journal},JournalLine:{filter:async(q,o)=>{reads.push(o);return o.cursor?{items:[{id:'credit',account_number:'1000',account_name:'Capital',debit:0,credit:1000}],has_more:false}:{items:[{id:'debit',account_number:'5700',account_name:'Factory cash',debit:1000,credit:0}],has_more:true,next_cursor:'page-two'};}}}};globalThis.__journalDetail=r;
  try{r.beforeRender();render();await r.flush();r.beforeRender();const html=render();assert.match(html,/JV-PAGED/);assert.match(html,/Factory cash/);assert.match(html,/Capital/);assert.equal(reads.length,2);assert.equal(reads[1].cursor,'page-two');assert.equal(r.buttons.some(b=>b.label==='Reverse Journal'),false);}

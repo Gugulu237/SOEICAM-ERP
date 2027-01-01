@@ -45,8 +45,9 @@ const entities=new Proxy({}, { get:(_,entity)=>new Proxy({}, { get:(_,operation)
     return request('/api/entities/'+encodeURIComponent(String(entity)),{ operation,args:values }).then(value => { invalidateERPReads(); return value; });
   };
 } }) });
-async function upload(file, privateFile) {
+async function upload(file, privateFile, purpose) {
   const data=new FormData(); data.set('file',file); data.set('private',String(privateFile));
+  if (purpose) data.set('purpose',purpose);
   const response=await fetch('/api/files',{ method:'POST',body:data,credentials:'same-origin' });
   const result=await response.json();
   if (!response.ok) throw new Error(uiMessage(result.error || 'Upload failed.'));
@@ -86,5 +87,5 @@ export const erp = {
     }
     return { data };
   } },
-  integrations:{ Core:{ UploadFile:({ file })=>upload(file,false), UploadPrivateFile:({ file })=>upload(file,true), CreateFileSignedUrl:payload=>request('/api/files/sign',payload) } },
+  integrations:{ Core:{ UploadFile:({ file })=>upload(file,false), UploadPrivateFile:({ file,purpose })=>upload(file,true,purpose), CreateFileSignedUrl:payload=>request('/api/files/sign',payload) } },
 };

@@ -4,6 +4,7 @@ import { ui,uiMessage } from '@/lib/i18n';
 import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {readAll} from "@/lib/field-pos";
+import SavingsReceiptButton from "@/components/cashier/SavingsReceiptButton";
 import { erp } from "@/api/erpClient";
 import { useParams, useNavigate, useSearchParams, Link } from "@/lib/router";
 import { formatAccountingXAF as formatXAF, formatDate, formatDateTime } from "@/lib/formatters";
@@ -73,6 +74,7 @@ export default function JournalDetail() {
         actions={
           <div className="flex max-w-full flex-wrap gap-2">
             <ReportExport disabled={working} formats={['xlsx']} getReport={()=>journalDetailDocument(journal,lines)}/>
+            {journal.savings_receipt_uri && <SavingsReceiptButton fileUri={journal.savings_receipt_uri}/>}
             {canWrite&&canEditManualDraft(journal)&&<Button variant="outline" disabled={working} onClick={()=>setEditing(true)}>{ui("Edit draft")}</Button>}
             {canWrite&&journal.status === "draft" && isManualJournal(journal) && <Button disabled={working} onClick={handlePostDraft}>{ui("Post Journal")}</Button>}
             {canReverseManualJournal(journal)&&isAdmin&&<Button disabled={working} onClick={()=>setCorrecting(true)}>{ui("Correct journal")}</Button>}

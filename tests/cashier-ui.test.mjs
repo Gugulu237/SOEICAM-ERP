@@ -8,11 +8,11 @@ import { cashierAction } from '../src/server/domain/cashier-workspace.js';
 import { guardMutation } from '../src/server/access.js';
 const require = createRequire(import.meta.url);
 async function ui() {
-  const output = await build({ stdin: { contents: `import React from 'react'; import {renderToStaticMarkup} from 'react-dom/server'; import Workspace,{CashActionDialog} from './src/components/cashier/CashierWorkspace.jsx'; export const render=(props,form=false)=>renderToStaticMarkup(React.createElement(form?CashActionDialog:Workspace,props));`, resolveDir: process.cwd(), loader: 'jsx' }, bundle: true, platform: 'node', format: 'cjs', write: false,
+  const output = await build({ stdin: { contents: `import React from 'react'; import {renderToStaticMarkup} from 'react-dom/server'; import Workspace,{CashActionDialog} from './src/components/cashier/CashierWorkspace.jsx'; import SavingsDialog from './src/components/cashier/SavingsDialog.jsx'; export const render=(props,form=false)=>renderToStaticMarkup(React.createElement(form==='savings'?SavingsDialog:form?CashActionDialog:Workspace,props));`, resolveDir: process.cwd(), loader: 'jsx' }, bundle: true, platform: 'node', format: 'cjs', write: false,
     plugins: [{ name: 'cashier-ui', setup(b) {
-      b.onResolve({ filter: /^react$/ }, args => /(?:CashierWorkspace|CashHandoverPanel|CashDepositorPicker|CashierActivityHistory)\.jsx$/.test(args.importer) ? { path: args.importer.endsWith('CashierActivityHistory.jsx')?'activity':args.importer.endsWith('CashHandoverPanel.jsx')?'panel':args.importer.endsWith('CashDepositorPicker.jsx')?'picker':'workspace', namespace: 'fixture' } : undefined);
+      b.onResolve({ filter: /^react$/ }, args => /(?:CashierWorkspace|CashHandoverPanel|CashDepositorPicker|CashierActivityHistory|SavingsDialog)\.jsx$/.test(args.importer) ? { path: args.importer.endsWith('SavingsDialog.jsx')?'savings':args.importer.endsWith('CashierActivityHistory.jsx')?'activity':args.importer.endsWith('CashHandoverPanel.jsx')?'panel':args.importer.endsWith('CashDepositorPicker.jsx')?'picker':'workspace', namespace: 'fixture' } : undefined);
       b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({path}) => ({ contents: `import React from ${JSON.stringify(require.resolve('react'))};
-        const key=()=>['panel','picker','activity'].includes(${JSON.stringify(path)})?${JSON.stringify(path)}:/(?:CashEntryDialog|ConfirmedReceiptDialog)/.test(new Error().stack)?'cashform':'workspace';
+        const key=()=>['panel','picker','activity','savings'].includes(${JSON.stringify(path)})?${JSON.stringify(path)}:/(?:CashEntryDialog|ConfirmedReceiptDialog)/.test(new Error().stack)?'cashform':'workspace';
         export default {...React,createElement:(tag,props,...children)=>{globalThis.__cashierUI.capture(tag,props,children);return React.createElement(tag,props,...children);}};
         export const useState=v=>globalThis.__cashierUI.state(key(),v); export const useEffect=(fn,deps)=>globalThis.__cashierUI.effect(key(),fn,deps); export const useRef=v=>globalThis.__cashierUI.ref(key(),v);`, resolveDir: process.cwd() }));
       b.onResolve({filter:/^@\/components\/accounting\/AccountingPeriodPicker$/},args=>args.importer.endsWith('CashierActivityHistory.jsx')?{path:'activity-period',namespace:'leaf'}:undefined);
@@ -20,7 +20,7 @@ async function ui() {
         '@/hooks/useCurrentUser':"export const useCurrentUser=()=>({user:{id:'cashier-login'},employee:{id:'cashier'},principalRole:'cashier'});",
         'activity-period':"export default function Picker(props){globalThis.__cashierUI.historyPeriod=props;return null;}",
         '@/hooks/usePhoneLayout': `export const usePhoneLayout=()=>Boolean(globalThis.__cashierUI.phone);`,
-        '@/api/erpClient': `export const invalidateERPReads=()=>{};export const erp={functions:{invoke:(...args)=>globalThis.__cashierUI.invoke(...args)}};`,
+        '@/api/erpClient': `export const invalidateERPReads=()=>{};export const erp={functions:{invoke:(...args)=>globalThis.__cashierUI.invoke(...args)},integrations:{Core:{UploadPrivateFile:input=>globalThis.__cashierUI.upload(input)}}};`,
         '@/lib/router': `import React from 'react'; export const Link=({children,to,...props})=>React.createElement('a',{href:to,...props},children); export const useNavigate=()=>path=>globalThis.__cashierUI.navigation.push(path);export const useSearchParams=()=>[new URLSearchParams(globalThis.__cashierUI.query || ''),value=>{const r=globalThis.__cashierUI;r.query=(typeof value==='function'?value(new URLSearchParams(r.query || '')):value).toString();}];`,
         '@/components/ui/use-toast': `export const useToast=()=>({toast:value=>globalThis.__cashierUI.notifications.push(value)});`,
         '@/components/ui/button': `import React from 'react';export function Button({children,...props}){globalThis.__cashierUI.capture('button',props,children);return React.createElement('button',props,children);}`,
@@ -119,6 +119,45 @@ test('the real transfer form retains a failed draft and request key, then saves 
     assert.equal((await entities.TreasuryAccount.get('till')).balance,97500);
     assert.equal((await entities.TreasuryAccount.get('float')).balance,102500);
   } finally {r.cleanup();delete globalThis.__cashierUI;}
+});
+
+test('savings uploads private proof once and retries the original transfer after reopening the cashier form',async()=>{
+ const render=await ui(),calls=[],uploads=[],posted=[];
+ const values=new Map(),storage=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
+ Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{getItem:key=>values.get(key)||null,setItem:(key,v)=>values.set(key,v),removeItem:key=>values.delete(key)}});
+ let r;
+ const start=()=>{
+   r=runtime();globalThis.__cashierUI=r;
+   r.upload=async input=>{uploads.push(input);return {file_uri:'private/test-receipt'};};
+   r.invoke=async(name,body)=>{calls.push(body);if(calls.length===1)throw Error('Lost response');return {data:{transaction:{journal_number:'JV-TEST'}}};};
+ };
+ const accounts=[{id:'cash',name:'Till',account_type:'cash'},{id:'bank',name:'Bank',account_type:'bank'}];
+ const draw=(kind,key)=>{r.beforeRender();return render({kind,accounts,activityDate:date,requestKey:key,onClose:()=>{},onDone:value=>posted.push(value)},'savings');};
+ try{
+   start();draw('savings','first-request-key');
+   assert.deepEqual(r.selects.map(control=>control.value),['cash','bank']);
+   r.inputs.find(control=>control.type==='number').onChange({target:{value:'16000'}});
+   draw('savings','first-request-key');assert.equal(r.buttons.find(b=>b.label==='Record transfer').disabled,true);
+   r.controls.find(control=>control.type==='file').onChange({target:{files:[{name:'deposit.pdf',type:'application/pdf',size:2500}]}});
+   draw('savings','first-request-key');await r.submit({preventDefault(){}});
+   assert.match(draw('savings','first-request-key'),/awaiting confirmation/);
+   assert.equal(uploads[0].purpose,'treasury_receipt');
+   assert.equal(calls[0].action,'cashierSavings');assert.equal(calls[0].receiptFileUri,'private/test-receipt');
+   assert.equal(calls[0].accountId,'cash');assert.equal(calls[0].toAccountId,'bank');assert.equal(calls[0].amount,16000);
+   r.cleanup();start();
+   assert.match(draw('capital','new-key-after-reopen'),/Retry saved transaction/);
+   await r.submit({preventDefault(){}});
+   assert.deepEqual(calls[1],calls[0]);assert.equal(uploads.length,1);assert.equal(posted[0].journal_number,'JV-TEST');assert.equal(values.size,0);
+   r.cleanup();start();draw('capital','new-capital-key');
+   assert.equal(r.selects.length,1);
+   r.inputs.find(control=>control.type==='number').onChange({target:{value:'20000'}});
+   r.controls.find(control=>control.type==='file').onChange({target:{files:[{name:'capital.jpg',type:'image/jpeg',size:100}]}});
+   draw('capital','new-capital-key');await r.submit({preventDefault(){}});
+   assert.equal(calls[2].kind,'capital');assert.equal(calls[2].toAccountId,'bank');assert.equal(Object.hasOwn(calls[2],'accountId'),false);
+ }finally{
+   r?.cleanup();delete globalThis.__cashierUI;
+   if(storage)Object.defineProperty(globalThis,'sessionStorage',storage);else delete globalThis.sessionStorage;
+ }
 });
 
 test('the cashier customer invoice receipt can post to a bank account without showing treasury balances', async () => {

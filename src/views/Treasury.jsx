@@ -59,7 +59,9 @@ export default function Treasury() {
 
   const txCols = [
     { key: "transaction_date", label: ui("Date"), render: (v) => formatDate(v) },
-    { key: "transaction_number", label: ui("Ref #"), render: (v) => <span className="font-medium">{v}</span> },
+    { key: "transaction_number", label: ui("Ref #"), render: (v, row) => row.journal_id && ['daily_savings','capital_injection'].includes(row.source)
+      ? <a className="font-medium text-primary underline" href={'/accounting/journals/'+encodeURIComponent(row.journal_id)}>{v}</a>
+      : <span className="font-medium">{v}</span> },
     { key: "treasury_account_name", label: ui("Account") },
     {
       key: "transaction_type", label: ui("Type"), render: (v) => (
@@ -86,7 +88,7 @@ export default function Treasury() {
           <div className="flex gap-2 flex-wrap">
             {canOperate && <Button onClick={() => setDialog("expense")}><Receipt size={16} className="mr-1" />{ui(" Small Operating Expense")}</Button>}
             <Button variant="outline" onClick={() => navigate("/expenses")}><BarChart3 size={16} className="mr-1" />{ui(" Expense Register")}</Button>
-            {canOperate && <Button variant="outline" onClick={() => setDialog("transfer")}><ArrowLeftRight size={16} className="mr-1" />{ui(" Transfer Funds")}</Button>}
+            {canOperate && <Button variant="outline" onClick={() => isCashier && !isAdmin ? navigate("/cashier?section=accounts") : setDialog("transfer")}><ArrowLeftRight size={16} className="mr-1" />{ui(" Transfer Funds")}</Button>}
             {isAdmin && <Button variant="outline" onClick={() => setDialog("account")}><Plus size={16} className="mr-1" />{ui(" New Account")}</Button>}
             
           </div>

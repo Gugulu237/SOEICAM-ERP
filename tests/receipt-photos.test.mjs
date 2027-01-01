@@ -24,7 +24,7 @@ async function load(entry) {
   });
   return import('data:text/javascript;base64,' + Buffer.from(output.outputFiles[0].text).toString('base64'));
 }
-const { assertReceiptPhotoFiles, validateReceiptPhotos, validateExpenseReceipt, canReadDeliveryProof, canReadExpiredReturnProof, MAX_FILE_SIZE, canReadPrivateFile } = await load('src/server/files.js');
+const { assertReceiptPhotoFiles, validateReceiptPhotos, validateExpenseReceipt, validateTreasuryReceipt, canReadTreasuryProof, canReadDeliveryProof, canReadExpiredReturnProof, MAX_FILE_SIZE, canReadPrivateFile } = await load('src/server/files.js');
 const commercial = { user:{ id:'agent-user', role:'user' }, employee:{ id:'agent', role:'commercial', status:'active' } };
 const admin = { user:{ id:'gm-user', role:'admin' } };
 const photo = (changes = {}) => ({ id:'receipt-one', bucket:'soeicam-private', object_key:'clerk-agent/receipt-one.jpg', owner_id:'agent-user', content_type:'image/jpeg', size:1024,
@@ -122,6 +122,35 @@ test('registry proof joins the actual private stored object and the request clie
     delete globalThis.__receiptPhotoContext;
     await db.close();
   }
+});
+
+test('savings deposits require a private stored receipt uploaded for treasury by the cashier', async () => {
+  const db=new PGlite();
+  const cashier={user:{id:'cashier-login',role:'user'},employee:{id:'cashier',role:'cashier',status:'active'}};
+  const uri='private/deposit',key='cashier/deposit.pdf';
+  try {
+    await db.exec('CREATE SCHEMA erp_private; CREATE SCHEMA storage; CREATE TABLE erp_private.files (id text PRIMARY KEY,bucket text,object_key text,owner_id text,content_type text,size bigint,access_roles jsonb,legacy_uri text); CREATE TABLE storage.objects (bucket_id text,name text,metadata jsonb);');
+    globalThis.__receiptPhotoDatabase=postgresAdapter(db);
+    await db.query('INSERT INTO erp_private.files VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+      ['deposit','soeicam-private',key,cashier.user.id,'application/pdf',1024,JSON.stringify(['admin','treasury_receipt']),null]);
+    await assert.rejects(validateTreasuryReceipt(cashier,uri));
+    await db.query('INSERT INTO storage.objects VALUES ($1,$2,$3)',['soeicam-private',key,JSON.stringify({size:1024,mimetype:'application/pdf'})]);
+    assert.equal(await validateTreasuryReceipt(cashier,uri),uri);
+    await assert.rejects(validateTreasuryReceipt(cashier,'https://example.invalid/receipt'));
+    const colleague={...cashier,user:{...cashier.user,id:'another-cashier'}};
+    await assert.rejects(validateTreasuryReceipt(colleague,uri));
+    const file=(await db.query('SELECT * FROM erp_private.files WHERE id=$1',['deposit'])).rows[0];
+    await db.exec('CREATE TABLE public.treasury_transaction(id text PRIMARY KEY, source text, transaction_type text, journal_id text, extra_data jsonb)');
+    assert.equal(canReadPrivateFile(colleague,file),false);
+    assert.equal(await canReadTreasuryProof(colleague,file),false);
+    await db.query('INSERT INTO public.treasury_transaction VALUES ($1,$2,$3,$4,$5)',['movement','daily_savings','transfer_out','journal',JSON.stringify({receipt_url:uri})]);
+    assert.equal(await canReadTreasuryProof(colleague,file),true);
+    assert.equal(await canReadTreasuryProof(commercial,file),false);
+    await db.query('UPDATE erp_private.files SET access_roles=$1',[JSON.stringify(['admin','cashier'])]);
+    await assert.rejects(validateTreasuryReceipt(cashier,uri));
+    await db.query('UPDATE erp_private.files SET access_roles=$1, bucket=$2',[JSON.stringify(['admin','treasury_receipt']),'soeicam-public']);
+    await assert.rejects(validateTreasuryReceipt(cashier,uri));
+  } finally { delete globalThis.__receiptPhotoDatabase; await db.close(); }
 });
 
 test('expense receipts accept accessible private stored PDFs and reject foreign, missing or public attachments', async () => {

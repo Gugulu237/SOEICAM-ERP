@@ -16,18 +16,17 @@ test('receipt allocation cannot exceed unreserved invoices and keeps fractional 
  assert.throws(()=>receiptAllocations([{id:'a',available_amount:100}],101),/exceeds/);
  assert.throws(()=>receiptAllocations([],0),/greater than zero/);
 });
-test('daily savings and petty cash top-ups move money once without creating sales or expenses',async()=>{
+test('the legacy transfer entry directs new daily savings to receipt-backed posting and keeps petty cash top-ups available',async()=>{
  const {client,entities:s}=await fixture();
  const gl=await s.Account.create({name:'Cash reserve',account_number:'5719',account_type:'asset',normal_balance:'debit',is_active:true,is_posting:true,balance:0});
  const reserve=await s.TreasuryAccount.create({name:'Cash reserve',account_type:'cash',gl_account_id:gl.id,balance:0,is_active:true});
  const body={action:'cashierTransfer',date,requestKey:'daily-savings-key',accountId:'till',toAccountId:reserve.id,amount:2500,description:'Daily savings',reference:'SAV-1',purpose:'daily_savings'};
- await cashierAction(client,user,body);await cashierAction(client,user,body);
- assert.equal((await s.TreasuryAccount.get('till')).balance,97500);assert.equal((await s.TreasuryAccount.get(reserve.id)).balance,2500);
- const tx=await s.TreasuryTransaction.list();assert.equal(tx.length,2);assert.ok(tx.every(t=>t.source==='daily_savings'));
- const journal=await s.JournalLine.list();assert.ok(journal.every(l=>[gl.id,'till-gl'].includes(l.account_id)));
+ await assert.rejects(cashierAction(client,user,body));
+ assert.equal((await s.TreasuryAccount.get('till')).balance,100000);assert.equal((await s.TreasuryAccount.get(reserve.id)).balance,0);
+ assert.equal((await s.TreasuryTransaction.list()).length,0);
+ assert.equal((await s.JournalEntry.list()).length,0);
  assert.equal((await s.ExpenseRequest.list()).length,1);assert.equal((await s.Invoice.list()).length,0);
- await assert.rejects(cashierAction(client,user,{...body,requestKey:'bank-savings-key',toAccountId:'bank'}),e=>e.status===403);
- await assert.rejects(cashierAction(client,user,{...body,requestKey:'float-savings-key',toAccountId:'float'}),/petty cash/);
+ await assert.rejects(cashierAction(client,user,{...body,requestKey:'bank-savings-key',toAccountId:'bank'}));
  await cashierAction(client,user,{...body,requestKey:'top-up-float-key',toAccountId:'float',purpose:'petty_cash_replenishment'});
  assert.equal((await s.TreasuryAccount.get('float')).balance,102500);
 });

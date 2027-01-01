@@ -8,6 +8,6 @@ export async function POST(request) {
     const context = await authenticateRequest();
     if (Number(request.headers.get('content-length')) > MAX_FILE_SIZE + 1024 * 1024) return NextResponse.json({ error:'File is too large.' },{ status:413 });
     const form = await request.formData();
-    return NextResponse.json(await uploadFile(context,form.get('file'),form.get('private') === 'true'),{ headers:{ 'Cache-Control':'no-store' } });
+    return NextResponse.json(await uploadFile(context,form.get('file'),form.get('private') === 'true',form.get('purpose')),{ headers:{ 'Cache-Control':'no-store' } });
   } catch (error) { return apiError(error); }
 }
