@@ -1,4 +1,5 @@
 import {ui} from './i18n.js';
+import {journalSourceReference} from './journal-corrections.js';
 import {journalCents,ledgerStatuses} from '../server/domain/journal-validation.js';
 
 const dateColumn=label=>({label:ui(label),type:'date'});
@@ -46,9 +47,9 @@ export function trialDocument(from,to,rows,totals,fields) {
 
 function headerSection(journals) {
   return {title:ui('Journal register'),columns:[ui('Journal'),dateColumn('Entry date'),ui('Description'),ui('Source'),ui('Source document'),ui('Source document ID'),
-    moneyColumn('Debit'),moneyColumn('Credit'),ui('Status'),ui('Recorded at'),ui('Posted at'),ui('Posted by')],
+    moneyColumn('Debit'),moneyColumn('Credit'),ui('Status'),ui('Recorded at'),ui('Posted at'),ui('Posted by'),ui('Source document reference')],
     rows:journals.map(j=>[j.journal_number,j.entry_date,j.description,label(j.source_module||'manual'),j.source_document_type,j.source_document_id,
-      amount(j.total_debit),amount(j.total_credit),label(j.status),j.created_date,j.posted_at,j.posted_by])};
+      amount(j.total_debit),amount(j.total_credit),label(j.status),j.created_date,j.posted_at,j.posted_by,journalSourceReference(j)])};
 }
 
 export function journalRegisterDocument(filters,journals,lines) {
@@ -104,6 +105,8 @@ export function journalDetailDocument(journal,lines) {
   const voucher={...detail,totals:[['','','','','',ui('Totals'),'',amount(journal.total_debit),amount(journal.total_credit)]]};
   return {title:[ui('Journal entry'),journal.journal_number].filter(Boolean).join(' - '),period:{from:date,to:date},
     metadata:[[ui('Journal'),journal.journal_number],[ui('Date'),date],[ui('Status'),label(journal.status)],
-      [ui('Description'),journal.description],[ui('Source document'),journal.source_document_type||''],[ui('Source document ID'),journal.source_document_id||'']],
+      [ui('Description'),journal.description],[ui('Source document'),journal.source_document_type||''],
+      [ui('Source document reference'),journalSourceReference(journal)],[ui('Source document ID'),journal.source_document_id||''],
+      [ui('Posted by'),journal.posted_by_name||journal.posted_by||''],[ui('Posted At'),journal.posted_at||'']],
     sections:[voucher]};
 }

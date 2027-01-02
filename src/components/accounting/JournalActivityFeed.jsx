@@ -5,6 +5,7 @@ import {Button} from "@/components/ui/button";
 import { ui,uiMessage } from '@/lib/i18n';
 import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
 import React, { useEffect, useState } from "react";
+import {journalReviewPath} from '@/lib/accounting-review-path';
 import { Link } from "@/lib/router";
 import { erp } from "@/api/erpClient";
 import { formatDateTime } from "@/lib/formatters";
@@ -17,7 +18,7 @@ const ACTION_LABELS = {
   get reverse_journal(){return ui("Journal reversed");},
 };
 
-export default function JournalActivityFeed({from = "", to = ""}) {
+export default function JournalActivityFeed({from = "", to = "", returnTo}) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const [events, setEvents] = useState([]);
@@ -66,7 +67,7 @@ export default function JournalActivityFeed({from = "", to = ""}) {
               <div className="flex shrink-0 items-center gap-3">
                 <span className="whitespace-nowrap text-xs text-slate-500">{formatDateTime(e.created_date)}</span>
                 {e.entity_type === "JournalEntry" && e.entity_id && (
-                  <Link to={`/accounting/journals/${e.entity_id}`} className="text-xs font-medium text-blue-600 hover:underline">{ui("Open")}</Link>
+                  <Link to={journalReviewPath(e.entity_id,returnTo)} className="text-xs font-medium text-blue-600 hover:underline">{ui("Open")}</Link>
                 )}
               </div>
             </li>

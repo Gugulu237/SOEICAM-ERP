@@ -19,7 +19,7 @@ export default function JournalFilters({term, onTermChange, filters, onChange, s
       <div className="relative min-w-[12rem] flex-1">
         <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"/>
         <Input type="search" className="min-h-11 pl-9" value={term} onChange={event=>onTermChange(event.target.value)}
-          aria-label={ui('Search journals')} placeholder={ui('Search journal number, description or source document')}/>
+          maxLength={250} aria-label={ui('Search journals')} placeholder={ui('Search journal, memo, account or source reference')}/>
       </div>
       {onNew&&<Button type="button" onClick={onNew} className="min-h-11 gap-2"><Plus size={16}/>{ui('New Journal')}</Button>}
     </div>

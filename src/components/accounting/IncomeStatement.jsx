@@ -61,7 +61,7 @@ export function incomeDocument({summary,fromDate,toDate,depreciation,recurring})
   ]};
 }
 
-export default function IncomeStatement({ accounts, activity, fromDate, toDate, depreciation, refreshStatement, journalsById, lines, postingRules, canCorrectSetup = false,onAccountOpen,comparisonPeriod=null,periodValid=true }) {
+export default function IncomeStatement({ accounts, activity, fromDate, toDate, depreciation, refreshStatement, journalsById, lines, postingRules, canCorrectSetup = false,canOpenJournal=false,reviewPath,onAccountOpen,comparisonPeriod=null,periodValid=true }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
   const phone=usePhoneLayout();
   const recurring=useRecurringExpenseReview(fromDate,toDate);
@@ -125,7 +125,7 @@ export default function IncomeStatement({ accounts, activity, fromDate, toDate, 
         <span>{ui(resultLabel)}</span><span>{showAmount(net)}</span>
       </div><details className="mt-4 rounded-xl border p-3"><summary className="min-h-8 cursor-pointer text-xs font-semibold">{ui('Ledger account details')}</summary><div className="mt-3"><StatementSection title={ui('Revenue')} rows={revenue} total={summary.bookRevenue} onAccountOpen={openAccount}/></div></details></>}
       {phone&&<div data-statement-export className="mt-5 [&_button]:min-h-14 [&_button]:flex-1 [&_button]:rounded-xl [&_button]:text-xs [&_button:first-child]:bg-primary [&_button:first-child]:text-primary-foreground"><ReportExport report={document} getReport={getReport} disabled={!periodValid||recurring.loading||!!recurring.error||salesBlocked}/></div>}
-      {phone?<details className="mt-4 rounded-xl border p-3"><summary className="min-h-8 cursor-pointer text-xs font-semibold">{ui('Statement sources & controls')}</summary>      {journalsById && Array.isArray(lines) && <IncomeStatementSources accounts={accounts} activity={activity} journalsById={journalsById} lines={lines} fromDate={fromDate} toDate={toDate} canCorrectSetup={canCorrectSetup} />}</details>:<>      {journalsById && Array.isArray(lines) && <IncomeStatementSources accounts={accounts} activity={activity} journalsById={journalsById} lines={lines} fromDate={fromDate} toDate={toDate} canCorrectSetup={canCorrectSetup} />}</>}
+      {phone?<details className="mt-4 rounded-xl border p-3"><summary className="min-h-8 cursor-pointer text-xs font-semibold">{ui('Statement sources & controls')}</summary>      {journalsById && Array.isArray(lines) && <IncomeStatementSources canOpenJournal={canOpenJournal} reviewPath={reviewPath} accounts={accounts} activity={activity} journalsById={journalsById} lines={lines} fromDate={fromDate} toDate={toDate} canCorrectSetup={canCorrectSetup} />}</details>:<>      {journalsById && Array.isArray(lines) && <IncomeStatementSources canOpenJournal={canOpenJournal} reviewPath={reviewPath} accounts={accounts} activity={activity} journalsById={journalsById} lines={lines} fromDate={fromDate} toDate={toDate} canCorrectSetup={canCorrectSetup} />}</>}
 
     </div>
   );

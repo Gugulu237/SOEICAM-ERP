@@ -38,6 +38,21 @@ export function salesTransactionsDocument(rows,period,{title='Sales transactions
  const data=rows.map(row=>({...row,contribution:salesMetric(row,metric),status:row.is_reversal?'Reversal':'Sale'}));
  return {title,metadata:currentBalances?[['Basis','Current unpaid balances · all dates']]:[['From',period.from],['To',period.to]],notes:['Only matching posted source journals are included. Later cash collections are not new sales.','Financial reversals reduce quantities and revenue on their recorded correction date. Free replacements, tasting and stock-only returns are not sales.','Product quantities stay separate by their exact saved unit. Recorded discount is informational and is already reflected in revenue. Missing historical discount is blank.'],sections:[{title,columns:columns.map(column=>({label:column.label,type:column.exportType})),rows:data.map(row=>columns.map(column=>column.key==='discount_basis'?discountBasisLabel(row.discount_basis):row[column.key]??''))},{title:'Selected total',columns:['Measure',money('Amount')],rows:[[currentBalances?'Current amount due':columns.find(column=>column.key==='contribution').label,salesMetricTotal(rows,metric)]]}]};
 }
+export function saleItemsDocument({transaction,items,recordedItems=[],issues=[],unverified_vat_corrections}){
+ const report=salesTransactionsDocument([transaction],{from:transaction.date,to:transaction.date},{title:transaction.document_number});
+ const verified=items.length>0,lines=verified?items:recordedItems;
+ if(lines.length){
+  report.sections.push({
+   title:verified?(transaction.is_reversal?'Reversed items':'Items sold'):'Saved items for review',
+   columns:['Product','Quantity','Saved unit',money('Unit price'),...(verified?[money('Recorded discount'),'Discount basis',money('Revenue excluding tax'),money('Tax'),money('Line total')]:[])],
+   rows:lines.map(item=>[item.product_name,item.quantity??'',item.unit,item.unit_price??'',...(verified?[item.discount??'',discountBasisLabel(item.discount_basis),item.subtotal,item.tax,item.total]:[])])
+  });
+ }
+ report.notes.push(...new Set(issues.map(issue=>issue.reason)));
+ if(unverified_vat_corrections)report.notes.push('The VAT correction needs review. These are the original posted amounts.');
+ return report;
+}
+
 export function productSalesDocument(report,period,unit=''){
  const rows=(report?.products||[]).filter(row=>!unit||row.unit===unit);
  const warnings=report?.unverified_vat_corrections?[`Original amounts are shown for ${report.unverified_vat_corrections} VAT corrections that need review.`]:[];

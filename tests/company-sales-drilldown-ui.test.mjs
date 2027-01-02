@@ -6,7 +6,7 @@ import {hookRuntime} from './helpers/commercial-ui.mjs';
 import {buildProductSalesReport} from '../src/lib/product-sales-report.js';
 const require=createRequire(import.meta.url);
 const result=await build({stdin:{contents:"import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Register from './src/components/sales/CompanySalesRegister.jsx';export const render=()=>renderToStaticMarkup(React.createElement(Register,{onOpenReports:period=>globalThis.__salesReport.reportPeriod=period,initialReport:globalThis.__salesReport.initialReport,initialPeriod:globalThis.__salesReport.initialPeriod,reportPage:globalThis.__salesReport.reportPage,readOnly:globalThis.__salesReport.reportPage}));",resolveDir:process.cwd(),loader:'jsx'},bundle:true,format:'cjs',platform:'node',write:false,plugins:[{name:'company-sales-report-flow',setup(b){
- b.onResolve({filter:/^react$/},a=>/(CompanySalesRegister|MobileSalesRegister|SalesReportExplorer|SalesPeriodSummary|AccountingPeriodPicker)\.jsx$/.test(a.importer)?{path:a.importer,namespace:'hooks'}:undefined);
+ b.onResolve({filter:/^react$/},a=>/(CompanySalesRegister|MobileSalesRegister|SalesReportExplorer|SalesTransactionItems|SalesPeriodSummary|AccountingPeriodPicker)\.jsx$/.test(a.importer)?{path:a.importer,namespace:'hooks'}:undefined);
  b.onLoad({filter:/.*/,namespace:'hooks'},a=>({resolveDir:process.cwd(),contents:`import React from ${JSON.stringify(require.resolve('react'))};const key=${JSON.stringify(a.path)};export default {...React,createElement:(tag,props,...children)=>{globalThis.__salesReport.capture(tag,props,children);return React.createElement(tag,props,...children);}};export const useId=()=>key,useState=v=>globalThis.__salesReport.state(key,v),useEffect=(fn,d)=>globalThis.__salesReport.effect(key,fn,d),useMemo=fn=>fn();`}));
  const mocks={
   '@/hooks/usePhoneLayout':'export const usePhoneLayout=()=>!!globalThis.__salesReport.phone;',
@@ -15,7 +15,7 @@ const result=await build({stdin:{contents:"import React from 'react';import {ren
   '@/lib/navigation-context':'export const usePageState=(key,value)=>globalThis.__salesReport.state("page:"+key,key.startsWith("company-sales:")?globalThis.__salesReport.period:value);',
   '@/api/erpClient':'export const erp={entities:{SalesOrder:{}}};',
   '@/lib/field-pos':'export const roundMoney=value=>Math.round(value*100)/100,readAll=async()=>[];',
-  '@/lib/field-ops':'export const errorMessage=error=>error.message,invokeFieldOps=async body=>{globalThis.__salesReport.calls.push(body);const data=structuredClone(globalThis.__salesReport.response);if(!body.includeProducts)delete data.product_report;return {data};};',
+  '@/lib/field-ops':'export const errorMessage=error=>error.message,invokeFieldOps=async body=>{const fixture=globalThis.__salesReport;fixture.calls.push(body);if(body.transactionId){const detail=fixture.detail?.[body.transactionId];if(!detail)throw Error("Unknown transaction");return {data:structuredClone(detail)};}const data=structuredClone(fixture.response);if(!body.includeProducts)delete data.product_report;return {data};};',
   '@/components/shared/LearnMore':'import React from "react";export default ({children})=>React.createElement("div",null,children);',
   '@/components/shared/ReportExport':'import React from "react";export default props=>{globalThis.__salesReport.exports.push(props);return React.createElement("button",{disabled:props.disabled},"Export report");};',
   '@/components/shared/ProductThumb':'import React from "react";export default ({product={}})=>React.createElement("img",{src:product.image_url||undefined,alt:product.name||"Product"});',
@@ -42,6 +42,168 @@ test('the customer management report shortcut opens grouped posted sales on mobi
    assert.equal(f.r.tables.get('company-sales-group-customers').data.length,2);
   }finally{f.close();}
  }
+});
+
+function saleItemsFixture() {
+ const invoice=rows.find(row=>row.id==='invoice:i2');
+ const field=rows.find(row=>row.id==='field:f1');
+ return {
+  [invoice.id]:{
+   transaction:invoice,
+   items:[
+    {id:'line-nature',product_name:'YOLA Nature 250g',quantity:2,unit:'cups',unit_price:60,subtotal:115,tax:11.5,total:126.5,discount:5},
+    {id:'line-fraise',product_name:'YOLA Fraise 330g',quantity:3,unit:'bottles',unit_price:30,subtotal:85,tax:8.5,total:93.5,discount:5},
+   ],
+   issues:[],
+  },
+  [field.id]:{
+   transaction:field,items:[],
+   issues:[{reason:'Saved product lines are unavailable for this document.',blocking:true}],
+  },
+ };
+}
+
+function clickReportedSale(f,documentNumber) {
+ const table=f.r.tables.get('company-sales-transactions-total');
+ const row=table.data.find(transaction=>transaction.document_number===documentNumber);
+ assert.ok(row,documentNumber+' should be visible');
+ if(f.r.phone) {
+  const button=f.r.buttons.find(control=>control['aria-label']==='View sale: '+documentNumber);
+  assert.ok(button,'the mobile transaction must have an accessible sale action');
+  button.onClick();
+ } else {
+  assert.equal(typeof table.onRowClick,'function','the desktop transaction must open its sale');
+  table.onRowClick(row);
+ }
+}
+
+test('opening a reported sale shows its saved items, quantities, prices and contributions on both layouts',async()=>{
+ for(const phone of [false,true]) {
+  const f=setup(phone);
+  f.r.reportPage=true;
+  f.r.initialReport=phone?'customers':'summary';
+  f.r.response.report_access={};
+  f.r.detail=saleItemsFixture();
+  try {
+   await f.ready();
+   if(phone) {
+    const customers=f.r.tables.get('company-sales-group-customers');
+    customers.onRowClick(customers.data.find(row=>row.id==='a'));
+    f.draw();
+   }
+   assert.equal(f.r.calls.some(call=>call.transactionId),false);
+   clickReportedSale(f,'INV-2');
+   const html=await f.ready();
+   const detailCalls=f.r.calls.filter(call=>call.transactionId);
+   assert.equal(detailCalls.length,1);
+   const call=detailCalls[0];
+   assert.deepEqual([call.action,call.transactionId,call.transactionSource,call.from,call.to],['companySales','invoice:i2','Invoice','2026-10-01','2026-10-01']);
+   assert.match(html,/Items sold/);
+   assert.match(html,/YOLA Nature 250g/);
+   assert.match(html,/YOLA Fraise 330g/);
+   const content=html.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ');
+   for(const value of ['2 cups','3 bottles','60 FCFA','30 FCFA','Recorded discount 5 FCFA','Tax 11.5 FCFA','Tax 8.5 FCFA','126.5 FCFA','93.5 FCFA','220 FCFA']) {
+    assert.ok(content.includes(value),value+' should be shown');
+   }
+   assert.doesNotMatch(html,/href="\/(?:accounting\/journals|sales\/invoices|field-review)\//);
+   f.r.buttons.find(button=>button['aria-label']==='Back to report'||button.label==='Back to report').onClick();
+   f.draw();
+   const returned=f.r.tables.get('company-sales-transactions-total');
+   assert.deepEqual(returned.data.map(row=>row.document_number),phone?['FS-1','INV-2']:['FS-1','INV-2','INV-3']);
+   assert.deepEqual(f.r.period,{from:'2026-10-01',to:'2026-10-18'});
+   clickReportedSale(f,'FS-1');
+   const historical=await f.ready();
+   assert.match(historical,/Saved product lines are unavailable for this document/);
+   assert.doesNotMatch(historical,/YOLA Nature 250g|YOLA Fraise 330g/);
+   assert.match(historical,/110 FCFA/);
+   assert.deepEqual(f.r.calls.filter(call=>call.transactionId).map(call=>call.transactionSource),['Invoice','Commercial supply']);
+  } finally { f.close(); }
+ }
+});
+
+test('opening a product contribution traces the entire sale, including its other products',async()=>{
+ const f=setup();
+ f.r.reportPage=true;
+ f.r.initialReport='products';
+ f.r.detail=saleItemsFixture();
+ const detail=f.r.detail['invoice:i2'];
+ const invoiceLines=detail.items.map(item=>({
+  ...item,invoice_id:'i2',product_id:item.id,discount_amount:item.discount,tax_amount:item.tax,
+ }));
+ f.r.response.product_report=buildProductSalesReport({
+  rows:[detail.transaction],invoices:[{id:'i2',price_includes_vat:false}],invoiceLines,
+ });
+ try {
+  await f.ready();
+  const ranking=f.r.tables.get('company-sales-product-ranking');
+  ranking.onRowClick(ranking.data.find(product=>product.product_name==='YOLA Nature 250g'));
+  f.draw();
+  const contributions=f.r.tables.get('company-sales-transactions-total-product');
+  const [nature]=contributions.data;
+  assert.equal(nature.total,126.5);
+  contributions.onRowClick(nature);
+  const html=await f.ready();
+  assert.equal(f.r.calls.at(-1).transactionId,'invoice:i2');
+  assert.match(html,/YOLA Fraise 330g/);
+  assert.match(html,/220 FCFA/);
+ } finally { f.close(); }
+});
+
+test('an older unpaid invoice opens its original sale date and separates the full sale from the amount due',async()=>{
+ const f=setup();
+ f.r.reportPage=true;
+ const balance=f.r.response.overview.pending[0];
+ let togglePending;
+ const capture=f.r.capture.bind(f.r);
+ f.r.capture=(tag,props,children)=>{
+  if(tag==='details'&&children[0]?.props?.children==='Pending customer invoices & supplies')togglePending=props.onToggle;
+  capture(tag,props,children);
+ };
+ const supply={id:'field:prior',field_sale_id:'prior',invoice_id:'linked',source:'Supply invoice',document_number:'INV-PRIOR',date:'2025-03-02',balance:50};
+ f.r.response.overview.pending=[balance,supply];
+ f.r.response.overview.pending_amount=balance.balance+supply.balance;
+ f.r.detail={'invoice:old':{
+  transaction:{...balance,id:'invoice:old',subtotal:960,tax:0,total:960},
+  items:[{id:'l',product_name:'YOLA Nature 500g',quantity:4,unit:'cups',unit_price:240,subtotal:960,tax:0,total:960,discount:0}],
+ }};
+ try {
+  await f.ready();
+  f.r.buttons.find(button=>button['aria-label']==='View details: Customer balances').onClick();
+  f.draw();
+  const balances=f.r.tables.get('company-sales-transactions-balance');
+  balances.onRowClick(balances.data[0]);
+  const detail=await f.ready();
+  const request=f.r.calls.at(-1);
+  assert.deepEqual([request.transactionId,request.from,request.to],['invoice:old',balance.date,balance.date]);
+  assert.match(detail,/YOLA Nature 500g/);
+  assert.match(detail,/960 FCFA/);
+  assert.doesNotMatch(detail,/600 FCFA/);
+  f.r.buttons.find(button=>button['aria-label']==='Back to report').onClick();
+  assert.match(f.draw(),/600 FCFA/);
+  f.r.buttons.find(button=>button['aria-label']==='Back to report').onClick();
+  f.draw();
+  togglePending({currentTarget:{open:true}});
+  f.draw();
+  const viewSupply=f.r.buttons.find(button=>button['aria-label']==='View sale: INV-PRIOR');
+  assert.ok(viewSupply,'an expanded pending supply provides a sale action');
+  viewSupply.onClick({stopPropagation(){}});
+  const failed=await f.ready();
+  assert.match(failed,/Unknown transaction/);
+  const requestForSupply=f.r.calls.at(-1);
+  assert.deepEqual([requestForSupply.transactionId,requestForSupply.transactionSource,requestForSupply.from,requestForSupply.to],['field:prior','Commercial supply',supply.date,supply.date]);
+  f.r.detail['field:prior']={
+   transaction:{...supply,subtotal:780,tax:0,total:780},
+   items:[],recordedItems:[{id:'historic',product_name:'Historic cups',quantity:3,unit:'cups',unit_price:null,total:5555}],
+   issues:[{blocking:true,reason:'Saved product lines do not reconcile to the document revenue and tax.'}],
+  };
+  f.r.buttons.find(button=>button.label==='Retry').onClick();
+  const retried=await f.ready();
+  assert.match(retried,/Historic cups/);
+  assert.match(retried,/Saved items for review/);
+  assert.match(retried,/do not reconcile/);
+  assert.match(retried,/780 FCFA/);
+  assert.doesNotMatch(retried,/5,555 FCFA|Unknown transaction/);
+ } finally { f.close(); }
 });
 
 test('selected period headline figures precede report navigation and all-date balances on both layouts',async()=>{

@@ -2,18 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {createRequire} from 'node:module';
+import {PGlite} from '@electric-sql/pglite';
+import {whereClause} from '../src/server/query.js';
 import {hookRuntime} from './helpers/commercial-ui.mjs';
 const require=createRequire(import.meta.url);
 async function compiled(){
  const output=await build({stdin:{contents:"import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Register from './src/components/accounting/JournalRegister.jsx';import Feed from './src/components/accounting/JournalActivityFeed.jsx';export const renderFeed=props=>renderToStaticMarkup(React.createElement(Feed,props));export * from './src/lib/journal-register.js';export const render=props=>renderToStaticMarkup(React.createElement(Register,props));",resolveDir:process.cwd(),loader:'jsx'},bundle:true,format:'cjs',platform:'node',write:false,plugins:[{name:'register',setup(b){
  b.onResolve({filter:/^react$/},a=>/(JournalRegister|JournalActivityFeed|AccountingIntegrityCheck)\.jsx$/.test(a.importer)?{path:a.importer,namespace:'hooks'}:undefined);
- b.onLoad({filter:/.*/,namespace:'hooks'},a=>({contents:'import React from '+JSON.stringify(require.resolve('react'))+';const key='+JSON.stringify(a.path)+';export default React;export const useState=v=>globalThis.__register.state(key,v),useRef=v=>globalThis.__register.ref(key,v),useEffect=(fn,d)=>globalThis.__register.effect(key,fn,d);',resolveDir:process.cwd()}));
+ b.onLoad({filter:/.*/,namespace:'hooks'},a=>({contents:'import React from '+JSON.stringify(require.resolve('react'))+';const key='+JSON.stringify(a.path)+';export default React;export const useState=v=>globalThis.__register.state(key,v),useRef=v=>globalThis.__register.ref(key,v),useMemo=(fn,deps)=>{const ref=useRef({});if(!ref.current.deps||deps.some((v,i)=>v!==ref.current.deps[i]))ref.current={deps,value:fn()};return ref.current.value;},useEffect=(fn,d)=>globalThis.__register.effect(key,fn,d);',resolveDir:process.cwd()}));
  const mocks={
  '@/hooks/usePhoneLayout':'export const usePhoneLayout=()=>Boolean(globalThis.__register.phone);',
- '@/lib/navigation-context':'export const usePageState=(key,initial)=>globalThis.__register.state(key,globalThis.__register.savedFilters ?? initial);',
  '@/api/erpClient':'export const invalidateERPReads=()=>{};export const erp=new Proxy({},{get:(_,key)=>globalThis.__register.client[key]});',
  '@/hooks/useCurrentUser':'export const useCurrentUser=()=>({user:{id:"gm"},isAdmin:true,role:"admin"});',
- '@/lib/router':'import React from "react";export const useNavigate=()=>p=>globalThis.__register.navigation.push(p),Link=({to,children})=>React.createElement("a",{href:to},children);',
+ '@/lib/router':'import React from "react";export const useNavigate=()=>p=>globalThis.__register.navigation.push(p),useSearchParams=()=>[new URLSearchParams(globalThis.__register.query),globalThis.__register.setQuery],Link=({to,children})=>React.createElement("a",{href:to},children);',
  '@/components/ui/use-toast':'export const useToast=()=>({toast:v=>globalThis.__register.notifications.push(v)});',
  '@/components/ui/button':'import React from "react";export const Button=({children,...p})=>{globalThis.__register.capture("button",p,children);return React.createElement("button",p,children);};',
  '@/components/shared/ReportExport':'export default ()=>null;',
@@ -23,7 +24,7 @@ async function compiled(){
  }}]});const m={exports:{}};new Function('require','module','exports',output.outputFiles[0].text)(require,m,m.exports);return m.exports;
 }
 const journal={id:'journal',journal_number:'JV-API',entry_date:'2026-10-01',description:'Verified entry',source_module:'manual',status:'posted',total_debit:100.01,total_credit:100.01};
-function runtime(){const r=hookRuntime();r.requests=[];r.client={entities:{
+function runtime(){const r=hookRuntime();r.requests=[];r.query='tab=journals';r.setQuery=next=>{r.query=next(new URLSearchParams(r.query)).toString();};r.client={entities:{
  JournalEntry:{
  aggregate:async options=>{r.requests.push(options);return options.groupBy==='source_module'?{rows:[{source_module:'manual',count:1},{source_module:'opening_balances',count:1},{source_module:null,count:1}]}:{rows:[{status:'posted',count:2,sum_total_debit:'200.02',sum_total_credit:'200.02'},{status:'draft',count:1,sum_total_debit:'50',sum_total_credit:'0'}]};},
  filter:async()=>({items:[journal],has_more:false,next_cursor:null}),
@@ -57,7 +58,7 @@ test('integrity findings link every repeated source journal without hiding poste
  globalThis.fetch=async()=>Response.json({issue_count:1,counts:{duplicate_source_journal:1},issues:[{code:'duplicate_source_journal',reference:'sales / Invoice / invoice-a'}],duplicate_source_journals:[{source_module:'sales',source_document_type:'Invoice',source_document_id:'invoice-a',journal_count:2,journals:[{id:'first',journal_number:'JV-FIRST',date:'2026-11-01',status:'posted'},{id:'second',journal_number:'JV-SECOND',date:'2026-11-02',status:'reversed'}]}]});
  try{
   draw();await r.flush();draw();await r.buttons.find(button=>button.label==='Check accounting').onClick();
-  const html=draw();assert.match(html,/Several posted journals use the same source document/);assert.match(html,/Review repeated source postings/);assert.match(html,/href="\/accounting\/journals\/first"/);assert.match(html,/href="\/accounting\/journals\/second"/);assert.match(html,/All posted amounts remain included/);assert.match(html,/No records were changed/);
+  const html=draw();assert.match(html,/Several posted journals use the same source document/);assert.match(html,/Review repeated source postings/);assert.match(html,/href="\/accounting\/journals\/first\?returnTo=%2Faccounting%3Ftab%3Djournals"/);assert.match(html,/href="\/accounting\/journals\/second\?returnTo=%2Faccounting%3Ftab%3Djournals"/);assert.match(html,/All posted amounts remain included/);assert.match(html,/No records were changed/);
  }finally{globalThis.fetch=oldFetch;r.cleanup();delete globalThis.__register;}
 });
 
@@ -104,7 +105,7 @@ test('journal register and full export share the selected date order and source-
 test('mobile journal cards show both sides of a draft and keep failures separate from zero totals',async()=>{
  const ui=await compiled(),r=runtime();
  r.phone=true;
- r.savedFilters={q:'Draft at branch',status:'draft',source:'all',from:'',to:'',order:'oldest'};
+ r.query='tab=journals&q=Draft+at+branch&status=draft&order=oldest';
  globalThis.__register=r;
  r.client.entities.JournalEntry.filter=async()=>({items:[{...journal,description:'Draft at branch',status:'draft',total_debit:0,total_credit:65}],has_more:false});
  r.client.entities.JournalEntry.aggregate=async options=>options.groupBy==='source_module'?{rows:[]}:{rows:[{status:'draft',count:1,sum_total_debit:0,sum_total_credit:65}]};
@@ -131,4 +132,46 @@ test('opening a journal from the phone register keeps the form open across a lay
   assert.match(draw(),/New Journal Entry/);r.buttons.find(b=>b.label==='Cancel').onClick();
   assert.match(draw(),/JV-API/);assert.deepEqual(r.navigation,[]);
  }finally{r.cleanup();delete globalThis.__register;}
+});
+
+test('shared register links preserve the date, source and account search on desktop and mobile, including the audit feed',async()=>{
+ const ui=await compiled(),r=runtime();globalThis.__register=r;
+ const filters={q:'Milk (25%)',from:'2026-10-01',to:'2026-10-31',source:'purchases',status:'posted',order:'oldest'};
+ r.query=ui.journalRegisterParams(new URLSearchParams(),filters).toString();
+ r.client.entities.JournalEntry.filter=async()=>({items:[{...journal,opening_reference:'COUNT-107',source_document_id:'source-id'}],has_more:false});
+ try{
+  for (const phone of [false,true]) {
+   r.phone=phone;const paint=()=>{r.beforeRender();return ui.render({readOnly:true});};
+   paint();await r.flush();const html=paint();
+   const links=[...html.matchAll(/href="(\/accounting\/journals\/journal\?[^"]+)"/g)];
+   assert.ok(links.length>=2);
+   for(const [,link] of links){
+    const target=new URL(link.replaceAll('&amp;','&'),'https://erp.test');
+    const origin=new URL(target.searchParams.get('returnTo'),target);
+    assert.equal(origin.pathname,'/accounting');assert.equal(origin.searchParams.get('tab'),'journals');
+    assert.deepEqual(ui.journalFiltersFromParams(origin.searchParams),filters);
+   }
+   assert.ok(html.includes('COUNT-107'));assert.ok(html.includes('source-id'));
+   assert.doesNotMatch(html,/>Actions<\/th>/);
+  }
+ }finally{r.cleanup();delete globalThis.__register;}
+});
+
+test('a line memo, account name, account code or recorded source reference finds the journal once within the requested period',async()=>{
+ const ui=await compiled(),db=new PGlite();
+ try{
+  await db.exec(`create table journal_entry(id text, journal_number text, entry_date text, source_module text, status text, description text, source_document_type text, source_document_id text, extra_data jsonb);
+   create table journal_line(journal_id text,account_number text,account_name text,description text);
+   insert into journal_entry select id,'JV-'||id,day,'purchases',sts,'Purchase','','','{"opening_reference":"DO-771"}' from (values('active','2026-10-15','posted'),('earlier','2026-09-30','posted'),('draft','2026-10-15','draft')) as v(id,day,sts);
+   insert into journal_line select id,'4010','Trade creditors','Milk (25%)' from journal_entry;
+   insert into journal_line values ('active','4010','Trade creditors','Milk (25%)'),
+   ('unrelated','4010','Trade creditors','Unattached narrative');`);
+  const schema={table:'journal_entry',fields:Object.fromEntries('id journal_number entry_date source_module status description source_document_type source_document_id'.split(' ').map(key=>[key,{type:'string'}]))};
+  for(const [q,expected] of [['milk (25%)',['active']],['trade CREDITORS',['active']],['4010',['active']],['DO-771',['active']],['Unattached narrative',[]],['Not a match',[]]]){
+   const filter=ui.buildJournalQuery({q,status:'posted',source:'purchases',from:'2026-10-01',to:'2026-10-31'});
+   const bindings=[],where=whereClause(filter,schema,bindings);
+   const result=await db.query('SELECT id FROM journal_entry WHERE '+where,bindings);
+   assert.deepEqual(result.rows.map(row=>row.id),expected,q);
+  }
+ }finally{await db.close();}
 });

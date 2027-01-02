@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {build} from 'esbuild';
 import {hookRuntime} from './helpers/commercial-ui.mjs';
+import {accountingReturnPath} from '../src/lib/accounting-review-path.js';
 const require=createRequire(import.meta.url);
 let compiled;
 async function renderer(){
@@ -16,8 +17,9 @@ async function renderer(){
       '@/lib/business-date':"export const businessDate=()=> '2026-11-15';",
       '@/lib/field-pos':'export const readAll=(...args)=>globalThis.__ledgerUI.read(...args);',
       '@/api/erpClient':'export const erp={entities:{Account:"accounts",JournalEntry:"journals",JournalLine:"lines"}};',
-      '@/lib/router':'export const useNavigate=()=>()=>{};',
-      '@/hooks/useCurrentUser':'export const useCurrentUser=()=>({role:"admin"});',
+      '@/lib/router':"import React from 'react';export const useNavigate=()=>()=>{};export const Link=({to,children,...p})=>React.createElement('a',{href:to,...p},children);export const useSearchParams=()=>{const r=globalThis.__ledgerUI;return [new URLSearchParams(r.search),fn=>{r.search=fn(new URLSearchParams(r.search)).toString();}];};",
+      '@/hooks/usePhoneLayout':'export const usePhoneLayout=()=>!!globalThis.__ledgerUI.phone;',
+      '@/hooks/useCurrentUser':'export const useCurrentUser=()=>globalThis.__ledgerUI.viewer||({role:"admin"});',
       '@/components/shared/PageHeader':"import React from 'react';export default p=>React.createElement('header',null,p.actions);",
       '@/components/shared/ReportExport':'export default p=>{globalThis.__ledgerUI.exportProps=p;return null;};',
       '@/components/ui/input':"import React from 'react';export const Input=p=>{globalThis.__ledgerUI.capture('input',p);return React.createElement('input',p);};",
@@ -58,4 +60,37 @@ test('a paginated-load mismatch cannot be displayed or exported as a balanced tr
   const data=fixtures();data.lines=data.lines.filter(l=>l.id!=='a');const render=await renderer(),r=runtime(data);globalThis.__ledgerUI=r;
   try{r.beforeRender();render('trial');await r.flush();r.beforeRender();const html=render('trial');assert.match(html,/incomplete or does not balance/);assert.doesNotMatch(html,/Total debits equal total credits/);assert.equal(r.exportProps.disabled,true);}
   finally{r.cleanup();delete globalThis.__ledgerUI;}
+});
+
+test('trial account, period, journal and return links preserve the same reviewed records',async()=>{
+  const render=await renderer(),data=fixtures(),r=runtime(data);globalThis.__ledgerUI=r;
+  const draw=kind=>{r.beforeRender();return render(kind);};
+  const links=html=>[...html.matchAll(/href="([^"]+)"/g)].map(([,href])=>new URL(href.replaceAll('&amp;','&'),'https://test.invalid'));
+  try{
+    r.search='from=2026-11-01&to=2026-11-01';
+    draw('trial');await r.flush();const trial=draw('trial');
+    const ledger=links(trial).find(link=>link.pathname==='/accounting/ledger'&&link.searchParams.get('account')==='ap');
+    assert.ok(ledger);assert.equal(ledger.searchParams.get('from'),'2026-11-01');assert.equal(ledger.searchParams.get('to'),'2026-11-01');
+    r.phone=true;
+    const phoneTrial=draw('trial');assert.match(phoneTrial,/<article/);assert.doesNotMatch(phoneTrial,/<table/);
+    r.search=ledger.search;draw('ledger');await r.flush();const entries=draw('ledger');
+    assert.match(entries,/<article/);assert.doesNotMatch(entries,/<table/);
+    assert.equal(r.select.value,'ap');assert.equal(r.exportProps.report.sections[0].rows[0].at(-1),300);
+    const journal=links(entries).find(link=>link.pathname==='/accounting/journals/reversal');
+    assert.ok(journal);assert.doesNotMatch(entries,/href="\/accounting\/journals\/original/);
+    const back=new URL(accountingReturnPath(journal.searchParams.get('returnTo')),'https://test.invalid');
+    assert.equal(back.pathname,'/accounting/ledger');assert.equal(back.searchParams.get('account'),'ap');
+    const trialBack=new URL(back.searchParams.get('returnTo'),'https://test.invalid');
+    assert.equal(trialBack.pathname,'/accounting/trial-balance');assert.equal(trialBack.searchParams.get('to'),'2026-11-01');
+    r.viewer={role:'production_manager'};assert.doesNotMatch(draw('ledger'),/href="\/accounting\/journals\//);
+  }finally{r.cleanup();delete globalThis.__ledgerUI;}
+});
+
+test('review return destinations retain report filters and reject external or executable destinations',()=>{
+  for(const target of ['//offsite.test','/accounting/../settings','/accounting/journals/new','https://offsite.test','/accounting\\evil','javascript:alert(1)']){
+    assert.equal(accountingReturnPath(target),'/accounting?tab=journals');
+  }
+  const safe=new URL(accountingReturnPath('/accounting?tab=journals&q=rent&edit=1&source=manual'),'https://test.invalid');
+  assert.equal(safe.searchParams.get('q'),'rent');assert.equal(safe.searchParams.get('source'),'manual');assert.equal(safe.searchParams.has('edit'),false);
+  assert.equal(accountingReturnPath('/accounting/ledger?account=ap&returnTo=https%3A%2F%2Foffsite.test'),'/accounting/ledger?account=ap');
 });

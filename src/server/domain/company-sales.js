@@ -4,7 +4,8 @@ import { COMPANY_SALES_ROLES } from '../../lib/operations-access.js';
 import { readRecords } from './commercial-workspace.js';
 import { periodDates } from './commercial-rules.js';
 import { companySalesRegister, postedInvoiceStatuses, salesOverview, saleProductMetadata, saleReadMetadata } from '../../lib/company-sales.js';
-import {buildProductSalesReport} from '../../lib/product-sales-report.js';
+import {buildProductSalesReport, recordedSaleItems} from '../../lib/product-sales-report.js';
+import {isOpeningRecord} from '../../lib/opening-records.js';
 import {canReadManagementAccounting} from '../../lib/management-access.js';
 import { businessDate } from '../../lib/business-date.js';
 import { verifyInvoiceVatCorrection } from './invoice-vat-correction-evidence.js';
@@ -102,6 +103,30 @@ export async function verifiedRegisterDocuments(stores,invoices,fieldSales,from,
   return {checkedInvoices,checkedFields,effectiveInvoices,journals,corrections,warnings,vatWarnings};
 }
 
+function transactionReference(body){
+  if(!Object.hasOwn(body,'transactionId'))return null;
+  const parts=typeof body.transactionId==='string'&&/^(invoice|field|reversal):([^:\s]{1,200})$/u.exec(body.transactionId);
+  if(!parts)throw Error('Invalid sales transaction reference.');
+  const [,kind,id]=parts,source=body.transactionSource;
+  if(source!=null&&!['Invoice','Commercial supply'].includes(source))throw Error('Invalid sales transaction source.');
+  const expected=kind==='invoice'?'Invoice':kind==='field'?'Commercial supply':null;
+  if(source&&expected&&source!==expected)throw Error('Invalid sales transaction source.');
+  return {id,source:expected||source,rowId:body.transactionId};
+}
+
+async function transactionDocuments(stores,{id,source}){
+  const status={$in:[...postedInvoiceStatuses,'credited']};
+  const [invoices,fieldSales]=await Promise.all([
+    source==='Commercial supply'?[]:readRecords(stores.Invoice,{id,status}),
+    source==='Invoice'?[]:readRecords(stores.FieldSale,{id,status:'approved_posted',supply_kind:{$ne:'exchange'}}),
+  ]);
+  const field=fieldSales[0];
+  // A linked invoice can identify the supporting document, but its lines must
+  // never substitute for the lines from the original field sale.
+  const linked=field?.invoice_id?await readRecords(stores.Invoice,{id:field.invoice_id,field_sale_id:field.id,status}):[];
+  return [[...invoices.filter(invoice=>!invoice.field_sale_id&&!isOpeningRecord(invoice)),...linked],fieldSales];
+}
+
 export async function companySalesAction(base44, user, body) {
   const { role, employee } = await requireStaff(base44, user, ROLE_KEYS, 'company sales register');
   const catalogue=role==='admin'?await base44.auth?.roleCatalogue?.():null;
@@ -112,20 +137,34 @@ export async function companySalesAction(base44, user, body) {
   if (role !== 'admin' && employee?.status !== 'active') throw new Error('An active sales staff account is required');
   const { from, to } = periodDates(body.from, body.to);
   const stores = base44.asServiceRole.entities;
-  const [invoices, fieldSales] = await Promise.all([
+  const reference=transactionReference(body);
+  const [invoices, fieldSales] = reference?await transactionDocuments(stores,reference):await Promise.all([
     readRecords(stores.Invoice, { status: { $in: [...postedInvoiceStatuses,'credited'] }, $or:[{invoice_date: { $gte: from, $lte: to }},{sale_reversal_date:{$gte:from,$lte:to}},{payment_type:{$ne:'cash'},balance:{$gt:0}}] }),
     readRecords(stores.FieldSale, { status: 'approved_posted', supply_kind:{$ne:'exchange'}, $or:[{transaction_date: { $gte: from, $lte: to }},{sale_reversal_date:{$gte:from,$lte:to}},{amount_due:{$gt:0}}] }),
   ]);
   const {checkedInvoices,checkedFields,effectiveInvoices,journals,corrections,warnings,vatWarnings} =
     await verifiedRegisterDocuments(stores,invoices,fieldSales,from,to);
-  const includeReport=body.includeReport===true,includeProducts=includeReport&&body.includeProducts===true;
+  const includeReport=Boolean(reference)||body.includeReport===true,includeProducts=Boolean(reference)||(includeReport&&body.includeProducts===true);
   let register=companySalesRegister({invoices:effectiveInvoices,fieldSales:checkedFields,from,to});
   if(includeReport)register=withJournalProof(register,checkedInvoices,checkedFields,journals,corrections);
+  if(reference){
+    const selected=register.rows.filter(row=>row.id===reference.rowId&&(!reference.source||row.source===reference.source));
+    // Historical reversal IDs do not encode the source entity. Never choose
+    // between two matches unless the caller also supplied the source.
+    if(selected.length!==1)return {transaction:null,items:[],issues:[],recordedItems:[]};
+    register={...register,rows:selected};
+  }
   let details;if((body.includeDetails===true||includeProducts)&&register.rows.length){details=await registerLines(stores,register,includeProducts,corrections);register=registerMetadata(register,checkedInvoices,details);}
   const nativeRole=principalRole(user,employee),hasModule=module=>!Array.isArray(modules)||modules.includes(module);
   const reportAccess={open_journals:hasModule('accounting')&&(nativeRole==='admin'||canReadManagementAccounting(nativeRole,employee)||employee?.full_access_modules?.includes('accounting')),open_invoices:hasModule('sales')&&(nativeRole==='admin'||role==='employee'||employee?.full_access_modules?.includes('sales')),open_orders:hasModule('sales')&&(nativeRole==='admin'||role==='employee'||employee?.full_access_modules?.includes('sales')),open_field_sales:nativeRole==='admin'&&hasModule('sales')};
   const vatWarning=vatWarnings?{unverified_vat_corrections:vatWarnings}:{};
   const productReport=includeProducts?{...buildProductSalesReport({rows:register.rows,invoiceLines:details?.invoiceLines||[],fieldLines:details?.fieldLines||[],invoices:effectiveInvoices,fieldSales:checkedFields,products:details?.products||[]}),...vatWarning}:undefined;
+  if(reference){
+    const transaction=register.rows[0],{transactions:items,issues}=productReport;
+    const lines=transaction.source==='Invoice'?details.invoiceLines:details.fieldLines;
+    const recordedItems=issues.some(issue=>issue.blocking)?recordedSaleItems(transaction,lines,details.products):[];
+    return {transaction,items,issues,recordedItems,...vatWarning};
+  }
   let overview=salesOverview({invoices:checkedInvoices,fieldSales:checkedFields,from,to,today:businessDate()});
   if(includeReport){const invoiceMap=new Map(checkedInvoices.map(row=>[row.id,row])),fieldMap=new Map(checkedFields.map(row=>[row.id,row]));overview={...overview,pending:overview.pending.map(row=>{const source=row.field_sale_id?fieldMap.get(row.field_sale_id):invoiceMap.get(row.invoice_id),journal=journals.get(source?.journal_id);return {...row,document_id:row.field_sale_id||row.invoice_id,journal_id:journal?.id||'',journal_number:journal?.journal_number||journal?.id||''};})};}
   return { ...register,...(includeReport?{report_access:reportAccess}:{}),...(includeProducts?{product_report:productReport}:{}), overview, unverified_documents:warnings,...vatWarning, from, to };

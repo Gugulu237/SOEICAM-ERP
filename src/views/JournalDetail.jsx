@@ -6,10 +6,14 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import {readAll} from "@/lib/field-pos";
 import SavingsReceiptButton from "@/components/cashier/SavingsReceiptButton";
 import { erp } from "@/api/erpClient";
-import { useParams, useNavigate, useSearchParams, Link } from "@/lib/router";
+import { useParams, useNavigate, useSearchParams, useBack, Link } from "@/lib/router";
 import { formatAccountingXAF as formatXAF, formatDate, formatDateTime } from "@/lib/formatters";
 import JournalEntryForm from './JournalEntryForm';
-import {canEditManualDraft,journalSourcePath} from '@/lib/journal-corrections';
+import {canEditManualDraft,journalSourcePath,journalSourceReference} from '@/lib/journal-corrections';
+import {accountingReturnPath,journalReviewPath} from '@/lib/accounting-review-path';
+import {canOpenFieldPath} from '@/lib/permissions';
+import {permitsWorkspace} from '@/lib/workspace-navigation';
+import JournalSourceRecord from '@/components/accounting/JournalSourceRecord';
 import JournalReversalDialog from "@/components/accounting/JournalReversalDialog";
 import {isManualJournal,canReverseManualJournal} from "@/lib/journal-reversal";
 import { postDraft } from "@/lib/posting";
@@ -20,15 +24,22 @@ import {journalDetailDocument} from "@/lib/journal-report-documents";
 import StatusBadge from "@/components/shared/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/use-toast";
+import {ArrowLeft} from 'lucide-react';
 
+const sourceNames={TreasuryTransaction:'Treasury transaction',Payment:'Payment',Bill:'Supplier bill',Invoice:'Invoice',FieldSale:'Field sale',SalesOrder:'Sales order',PurchaseOrder:'Purchase order',ProductionOrder:'Production order',AssemblyBuild:'Assembly batch'};
+const reportNames={'/accounting/ledger':'General Ledger','/accounting/trial-balance':'Trial Balance','/accounting/statements':'Financial Statements','/accounting/cash-flow':'Cash Flow & History'};
 
 export default function JournalDetail() {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const { id } = useParams();
   const navigate = useNavigate();
-  const { isAdmin,role } = useCurrentUser();
+  const { isAdmin,role,principalRole,employee,allowedModules } = useCurrentUser();
   const [params]=useSearchParams();
+  const returnPath=accountingReturnPath(params.get('returnTo'));
+  const returnLabel=reportNames[returnPath.split('?')[0]] || (returnPath.includes('tab=journals')?'Journal Entries':'Accounting');
+  const previous=useBack('/accounting?tab=journals');
+  const goBack=params.has('returnTo')?()=>navigate(returnPath,{replace:true}):previous;
   const canWrite=isAdmin||['admin','cashier'].includes(role);
   const [editing,setEditing]=useState(false),[correcting,setCorrecting]=useState(false),[correction,setCorrection]=useState(null);
   const [reversing,setReversing]=useState(false);
@@ -60,61 +71,77 @@ export default function JournalDetail() {
   }
 
   if (loading) return <div className="flex justify-center py-20"><div className="w-8 h-8 border-4 border-slate-200 border-t-primary rounded-full animate-spin" /></div>;
-  if(loadError)return <section className="space-y-3"><PageHeader title={ui("Journal Entry")}/><p role="alert" className="text-sm text-red-700">{uiMessage(loadError)}</p><div className="flex flex-wrap gap-2"><Button type="button" onClick={load}>{ui("Retry loading journal")}</Button><Button variant="outline" onClick={()=>navigate("/accounting?tab=journals")}>{ui("Back")}</Button></div></section>;
-  if (!journal) return <div className="text-center py-20 text-slate-500">{ui("Journal not found")}</div>;
+  if(loadError)return <section className="space-y-3"><PageHeader title={ui("Journal Entry")} back={{onClick:goBack}}/><p role="alert" className="text-sm text-red-700">{uiMessage(loadError)}</p><Button type="button" onClick={load}>{ui("Retry loading journal")}</Button></section>;
+  if (!journal) return <PageHeader title={ui("Journal not found")} back={{onClick:goBack}}/>;
 
-  const sourceLink=journalSourcePath(journal);
+  const sourcePath=journalSourcePath(journal);
+  const sourceReference=journalSourceReference(journal);
+  const showSupportingRecord=(!isManualJournal(journal) && journal.source_document_id) || sourceReference || journal.savings_receipt_uri;
+  const viewerRole=principalRole || role || (isAdmin?'admin':null);
+  const sourceLink=sourcePath && permitsWorkspace(sourcePath,allowedModules) &&
+    (journal.source_document_type!=='FieldSale' || viewerRole==='admin') &&
+    canOpenFieldPath(viewerRole,sourcePath,allowedModules,employee) ? sourcePath : '';
+  const hasActions=(canWrite&&canEditManualDraft(journal)) || (canWrite&&journal.status==='draft'&&isManualJournal(journal)) || (isAdmin&&canReverseManualJournal(journal));
   if(editing||correcting)return <div className="space-y-4"><JournalEntryForm key={journal.id+':'+(correcting?'correct':'edit')} embedded draftJournal={editing?journal:undefined} draftLines={lines} correctionJournal={correcting?journal:undefined} correctionLines={lines} onReviewCorrection={setCorrection} onSaved={()=>{setEditing(false);load();}} onCancel={()=>{setEditing(false);setCorrecting(false);load();}}/>{correcting&&<JournalReversalDialog journal={correction?journal:null} correction={correction} onClose={()=>setCorrection(null)} onCorrected={result=>{setCorrection(null);setCorrecting(false);toast({title:ui('Journal corrected'),description:ui('Replacement {0} posted',result.replacement.journal_number)});load();}}/>}</div>;
 
   return (
     <div>
+      {params.has('returnTo')&&<Link to={returnPath} replace className="mb-1 inline-flex min-h-11 items-center gap-2 text-sm font-medium text-primary underline">
+        <ArrowLeft size={15} aria-hidden="true"/>{ui('Back to {0}',ui(returnLabel))}
+      </Link>}
       <PageHeader
         title={journal.journal_number || ui("Journal Entry")}
         subtitle={journal.description}
+        back={params.has('returnTo')?undefined:{onClick:goBack,label:ui('Back')}}
         actions={
           <div className="flex max-w-full flex-wrap gap-2">
             <ReportExport disabled={working} formats={['xlsx']} getReport={()=>journalDetailDocument(journal,lines)}/>
-            {journal.savings_receipt_uri && <SavingsReceiptButton fileUri={journal.savings_receipt_uri}/>}
+            {hasActions&&<details className="rounded-lg border bg-white px-3">
+              <summary className="cursor-pointer py-2.5 text-sm font-medium">{ui('Journal actions')}</summary>
+              <div className="flex flex-wrap gap-2 pb-3">
             {canWrite&&canEditManualDraft(journal)&&<Button variant="outline" disabled={working} onClick={()=>setEditing(true)}>{ui("Edit draft")}</Button>}
             {canWrite&&journal.status === "draft" && isManualJournal(journal) && <Button disabled={working} onClick={handlePostDraft}>{ui("Post Journal")}</Button>}
             {canReverseManualJournal(journal)&&isAdmin&&<Button disabled={working} onClick={()=>setCorrecting(true)}>{ui("Correct journal")}</Button>}
             {canReverseManualJournal(journal) && isAdmin && (
               <Button variant="destructive" disabled={working} onClick={()=>setReversing(true)}>{ui("Reverse Journal")}</Button>
             )}
-            {sourceLink&&<Button variant="outline" onClick={()=>navigate(sourceLink)}>{ui(canWrite?"Correct source document":"Open source document")}</Button>}
-            <Button variant="outline" onClick={() => navigate("/accounting?tab=journals")}>{ui("Back")}</Button>
+              </div></details>}
           </div>
         }
       />
 
       <JournalReversalDialog journal={reversing?journal:null} onClose={()=>setReversing(false)} onReversed={rev=>{toast({title:ui("Journal reversed"),description:ui("Reversal {0} posted",rev.journal_number)});load();}}/>
-      {!isManualJournal(journal)&&!journal.reversal_of&&<p className="mb-4 text-sm text-slate-600">{ui("Correct this entry from its original business operation so stock, cash and other balances remain consistent.")}</p>}
-      {journal.corrected_by_journal&&<p className="mb-4 text-sm"><Link className="font-semibold text-primary underline" to={'/accounting/journals/'+journal.corrected_by_journal}>{ui('Open corrected journal')}</Link></p>}{journal.correction_of&&<p className="mb-4 text-sm"><Link className="text-primary underline" to={'/accounting/journals/'+journal.correction_of}>{ui('Original journal')}</Link></p>}
-      <div className="bg-white rounded-lg border border-slate-200 p-6 mb-6 grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
+      {journal.corrected_by_journal&&<p className="mb-4 text-sm"><Link className="font-semibold text-primary underline" to={journalReviewPath(journal.corrected_by_journal,returnPath)}>{ui('Open corrected journal')}</Link></p>}{journal.correction_of&&<p className="mb-4 text-sm"><Link className="text-primary underline" to={journalReviewPath(journal.correction_of,returnPath)}>{ui('Original journal')}</Link></p>}
+      <div className="bg-white rounded-lg border border-slate-200 p-3 sm:p-5 mb-4 grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
         <div><p className="text-slate-500">{ui("Status")}</p><StatusBadge status={journal.reversed_by_journal ? "reversed" : journal.status} /></div>
         <div><p className="text-slate-500">{ui("Transaction Date")}</p><p className="font-medium">{formatDate(journal.entry_date)}</p></div>
         <div><p className="text-slate-500">{ui("Source Module")}</p><p className="font-medium capitalize">{journal.source_module || ui("manual")}</p></div>
-        <div>
-          <p className="text-slate-500">{ui("Source Document")}</p>
-          {sourceLink
-            ? <Link to={sourceLink} className="font-medium text-blue-600 hover:underline">{journal.source_document_type}</Link>
-            : <p className="font-medium">{journal.source_document_type || "—"}</p>}
-        </div>
         {journal.posted_at && <div><p className="text-slate-500">{ui("Posted At")}</p><p className="font-medium">{formatDateTime(journal.posted_at)}</p></div>}
         {journal.created_date&&<div><p className="text-slate-500">{ui('Recorded')}</p><p className="font-medium">{formatDateTime(journal.created_date)}</p></div>}
-        {journal.source_document_id&&<div className="min-w-0 sm:col-span-2"><p className="text-slate-500">{ui('Source document reference')}</p><p className="break-all font-mono text-xs">{journal.source_document_id}</p></div>}
+        {journal.posted_by&&<div className="min-w-0"><p className="text-slate-500">{ui('Posted by')}</p><p className="break-all font-medium">{journal.posted_by_name||journal.posted_by}</p></div>}
         {journal.reversed_by_journal && (
           <div><p className="text-slate-500">{ui("Reversed By")}</p>
-            <Link to={`/accounting/journals/${journal.reversed_by_journal}`} className="font-medium text-blue-600 hover:underline">{ui("View reversal")}</Link>
+            <Link to={journalReviewPath(journal.reversed_by_journal,returnPath)} className="font-medium text-primary underline">{ui("View reversal")}</Link>
           </div>
         )}
         {journal.reversal_of && (
           <div><p className="text-slate-500">{ui("Reversal Of")}</p>
-            <Link to={`/accounting/journals/${journal.reversal_of}`} className="font-medium text-blue-600 hover:underline">{ui("Original journal")}</Link>
+            <Link to={journalReviewPath(journal.reversal_of,returnPath)} className="font-medium text-primary underline">{ui("Original journal")}</Link>
           </div>
         )}
       </div>
 
+      {showSupportingRecord&&<section className="mb-4 space-y-2 rounded-lg border bg-white p-3 sm:p-5">
+        <h2 className="text-sm font-semibold">{ui('Supporting document')}</h2>
+        {sourceReference&&<p className="break-words text-sm"><span className="mr-2 text-muted-foreground">{ui('Source document reference')}</span><strong>{sourceReference}</strong></p>}
+        {journal.source_document_id&&<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+          <span>{ui(sourceNames[journal.source_document_type] || (journal.source_document_type||'').replace(/([a-z])([A-Z])/g,'$1 $2').replaceAll('_',' '))}</span>
+          <details className="min-w-0"><summary className="cursor-pointer text-xs text-muted-foreground">{ui('Source document ID')}</summary><p className="mt-1 break-all font-mono text-xs">{journal.source_document_id}</p></details>
+        </div>}
+        {sourceLink&&<Link to={sourceLink} className="inline-flex min-h-11 items-center text-sm font-semibold text-primary underline">{ui('Open source document')}</Link>}
+        <JournalSourceRecord key={[id,viewerRole,employee?.id,journal.source_document_id].join(':')} type={journal.source_document_type} id={journal.source_document_id}/>
+        {journal.savings_receipt_uri&&<SavingsReceiptButton fileUri={journal.savings_receipt_uri}/>}
+      </section>}
       <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
         <table className="mobile-table-cards w-full text-sm">
           <thead>

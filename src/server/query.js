@@ -23,6 +23,16 @@ export function whereClause(query, schema, params = [], depth = 0) {
       parts.push(value.length ? '('+value.map(v => whereClause(v,schema,params,depth+1)).join(key === '$and' ? ' AND ' : ' OR ')+')' : key === '$and' ? 'TRUE' : 'FALSE');
       continue;
     }
+    // A match on several voucher lines still contributes exactly one journal
+    // to the register, its status totals and the full filtered export.
+    if (key === '$journalLineText' && schema.table === 'journal_entry') {
+      if (typeof value !== 'string' || !value.trim() || value.length > 500) throw new Error('Invalid journal search');
+      const term = 'lower('+bind(value)+'::text)';
+      parts.push(`EXISTS (SELECT 1 FROM public.journal_line jl WHERE jl.journal_id = "journal_entry"."id"
+        AND (strpos(lower(jl.account_number),${term}) > 0 OR strpos(lower(jl.account_name),${term}) > 0
+          OR strpos(lower(jl.description),${term}) > 0))`);
+      continue;
+    }
     if (key.startsWith('$')) throw new Error('Unsupported filter operator');
     const expression = fieldExpression(key,schema,params);
     // Extension fields use ->>, which is text. Postgres.js otherwise sends JS

@@ -7,7 +7,7 @@ import { buildCashFlow } from '../src/lib/cash-flow.js';
 const require = createRequire(import.meta.url);
 
 async function renderer() {
-  const output = await build({ stdin: { contents: `import React from 'react'; import {renderToStaticMarkup} from 'react-dom/server'; import Report from './src/components/accounting/CashFlowStatement.jsx'; import {setLanguage} from './src/lib/i18n.js'; export const render=(language='en')=>{setLanguage(language);return renderToStaticMarkup(React.createElement(Report));};`, resolveDir: process.cwd(), loader: 'jsx' }, bundle: true, platform: 'node', format: 'cjs', write: false, plugins: [{ name: 'cash-flow-ui', setup(b) {
+  const output = await build({ stdin: { contents: `import React from 'react'; import {renderToStaticMarkup} from 'react-dom/server'; import Report from './src/components/accounting/CashFlowStatement.jsx'; import {setLanguage} from './src/lib/i18n.js'; export const render=(language='en')=>{setLanguage(language);return renderToStaticMarkup(React.createElement(Report,{canOpenJournal:true}));};`, resolveDir: process.cwd(), loader: 'jsx' }, bundle: true, platform: 'node', format: 'cjs', write: false, plugins: [{ name: 'cash-flow-ui', setup(b) {
     b.onResolve({ filter: /^react$/ }, args => args.importer.endsWith('CashFlowStatement.jsx') ? { path: 'hooks', namespace: 'fixture' } : undefined);
     b.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: `import React from ${JSON.stringify(require.resolve('react'))};
       export default {...React,createElement:(tag,props,...children)=>{globalThis.__flowUI.capture(tag,props,children);return React.createElement(tag,props,...children);}};

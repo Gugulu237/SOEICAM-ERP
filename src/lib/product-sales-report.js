@@ -6,7 +6,7 @@ const text=value=>typeof value==='string'?value:'';
 const identity=value=>text(value).trim()?text(value):'';
 const present=value=>value!==null&&value!==undefined&&value!=='';
 function minor(value,scale,label,{optional=false}={}){
- if(optional&&!present(value))return 0;
+ if(optional&&!present(value))return 0n;
  if(!['number','string'].includes(typeof value)||typeof value==='string'&&!value.trim())throw Error(label);
  const number=Number(value),integer=Math.round(number*scale);
  if(!Number.isFinite(number)||number<0||!Number.isSafeInteger(integer)||Math.abs(number*scale-integer)>0.00001)throw Error(label);
@@ -19,6 +19,10 @@ function signedMinor(value,scale,label){
  return BigInt(integer);
 }
 function number(value,scale){if(value>MAX||value< -MAX)throw Error('Product report totals exceed the supported precision.');return Number(value)/scale||0;}
+function savedNumber(value,scale){
+ try{return number(minor(value,scale,'Invalid saved value.'),scale);}
+ catch{return null;}
+}
 const money=value=>number(value,100);
 const quantity=value=>number(value,1000);
 const add=(target,key,value)=>{target[key]=(target[key]||0n)+value;};
@@ -67,8 +71,20 @@ function lineValues(line,kind,header){
 function publicTransaction(row,line,values,groupKey,index){
  const sign=row.is_reversal===true?-1n:1n;
  const out={id:row.id+':'+(text(line.id)||'line-'+index),row_id:row.id,line_id:text(line.id),group_key:groupKey,product_id:identity(line.product_id),product_name:text(line.product_name),unit:identity(line.unit),quantity:quantity(values.units*sign),discount:values.discount.value===null?null:money(values.discount.value*sign),discount_complete:values.discount.value!==null,discount_basis:values.discount.basis,net_revenue:money(values.net*sign),tax:money(values.tax*sign),total_revenue:money(values.total*sign),subtotal:money(values.net*sign),total:money(values.total*sign),is_reversal:row.is_reversal===true};
+ out.unit_price=savedNumber(line.unit_price,100);
  for(const key of ['source','document_id','document_number','date','original_date','receipt_reference','customer_id','customer_name','commercial_id','commercial_name','journal_id','journal_number','original_journal_id','original_journal_number','vat_correction_journal_id','vat_correction_journal_number','invoice_id','sales_order_id','payment_type','status'])if(text(row[key]))out[key]=row[key];
  return out;
+}
+// When saved lines fail reconciliation, expose the recorded identity and inputs
+// separately. No financial contribution can be attributed to these items.
+export function recordedSaleItems(row,lines,products){
+ const productNames=new Map(products.map(product=>[product.id,text(product.name)]));
+ return lines.map((line,index)=>{
+  const units=savedNumber(line.quantity,1000),lineId=text(line.id);
+  return {id:row.id+':'+(lineId||'line-'+index),line_id:lineId,product_id:identity(line.product_id),
+   product_name:text(line.product_name)||productNames.get(line.product_id)||'Unidentified product',
+   unit:identity(line.unit),quantity:units>0?(row.is_reversal?-units:units):null,unit_price:savedNumber(line.unit_price,100)};
+ });
 }
 function publicAmounts(value){return {discount:value.unknown_discount_count?null:money(value.discount||0n),discount_complete:!value.unknown_discount_count,unknown_discount_count:value.unknown_discount_count||0,net_revenue:money(value.net_revenue||0n),tax:money(value.tax||0n),total_revenue:money(value.total_revenue||0n)};}
 
@@ -78,7 +94,7 @@ export function buildProductSalesReport({rows=[],invoiceLines=[],fieldLines=[],i
  for(const [kind,lines,key] of [['Invoice',invoiceLines,'invoice_id'],['Commercial supply',fieldLines,'field_sale_id']])for(const line of lines){const id=kind+':'+line[key];if(!indexed.has(id))indexed.set(id,[]);indexed.get(id).push(line);}
  const issues=[],transactions=[],groups=new Map(),totals={discount:0n,net_revenue:0n,tax:0n,total_revenue:0n,unknown_discount_count:0};
  const included=new Set(),excluded=new Set(),expected={net:0n,tax:0n,total:0n},rowIds=new Set(),postingRows=new Map();let validExpected=true,currentIndex=-1;
- const issue=(row,code,reason,blocking=true,line)=>{issues.push({code,reason,row_id:text(row.id),document_id:text(row.document_id),document_number:text(row.document_number),...(text(line?.id)?{line_id:line.id}:{}),blocking});if(blocking)excluded.add(currentIndex);};
+ const issue=(row,code,reason,blocking=true,line)=>{issues.push({code,reason,row_id:text(row.id),source:text(row.source),date:text(row.date),document_id:text(row.document_id),document_number:text(row.document_number),...(text(line?.id)?{line_id:line.id}:{}),blocking});if(blocking)excluded.add(currentIndex);};
  // Defensive de-duplication. The normal caller has already removed linked
  // invoices; if both are supplied, the original Commercial supply is preferred.
  const preferred=new Map();

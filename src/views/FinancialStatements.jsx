@@ -10,12 +10,12 @@ import {usePhoneLayout} from '@/hooks/usePhoneLayout';
 import {ArrowLeft,Download} from 'lucide-react';
 import React, { useState, useEffect, useMemo } from "react";
 import { erp, invalidateERPReads } from "@/api/erpClient";
-import { useNavigate, useSearchParams } from "@/lib/router";
+import { useNavigate } from "@/lib/router";
 import { formatDate } from "@/lib/formatters";
 import { computeActivity, validStatementRange } from "@/lib/statements";
 import { ledgerStatuses } from '@/server/domain/journal-validation';
-import { accountingPeriodRange } from '@/lib/accounting-period';
-import { businessDate } from '@/lib/business-date';
+import {useAccountingReviewPeriod} from '@/hooks/useAccountingReviewPeriod';
+import {datedAccountingPath,canReviewJournal} from '@/lib/accounting-review-path';
 import PageHeader from "@/components/shared/PageHeader";
 import IncomeStatement from "@/components/accounting/IncomeStatement";
 import StatementAccountDrilldown from '@/components/accounting/StatementAccountDrilldown';
@@ -54,16 +54,7 @@ async function loadStatementLedger(includeAssets = false) {
 }
 
 export default function FinancialStatements() {
-  const [params, setParams] = useSearchParams();
-  const today = businessDate();
-  const linkedPeriod = accountingPeriodRange({
-    mode: 'custom', from: params.get('from'), to: params.get('to'),
-  }, {maxDate: today});
-  const initialPeriod = linkedPeriod || {from: today.slice(0,4) + '-01-01', to: today};
-  return <StatementsWorkspace key={initialPeriod.from + '/' + initialPeriod.to} params={params} setParams={setParams} initialPeriod={initialPeriod}/>;
-}
-
-function StatementsWorkspace({params, setParams, initialPeriod}) {
+  const {params,period,update}=useAccountingReviewPeriod({validateStatementLink:true});
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const navigate = useNavigate();
@@ -75,11 +66,12 @@ function StatementsWorkspace({params, setParams, initialPeriod}) {
   const [assetRegister, setAssetRegister] = useState(null);
   const [postingRules, setPostingRules] = useState([]);
   const [error, setError] = useState('');
-  const {isAdmin,principalRole}=useCurrentUser();
+  const viewer=useCurrentUser(),{isAdmin,principalRole}=viewer;
   const [depreciation,setDepreciation]=useState(null),[version,setVersion]=useState(0);
   useEffect(()=>{const refresh=()=>setVersion(v=>v+1);window.addEventListener('focus',refresh);return()=>window.removeEventListener('focus',refresh);},[]);
-  const [period, setPeriod] = useState(initialPeriod);
-  const [periodValid,setPeriodValid]=useState(true),[comparisonChoice,setComparisonChoice]=useState('none');
+  const [periodValid,setPeriodValid]=useState(true),comparisonChoice=params.get('comparison')||'none';
+  const currentPath=datedAccountingPath('/accounting/statements',period,{tab,comparison:params.get('comparison')});
+  const overviewPath=datedAccountingPath('/accounting',period);
   const comparisonPeriod=statementComparisonPeriod(period,comparisonChoice);
   const {from: fromDate, to: toDate} = period;
   const periodLabel = tab === 'balance' ? ui('Closing balance as at {0}', formatDate(toDate)) : `${formatDate(fromDate)} - ${formatDate(toDate)}`;
@@ -133,39 +125,39 @@ function StatementsWorkspace({params, setParams, initialPeriod}) {
 
   return (
     <div data-sleek-financial-reports>
-      {phone?<header className="mb-4 flex items-center gap-3"><Button size="icon" variant="outline" className="h-12 w-12 shrink-0 rounded-xl" aria-label={ui('Accounting')} onClick={()=>navigate('/accounting')}><ArrowLeft size={20}/></Button><div className="min-w-0 flex-1"><h1 className="text-xl font-bold">{ui('Financial Statements')}</h1></div><Button size="icon" variant="outline" className="h-12 w-12 rounded-xl" aria-label={ui('Export report')} onClick={showExports}><Download size={20}/></Button></header>:<>      <PageHeader back={{onClick:() => navigate("/accounting"),label:ui(" Accounting")}}
+      {phone?<header className="mb-4 flex items-center gap-3"><Button size="icon" variant="outline" className="h-12 w-12 shrink-0 rounded-xl" aria-label={ui('Accounting')} onClick={()=>navigate(overviewPath)}><ArrowLeft size={20}/></Button><div className="min-w-0 flex-1"><h1 className="text-xl font-bold">{ui('Financial Statements')}</h1></div><Button size="icon" variant="outline" className="h-12 w-12 rounded-xl" aria-label={ui('Export report')} onClick={showExports}><Download size={20}/></Button></header>:<>      <PageHeader back={{onClick:() => navigate(overviewPath),label:ui(" Accounting")}}
         title={ui("Financial Statements")}
         subtitle={tab === 'cashflow' ? ui("Cash receipts, payments and movement history") : periodLabel}
       /></>}
 
 
       <FinancePeriodControls phone={phone} label={periodLabel} valid={periodValid} className="mb-4 flex flex-wrap items-end gap-3 rounded-xl border bg-white p-3 print:hidden">
-        <AccountingPeriodPicker from={fromDate} to={toDate} onChange={setPeriod} onValidityChange={setPeriodValid} idPrefix="statements-period" className="min-w-0 flex-1" />
-        <StatementExcelComparison choice={comparisonChoice} onChange={setComparisonChoice} period={comparisonPeriod}/>
+        <AccountingPeriodPicker from={fromDate} to={toDate} onChange={dates=>{setDrilldown(null);update(dates);}} onValidityChange={setPeriodValid} idPrefix="statements-period" className="min-w-0 flex-1" />
+        <StatementExcelComparison choice={comparisonChoice} onChange={value=>update({comparison:value==='none'?'':value})} period={comparisonPeriod}/>
         {tab!=='cashflow'&&<Button variant="outline" disabled={loading||!periodValid} onClick={() => setVersion(v => v + 1)}>{ui('Refresh')}</Button>}
       </FinancePeriodControls>
 
       {!phone&&tab!=='cashflow'&&!loading&&!error&&<DepreciationStatus status={depreciation} canManage={isAdmin} />}
 
       {phone&&tab!=='cashflow'&&!loading&&(depreciation?.pending_count>0||depreciation?.issues?.length>0)&&<p role="status" className="mb-4 rounded-xl border bg-white p-3 text-xs text-amber-800">{ui('Depreciation review required')} · {ui('Open depreciation controls below before relying on profit.')}</p>}
-      <Tabs value={tab} onValueChange={value => setParams(query => { query.set('tab',value); return query; })}>
+      <Tabs value={tab} onValueChange={value=>{setDrilldown(null);update({tab:value},{replace:false});}}>
         <TabsList className={phone?"grid h-auto w-full grid-cols-3 gap-1 rounded-xl p-1 print:hidden [&_button]:min-h-11 [&_button]:whitespace-normal [&_button]:px-1 [&_button]:leading-tight":"print:hidden"}>
           <TabsTrigger value="pnl">{ui(phone?"Profit & loss":"Income Statement")}</TabsTrigger>
           <TabsTrigger value="balance">{ui("Balance Sheet")}</TabsTrigger>
           <TabsTrigger value="cashflow">{ui("Cash Flow")}</TabsTrigger>
         </TabsList>
         <TabsContent value="pnl" className="mt-4">
-          {loading ? <p role="status">{ui("Loading statements...")}</p> : reportError ? <p role="alert">{uiMessage(reportError)}</p> : !validStatementRange(fromDate,toDate) ? <p role="alert">{ui("Choose a valid date range.")}</p> : <IncomeStatement depreciation={depreciation} accounts={accounts} activity={activity} postingRules={postingRules} journalsById={journalsById} lines={lines} fromDate={fromDate} toDate={toDate} refreshStatement={refreshStatement} comparisonPeriod={comparisonPeriod} periodValid={periodValid} canCorrectSetup={principalRole==='admin'} onAccountOpen={openAccount} />}
+          {loading ? <p role="status">{ui("Loading statements...")}</p> : reportError ? <p role="alert">{uiMessage(reportError)}</p> : !validStatementRange(fromDate,toDate) ? <p role="alert">{ui("Choose a valid date range.")}</p> : <IncomeStatement canOpenJournal={canReviewJournal(viewer)} reviewPath={currentPath} depreciation={depreciation} accounts={accounts} activity={activity} postingRules={postingRules} journalsById={journalsById} lines={lines} fromDate={fromDate} toDate={toDate} refreshStatement={refreshStatement} comparisonPeriod={comparisonPeriod} periodValid={periodValid} canCorrectSetup={principalRole==='admin'} onAccountOpen={openAccount} />}
         </TabsContent>
         <TabsContent value="balance" className="mt-4">
           {loading ? <p role="status">{ui("Loading statements...")}</p> : reportError ? <p role="alert">{uiMessage(reportError)}</p> : !validStatementRange(fromDate,toDate) ? <p role="alert">{ui("Choose a valid date range.")}</p> : <BalanceSheet taxAccountIds={(postingRules || []).filter(rule=>rule.is_active!==false && rule.rule_key==='tax_payable').map(rule=>rule.account_id)} assetRegister={assetRegister} accounts={accounts} activity={activity} date={toDate} fromDate={fromDate} journalsById={journalsById} lines={lines} comparisonPeriod={comparisonPeriod} periodValid={periodValid} onAccountOpen={openAccount} />}
         </TabsContent>
         <TabsContent value="cashflow" className="mt-4">
-          <CashFlowStatement period={period} comparisonPeriod={comparisonPeriod} periodValid={periodValid}/>
+          <CashFlowStatement reviewPath={currentPath} canOpenJournal={canReviewJournal(viewer)} period={period} comparisonPeriod={comparisonPeriod} periodValid={periodValid}/>
         </TabsContent>
       </Tabs>
       {phone&&tab!=='cashflow'&&!loading&&!error&&<details className="mt-4 rounded-xl border bg-white p-3"><summary className="min-h-8 cursor-pointer text-xs font-semibold">{ui('Depreciation controls')}</summary><DepreciationStatus status={depreciation} canManage={isAdmin}/></details>}
-      {drilldown&&<StatementAccountDrilldown {...drilldown} onClose={()=>setDrilldown(null)}/>}
+      {drilldown&&<StatementAccountDrilldown {...drilldown} reviewPath={currentPath} canOpenJournal={canReviewJournal(viewer)} onClose={()=>setDrilldown(null)}/>}
     </div>
   );
 }

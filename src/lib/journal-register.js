@@ -1,6 +1,7 @@
 import { readAll } from '@/lib/field-pos';
 /* localized-metadata */
 import {ui} from './i18n.js';
+import {journalSourceReference} from './journal-corrections.js';
 // Journal register: server-side filtering, reporting totals and CSV export
 // for the accounting journal entries. Every number comes from the server —
 // the register never filters or totals a loaded page in the browser.
@@ -21,6 +22,25 @@ export const JOURNAL_ORDER = {
 };
 
 const PAGE_SIZE = 50;
+export const journalFilterDefaults = {q:'', status:'all', source:'all', from:'', to:'', order:'newest'};
+
+export function journalFiltersFromParams(params) {
+  const filters = {...journalFilterDefaults};
+  for (const key of Object.keys(filters)) if (params.get(key)) filters[key] = params.get(key);
+  if (!JOURNAL_STATUSES.some(s => s.value===filters.status)) filters.status='all';
+  if (!Object.hasOwn(JOURNAL_ORDER,filters.order)) filters.order='newest';
+  return filters;
+}
+
+export function journalRegisterParams(params,filters) {
+  const next = new URLSearchParams(params);
+  next.set('tab','journals');
+  for (const [key,initial] of Object.entries(journalFilterDefaults)) {
+    if (filters[key] && filters[key]!==initial) next.set(key,filters[key]);
+    else next.delete(key);
+  }
+  return next;
+}
 
 export function buildJournalQuery(filters) {
   const query = {};
@@ -41,6 +61,10 @@ export function buildJournalQuery(filters) {
       { source_document_type: { $regex: rx, $options: "i" } },
       { source_document_id: { $regex: rx, $options: "i" } },
       { source_module: { $regex: rx, $options: "i" } },
+      { source_document_number: { $regex: rx, $options: "i" } },
+      { opening_reference: { $regex: rx, $options: "i" } },
+      { setup_stock_correction_reference: { $regex: rx, $options: "i" } },
+      { $journalLineText: term },
     ];
   }
   return query;
@@ -79,7 +103,7 @@ export async function loadJournalReport(filters) {
 }
 
 export async function loadJournalPage(filters, cursor) {
-  const options = { sort: JOURNAL_ORDER[filters.order] || JOURNAL_ORDER.recorded, limit: PAGE_SIZE };
+  const options = { sort: JOURNAL_ORDER[filters.order] || JOURNAL_ORDER.recorded, limit: PAGE_SIZE, include_total:false };
   if (cursor) options.cursor = cursor;
   const page=await erp.entities.JournalEntry.filter(buildJournalQuery(filters),options);
   if(Array.isArray(page))return {items:page,has_more:false,next_cursor:null};
@@ -95,7 +119,7 @@ export async function loadJournalSources() {
 
 const CSV_HEADERS = [
   "Journal #", "Entry Date", "Description", "Source", "Source Document",
-  "Debit", "Credit", "Status", "Recorded At", "Posted At", "Posted By",
+  "Debit", "Credit", "Status", "Recorded At", "Posted At", "Posted By", "Source document reference", "Source document ID",
 ];
 
 const csvCell=value=>{let text=String(value??'');if(typeof value==='string'&&/^[\s\uFEFF]*[=+\-@]/.test(text))text="'"+text;return '"'+text.replaceAll('"','""')+'"';};
@@ -118,6 +142,8 @@ export async function exportJournalsCsv(filters) {
       formatDateTime(j.created_date),
       formatDateTime(j.posted_at),
       j.posted_by || "",
+      journalSourceReference(j),
+      j.source_document_id || "",
     ].map(csvCell).join(","));
   });
 

@@ -1,7 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {salesReportGroups,salesDrillRows,salesMetricTotal,salesSourcePath,salesTransactionsDocument,productSalesDocument} from '../src/lib/sales-report-drilldown.js';
+import {salesReportGroups,salesDrillRows,salesMetricTotal,salesSourcePath,salesTransactionsDocument,productSalesDocument,saleItemsDocument} from '../src/lib/sales-report-drilldown.js';
 const period={from:'2026-10-01',to:'2026-10-31'};
+test('a single-sale export includes its recorded item amounts and leaves unverified amounts blank or absent',()=>{
+ const transaction={document_number:'INV-12',date:'2026-10-02',subtotal:100,tax:10,total:110,journal_number:'JV-12'};
+ const item={product_name:'Nature 330g',unit:'cup',quantity:2,unit_price:50,discount:0,discount_basis:'excluding_tax',subtotal:100,tax:10,total:110};
+ const verified=saleItemsDocument({transaction,items:[item]});
+ assert.equal(verified.title,'INV-12');
+ assert.ok(verified.sections[0].rows.flat().includes('JV-12'));
+ assert.deepEqual(verified.sections.at(-1).rows,[['Nature 330g',2,'cup',50,0,'Excludes tax',100,10,110]]);
+ const unverified=saleItemsDocument({transaction,items:[],recordedItems:[{...item,unit_price:null}],issues:[{reason:'Saved product lines do not reconcile to the document revenue and tax.'}]});
+ assert.equal(unverified.sections.at(-1).title,'Saved items for review');
+ assert.deepEqual(unverified.sections.at(-1).rows,[['Nature 330g',2,'cup','']]);
+ assert.ok(unverified.notes.some(reason=>reason.includes('do not reconcile')));
+});
 const rows=[
  {id:'a',document_id:'i1',document_number:'INV-1',source:'Invoice',date:'2026-10-01',customer_id:'a',customer_name:'Same name',commercial_id:'seller',commercial_name:'Saved seller',subtotal:100,tax:10,total:110,collected:40,journal_id:'j1',journal_number:'JV-1'},
  {id:'b',document_id:'i2',document_number:'INV-2',source:'Invoice',date:'2026-10-01',customer_id:'a',customer_name:'Same name',commercial_id:'seller',commercial_name:'Saved seller',subtotal:200,tax:20,total:220,collected:220,journal_id:'j2',journal_number:'JV-2'},

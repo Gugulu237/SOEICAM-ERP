@@ -1,4 +1,5 @@
 import {isManualJournal} from './journal-reversal.js';
+export const journalSourceReference = row => row.source_document_number || row.opening_reference || row.setup_stock_correction_reference || '';
 export const canEditManualDraft=journal=>isManualJournal(journal)&&journal.status==='draft'&&!journal.is_immutable&&!journal.posted_at&&!journal.reversal_of&&!journal.reversed_by_journal;
 // Browser/server shared optimistic snapshot. Include all line identity, amounts
 // and lifecycle flags so a second editor cannot silently replace a changed draft.

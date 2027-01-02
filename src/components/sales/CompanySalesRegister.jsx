@@ -2,7 +2,7 @@ import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPick
 import {usePhoneLayout} from '@/hooks/usePhoneLayout';
 import {useSearchParams} from '@/lib/router';
 import MobileSalesRegister from './MobileSalesRegister';
-import SalesReportExplorer from './SalesReportExplorer';
+import SalesReportExplorer, { saleSelection } from './SalesReportExplorer';
 import {productSalesDocument} from '@/lib/sales-report-drilldown';
 import {erp} from '@/api/erpClient';
 import {readAll} from '@/lib/field-pos';
@@ -126,7 +126,24 @@ export default function CompanySalesRegister({ readOnly = false, reportPage = fa
           <summary className="min-h-11 cursor-pointer py-3 text-sm">{ui('Pending customer invoices & supplies')}</summary>
           {showPending&&<div className="space-y-2">
             {!viewOnly&&<Button variant="outline" size="sm" onClick={()=>navigate('/sales?tab=invoices')}>{ui('Manage invoices')}</Button>}
-            <DataTable data={data.overview?.pending || []} columns={[{key:'document_number',label:'Document'},{key:'customer_name',label:'Customer'},{key:'source',label:'Type'},{key:'due_date',label:'Due',render:(value)=>value?<span className={value<today?'font-medium text-red-600':''}>{formatDate(value)}</span> :ui('Not set')},{key:'balance',label:'Amount due',render:formatXAF,className:'text-right'},...(!viewOnly?[{key:'invoice_id',label:'',render:(value,row)=><Button size="sm" variant="outline" onClick={()=>navigate(value?'/sales/invoices/'+value:'/sales?tab=invoices&supply='+row.field_sale_id)}>{ui(value?'Open invoice':'Create invoice')}</Button>}]:[])]} searchFields={['document_number','customer_name']} emptyMessage={ui("No pending customer balances.")}/>
+            <DataTable data={data.overview?.pending || []} onRowClick={row=>setSelection(saleSelection(row))}
+              searchFields={['document_number','customer_name']} emptyMessage={ui('No pending customer balances.')}
+              columns={[
+                {key:'document_number',label:'Document'}, {key:'customer_name',label:'Customer'}, {key:'source',label:'Type'},
+                {key:'due_date',label:'Due',render:value=>value
+                  ? <span className={value<today?'font-medium text-red-600':''}>{formatDate(value)}</span> : ui('Not set')},
+                {key:'balance',label:'Amount due',render:formatXAF,className:'text-right'},
+                {key:'actions',label:'',sortable:false,render:(_value,row)=><Button type="button" size="sm" variant="outline"
+                  aria-label={ui('View sale: {0}',row.document_number)} onClick={event=>{
+                    event.stopPropagation();
+                    setSelection(saleSelection(row));
+                  }}>{ui('View sale')}</Button>},
+                ...(!viewOnly?[{key:'invoice_id',label:'',sortable:false,render:(value,row)=><Button type="button" size="sm" variant="outline"
+                  onClick={event=>{
+                    event.stopPropagation();
+                    navigate(value?'/sales/invoices/'+value:'/sales?tab=invoices&supply='+row.field_sale_id);
+                  }}>{ui(value?'Open invoice':'Create invoice')}</Button>}]:[])
+              ]}/>
           </div>}
         </details>
       </section>

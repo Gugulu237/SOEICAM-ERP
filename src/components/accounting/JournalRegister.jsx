@@ -7,13 +7,13 @@ import {invalidateERPReads} from "@/api/erpClient";
 import { ui,uiMessage } from '@/lib/i18n';
 import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
 import {usePhoneLayout} from '@/hooks/usePhoneLayout';
-import React, { useEffect, useState, useRef } from "react";
-import { useNavigate } from "@/lib/router";
-import { usePageState } from "@/lib/navigation-context";
+import React, { useEffect, useState, useRef, useMemo } from "react";
+import { useNavigate, useSearchParams } from "@/lib/router";
+import {journalReviewPath} from '@/lib/accounting-review-path';
 import { useToast } from "@/components/ui/use-toast";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { Button } from "@/components/ui/button";
-import { loadJournalPage, loadJournalReport, loadJournalSources, loadJournalExport, loadJournalExportLines, exportJournalsCsv } from "@/lib/journal-register";
+import { journalFiltersFromParams, journalRegisterParams, journalFilterDefaults, loadJournalPage, loadJournalReport, loadJournalSources, loadJournalExport, loadJournalExportLines, exportJournalsCsv } from "@/lib/journal-register";
 import { loadAccountBalances, ledgerTotals } from "@/lib/account-balances";
 import JournalReversalDialog from "./JournalReversalDialog";
 import { erp } from "@/api/erpClient";
@@ -27,8 +27,6 @@ import JournalTable from "@/components/accounting/JournalTable";
 import JournalActivityFeed from "@/components/accounting/JournalActivityFeed";
 import JournalEntryForm from '@/views/JournalEntryForm';
 
-const EMPTY_FILTERS = { q: "", status: "all", source: "all", from: "", to: "", order: "newest" };
-
 export default function JournalRegister({readOnly=false}) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
@@ -36,7 +34,10 @@ export default function JournalRegister({readOnly=false}) {
   const phone=usePhoneLayout();
   const { toast } = useToast();
   const { user, isAdmin } = useCurrentUser();
-  const [filters, setFilters] = usePageState('journal-register:filters',EMPTY_FILTERS,{scope:'path'});
+  const [params,setParams] = useSearchParams();
+  const search = params.toString();
+  const filters = useMemo(()=>journalFiltersFromParams(new URLSearchParams(search)),[search]);
+  const returnTo = '/accounting?'+journalRegisterParams(params,filters);
   const [pendingTerm, setTerm] = useState(null);
   const term = pendingTerm ?? filters.q;
   const [periodReset,setPeriodReset]=useState(0);
@@ -75,11 +76,11 @@ export default function JournalRegister({readOnly=false}) {
   useEffect(() => {
     if (pendingTerm === null) return;
     const timer = setTimeout(() => {
-      setFilters(f => f.q === pendingTerm ? f : {...f, q: pendingTerm});
+      setParams(current => journalRegisterParams(current,{...journalFiltersFromParams(current),q:pendingTerm}),{replace:true,preventScrollReset:true});
       setTerm(null);
     }, 400);
     return () => clearTimeout(timer);
-  }, [pendingTerm, setFilters]);
+  }, [pendingTerm, setParams]);
 
   useEffect(() => {
     let alive = true;sequence.current++;moreFlight.current=false;setLoadingMore(false);
@@ -98,7 +99,7 @@ export default function JournalRegister({readOnly=false}) {
   }, [filters, refreshKey]);
 
   const applyFilters = (next) => {
-    setFilters(next);
+    setParams(current=>journalRegisterParams(current,next),{replace:true,preventScrollReset:true});
   };
 
   const refresh = () => {invalidateERPReads();setRefreshKey((k) => k + 1);};
@@ -158,7 +159,7 @@ export default function JournalRegister({readOnly=false}) {
   const exportDisabled=!resultsReady || working;
   function clearFilters(){
     setTerm(null);
-    setFilters(EMPTY_FILTERS);
+    applyFilters(journalFilterDefaults);
     setPeriodReset(n=>n+1);
     setPeriodValid(true);
   }
@@ -198,9 +199,10 @@ export default function JournalRegister({readOnly=false}) {
         <>
           <JournalTable
             rows={rows}
-            onOpen={(journal) => navigate(`/accounting/journals/${journal.id}`)}
-            onEdit={readOnly?undefined:journal=>navigate('/accounting/journals/'+journal.id+'?edit=1')}
-            onCorrect={isAdmin&&!readOnly?journal=>navigate('/accounting/journals/'+journal.id+'?correct=1'):undefined}
+            journalHref={journal=>journalReviewPath(journal.id,returnTo)}
+            onOpen={journal=>navigate(journalReviewPath(journal.id,returnTo))}
+            onEdit={readOnly?undefined:journal=>navigate(journalReviewPath(journal.id,returnTo)+'&edit=1')}
+            onCorrect={isAdmin&&!readOnly?journal=>navigate(journalReviewPath(journal.id,returnTo)+'&correct=1'):undefined}
             onPost={readOnly?undefined:handlePost}
             onDelete={journal=>{setDeleteReason("");setDeleteNumber("");setDeleteError("");setDeleteTarget(journal);}}
             onReverse={handleReverse}
@@ -224,8 +226,8 @@ export default function JournalRegister({readOnly=false}) {
         <div className="mt-3 space-y-3">
           <Button variant="outline" disabled={exporting||exportDisabled} onClick={handleExport}>{ui('Export CSV')}</Button>
           {journalExport}
-          {isAdmin&&!readOnly&&<AccountingIntegrityCheck onCorrected={refresh}/>}
-          <JournalActivityFeed key={[filters.from,filters.to,refreshKey].join('|')} from={filters.from} to={filters.to}/>
+          {isAdmin&&!readOnly&&<AccountingIntegrityCheck returnTo={returnTo} onCorrected={refresh}/>}
+          <JournalActivityFeed key={[filters.from,filters.to,refreshKey].join('|')} from={filters.from} to={filters.to} returnTo={returnTo}/>
         </div>
       </details>
 

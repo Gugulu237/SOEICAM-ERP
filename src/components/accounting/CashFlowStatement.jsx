@@ -1,3 +1,4 @@
+import {datedAccountingPath,journalReviewPath} from '@/lib/accounting-review-path';
 import {usePhoneLayout} from '@/hooks/usePhoneLayout';
 import FinancePeriodControls from './FinancePeriodControls';
 import ReportExport from '@/components/shared/ReportExport';
@@ -28,7 +29,7 @@ import { ChevronDown, ChevronRight, Download, RefreshCw } from 'lucide-react';
 const selectClass = 'h-10 rounded-md border border-slate-200 bg-white px-3 text-sm';
 const amount = value => <span className="whitespace-nowrap tabular-nums">{Number(value).toLocaleString(getLocale(), { maximumFractionDigits: 2 })}{ui(" XAF")}</span>;
 const operationGrid = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 md:grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,1fr))] md:gap-x-4';
-export default function CashFlowStatement({period,comparisonPeriod,periodValid=true}={}) {
+export default function CashFlowStatement({period,standalonePeriod,onPeriodChange,reviewPath,canOpenJournal=false,comparisonPeriod,periodValid=true}={}) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
   const phone = usePhoneLayout();
 
@@ -38,7 +39,7 @@ export default function CashFlowStatement({period,comparisonPeriod,periodValid=t
   const [drilldown,setDrilldown]=useState(null);
   const [showHistory,setShowHistory]=useState(false);
   const [localValid,setLocalValid]=useState(true),[choice,setChoice]=useState('none');
-  const range=period||localRange,valid=period?periodValid:localValid;
+  const range=period||standalonePeriod||localRange,valid=period?periodValid:localValid;
   const previous=period?comparisonPeriod:statementComparisonPeriod(range,choice);
   const request = useRef(0);
   const run = useCallback(async dates => {
@@ -52,7 +53,9 @@ export default function CashFlowStatement({period,comparisonPeriod,periodValid=t
     } catch (e) { if (version === request.current) { setError(e.message || sourceMessage("Cash flow could not be loaded")); setReport(null); } }
     finally { if (version === request.current) setLoading(false); }
   }, []);
-  const appliedFrom=period?.from||initialRange.from,appliedTo=period?.to||initialRange.to;
+  const appliedPeriod=period||standalonePeriod||initialRange;
+  const {from:appliedFrom,to:appliedTo}=appliedPeriod;
+  const returnPath=reviewPath||datedAccountingPath('/accounting/cash-flow',range);
   useEffect(() => { run({from:appliedFrom,to:appliedTo}); return () => { request.current++; }; }, [appliedFrom,appliedTo,run]);
   const history = useMemo(() => !showHistory ? [] : (report?.history || []).filter(h => {
     const q = search.trim().toLowerCase();
@@ -95,6 +98,7 @@ export default function CashFlowStatement({period,comparisonPeriod,periodValid=t
     {!period&&<FinancePeriodControls phone={phone} valid={valid} period={range} className="flex flex-wrap items-end gap-3 print:hidden">
       <AccountingPeriodPicker idPrefix="cashflow" from={range.from} to={range.to} onChange={dates=>{
         if(dates.from===range.from&&dates.to===range.to)return;
+        if(onPeriodChange)return onPeriodChange(dates);
         setRange(dates);return run(dates);
       }} onValidityChange={setLocalValid}/>
       <StatementExcelComparison choice={choice} onChange={setChoice} period={previous}/>
@@ -185,13 +189,13 @@ export default function CashFlowStatement({period,comparisonPeriod,periodValid=t
           <select aria-label={ui("Filter history by activity")} className={selectClass} value={activity} onChange={e => { setActivity(e.target.value); setPage(1); }}><option value="all">{ui("All movements")}</option>{Object.entries(CASH_FLOW_ACTIVITIES).map(([key, label]) => <option key={key} value={key}>{ui(label)}</option>)}<option value="transfer">{ui("Internal transfers")}</option></select>
         </div>
         <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="bg-slate-50"><tr><th className="p-2 text-left">{ui("Date / journal")}</th><th className="p-2 text-left">{ui("Purpose and accounts")}</th><th className="p-2 text-left">{ui("Activity")}</th><th className="p-2 text-right">{ui("Cash debits")}</th><th className="p-2 text-right">{ui("Cash credits")}</th></tr></thead><tbody>
-          {shown.map(h => <tr key={h.id} className="border-b align-top"><td className="p-2 whitespace-nowrap">{formatDate(h.date)}<br /><Link className="font-medium text-blue-700 underline" to={`/accounting/journals/${encodeURIComponent(h.id)}`}>{h.journal_number}</Link></td><td className="max-w-md p-2"><p>{h.description || ui("Cash movement")}</p><p className="text-xs text-slate-500">{h.cash_accounts.join(' ↔ ')}</p><details className="mt-1 text-xs"><summary className="cursor-pointer text-blue-700">{ui("Reference and counterpart accounts")}</summary><p className="break-all">{h.reference || ui("No reference")} · {h.source}</p>{h.counterpart_accounts.map(a => <p key={a}>{a}</p>)}</details></td><td className="p-2 text-xs">{h.allocations.map((a, i) => <p key={i}>{ui(CASH_FLOW_ACTIVITIES[a.activity])} · {ui(a.label)}: {amount(a.inflow || -a.outflow)}</p>)}{h.internal_transfer > 0 && <p className="text-blue-700">{ui("Internal transfer · ")}{amount(h.internal_transfer)}</p>}{h.review && <p className="mt-1 text-slate-700">{uiMessage(h.review)}</p>}</td><td className="p-2 text-right">{amount(h.inflow)}</td><td className="p-2 text-right">{amount(h.outflow)}</td></tr>)}
+          {shown.map(h => <tr key={h.id} className="border-b align-top"><td className="p-2 whitespace-nowrap">{formatDate(h.date)}<br />{canOpenJournal?<Link className="font-medium text-primary underline" to={journalReviewPath(h.id,returnPath)}>{h.journal_number}</Link>:h.journal_number}</td><td className="max-w-md p-2"><p>{h.description || ui("Cash movement")}</p><p className="text-xs text-slate-500">{h.cash_accounts.join(' ↔ ')}</p><details className="mt-1 text-xs"><summary className="cursor-pointer text-blue-700">{ui("Reference and counterpart accounts")}</summary><p className="break-all">{h.reference || ui("No reference")} · {h.source}</p>{h.counterpart_accounts.map(a => <p key={a}>{a}</p>)}</details></td><td className="p-2 text-xs">{h.allocations.map((a, i) => <p key={i}>{ui(CASH_FLOW_ACTIVITIES[a.activity])} · {ui(a.label)}: {amount(a.inflow || -a.outflow)}</p>)}{h.internal_transfer > 0 && <p className="text-blue-700">{ui("Internal transfer · ")}{amount(h.internal_transfer)}</p>}{h.review && <p className="mt-1 text-slate-700">{uiMessage(h.review)}</p>}</td><td className="p-2 text-right">{amount(h.inflow)}</td><td className="p-2 text-right">{amount(h.outflow)}</td></tr>)}
           {!shown.length && <tr><td colSpan={5} className="p-8 text-center text-slate-500">{ui("No cash movements match this period and filter.")}</td></tr>}
         </tbody></table></div>
         <div className="mt-3 flex items-center justify-between gap-2 text-sm"><span>{history.length}{ui(" movements · Page ")}{page}{ui(" of ")}{pages}</span><div className="flex gap-2"><Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>{ui("Previous")}</Button><Button variant="outline" size="sm" disabled={page >= pages} onClick={() => setPage(page + 1)}>{ui("Next")}</Button></div></div>
         </div>}</div>
       </section>
     </>}
-    {drilldown&&<StatementAccountDrilldown {...drilldown} onClose={()=>setDrilldown(null)}/>}
+    {drilldown&&<StatementAccountDrilldown {...drilldown} canOpenJournal={canOpenJournal} reviewPath={returnPath} onClose={()=>setDrilldown(null)}/>}
   </div>;
 }

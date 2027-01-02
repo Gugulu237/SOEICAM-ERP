@@ -61,6 +61,68 @@ function metadataClient(rows,staff={id:'reader',role:'employee',status:'active',
  return {reads,staff,client:{auth:{staff:async()=>staff,assertModule:module=>assert.ok(staff.allowed_modules.includes(module))},asServiceRole:{entities}}};
 }
 
+test('one report transaction returns its saved invoice lines and prices by ID, including untaxed historical lines',async()=>{
+ const invoice={id:'one',invoice_number:'INV-1',invoice_date:to,status:'posted',journal_id:'journal',subtotal:220,tax_total:0,total:220};
+ const saved={Invoice:[invoice,{...invoice,id:'other',journal_id:'other-journal'}],
+  JournalEntry:[{id:'journal',source_document_id:'one',source_document_type:'Invoice',status:'posted'}],
+  InvoiceLine:[{id:'a',invoice_id:'one',product_id:'p',product_name:'Saved label',quantity:2,unit:'cup',unit_price:100,discount_amount:20,total:180,unit_cost:88},
+   {id:'b',invoice_id:'one',product_id:'q',quantity:1,unit:'bottle',total:40,discount_amount:0},
+   {id:'other-line',invoice_id:'other',product_name:'Another purchase',quantity:1,total:500}],
+  Product:[{id:'q',name:'Bottle',selling_price:777,unit_cost:2}]};
+ const fixture=metadataClient(saved,{id:'reviewer',role:'hotesse',status:'active',allowed_modules:['sales_reports']});
+ const detail=()=>companySalesAction(fixture.client,{id:'login',role:'user'},{from:to,to,transactionId:'invoice:one'});
+ const result=await detail();
+ assert.equal(result.transaction.document_number,'INV-1');
+ assert.deepEqual(result.items.map(line=>[line.product_name,line.quantity,line.unit,line.unit_price,line.discount,line.tax,line.total]),
+  [['Saved label',2,'cup',100,20,0,180],['Bottle',1,'bottle',null,0,0,40]]);
+ assert.deepEqual(result.recordedItems,[]);assert.deepEqual(result.issues,[]);
+ assert.ok(fixture.reads.every(read=>read.entity!=='FieldSale'&&read.entity!=='FieldSaleLine'));
+ assert.equal(fixture.reads.find(read=>read.entity==='Invoice').query.id,'one');
+ assert.deepEqual(fixture.reads.find(read=>read.entity==='InvoiceLine').query,{invoice_id:{$in:['one']}});
+ assert.doesNotMatch(JSON.stringify(result),/unit_cost|Another purchase|selling_price|777/);
+ const before=fixture.reads.length;fixture.staff.allowed_modules=[];
+ await assert.rejects(detail(),/restricted/);assert.equal(fixture.reads.length,before);
+});
+
+test('unreconciled or missing historical details keep the verified total and expose only saved item inputs',async()=>{
+ const doc={id:'field',sale_number:'SALE-1',transaction_date:to,status:'approved_posted',journal_id:'j',subtotal:100,tax_total:10,total:110};
+ const line={id:'line',field_sale_id:'field',product_name:'Original name',quantity:1,unit:'cup',unit_price:100,line_total:100,line_cost:88};
+ const saved={FieldSale:[doc],FieldSaleLine:[line],JournalEntry:[{id:'j',source_document_type:'FieldSale',source_document_id:doc.id,status:'posted'}]};
+ const fixture=metadataClient(saved);
+ const detail=()=>companySalesAction(fixture.client,{id:'login',role:'user'},{from:to,to,transactionId:'field:field'});
+ const incomplete=await detail();
+ assert.equal(incomplete.transaction.total,110);assert.deepEqual(incomplete.items,[]);assert.match(incomplete.issues[0].reason,/line tax is unavailable/);
+ assert.deepEqual(incomplete.recordedItems,[{id:'field:field:line',line_id:'line',product_id:'',product_name:'Original name',unit:'cup',quantity:1,unit_price:100}]);
+ line.unit_price=-1;line.quantity='bad';
+ const invalid=await detail();assert.equal(invalid.recordedItems[0].unit_price,null);assert.equal(invalid.recordedItems[0].quantity,null);
+ saved.FieldSaleLine=[];const missing=await detail();assert.deepEqual(missing.recordedItems,[]);assert.equal(missing.issues[0].code,'missing_lines');
+ saved.JournalEntry[0].source_document_id='some-other-sale';
+ const reads=fixture.reads.length;assert.equal((await detail()).transaction,null);
+ assert.ok(!fixture.reads.slice(reads).some(read=>read.entity==='FieldSaleLine'));
+});
+
+test('scoped reversal details require the matching date and source when invoice and field IDs coincide',async()=>{
+ const original='2026-09-15',customer_id='c',id='same';
+ const invoice={id,customer_id,invoice_number:'INV-SAME',invoice_date:original,status:'credited',journal_id:'ji',subtotal:30,total:30,sale_reversal:{date:to,journal_id:'ri'}};
+ const supply={id,customer_id,sale_number:'FS-SAME',transaction_date:original,status:'approved_posted',journal_id:'jf',subtotal:20,total:20,sale_reversal:{date:to,journal_id:'rf'},invoice_id:'linked'};
+ const journal=(id,source_document_type,source_document_id,reversal_of)=>({id,source_document_type,source_document_id,status:'posted',reversal_of});
+ const fixture=metadataClient({Invoice:[invoice,{id:'linked',customer_id,field_sale_id:id,status:'posted',journal_id:'jf'}],FieldSale:[supply],
+  JournalEntry:[journal('ji','Invoice',id),journal('jf','FieldSale',id),journal('ri','SaleReversal','ji','ji'),journal('rf','SaleReversal','jf','jf')],
+  InvoiceLine:[{id:'invoice-line',invoice_id:id,quantity:1,unit_price:30,total:30},{id:'duplicate-link',invoice_id:'linked',quantity:20,total:100}],
+  FieldSaleLine:[{id:'supply-line',field_sale_id:id,quantity:2,unit_price:10,line_total:20}]});
+ const detail=(transactionId,extra={})=>companySalesAction(fixture.client,{id:'reviewer',role:'user'},{from:to,to,transactionId,...extra});
+ assert.equal((await detail('reversal:same')).transaction,null);
+ const selected=await detail('reversal:same',{transactionSource:'Commercial supply'});
+ assert.equal(selected.transaction.invoice_id,'linked');
+ assert.deepEqual(selected.items.map(line=>[line.line_id,line.quantity,line.unit_price,line.total,line.journal_id]),[['supply-line',-2,10,-20,'rf']]);
+ const invoiceDetail=await detail('reversal:same',{transactionSource:'Invoice'});
+ assert.deepEqual(invoiceDetail.items.map(line=>[line.line_id,line.quantity,line.unit_price,line.total,line.journal_id]),[['invoice-line',-1,30,-30,'ri']]);
+ assert.equal((await detail('field:same')).transaction,null);
+ assert.equal((await detail('field:same',{from:original,to:original})).transaction.total,20);
+ assert.equal((await detail('invoice:linked',{from:original,to:original})).transaction,null);
+ await assert.rejects(detail(null),/Invalid sales transaction reference/);
+});
+
 test('register metadata enriches only verified displayed sales, preserves reversal totals, and never exposes costs or staff records',async()=>{
  const invoice={id:'i',invoice_number:'INV-1',customer_id:'c',invoice_date:to,status:'credited',journal_id:'ji',subtotal:1000,total:1000,payment_type:'credit',balance:0,due_date:'2026-11-02',created_date:'2026-10-18T10:34:00Z',sale_reversal:{date:to,journal_id:'jr',created_at:'2026-10-18T12:00:00Z'}};
  const field={id:'f',sale_number:'FS-1',customer_id:'c',transaction_date:to,status:'approved_posted',journal_id:'jf',subtotal:600,total:600,amount_due:600,payment_type:'credit',invoice_id:'linked',due_date:'2026-10-25'};
@@ -133,6 +195,10 @@ test('historical VAT correction reconciles report totals and product lines to th
  const vatColumn=exportSheet.columns.findIndex(column=>column.label==='VAT correction journal');
  assert.equal(exportSheet.rows[0][vatColumn],'JV-VAT');
  assert.equal(fixture.reads.filter(read=>read.entity==='InvoiceLine').length,1);
+ const detail=await report({from:invoiceDate,to:invoiceDate,transactionId:'invoice:invoice'});
+ assert.equal(detail.transaction.vat_correction_journal_id,'vat');
+ assert.deepEqual(detail.items.map(item=>[item.subtotal,item.tax,item.total,item.unit_price]),[[100,19.25,119.25,119.25],[100,19.25,119.25,119.25]]);
+ assert.equal(fixture.reads.filter(read=>read.entity==='InvoiceLine').length,2);
  assert.deepEqual(savedRows,original);
 
  invoice.payment_type='cash';

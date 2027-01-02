@@ -7,26 +7,27 @@ import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
 import React, { useState, useEffect, useMemo } from "react";
 import { erp } from "@/api/erpClient";
 import { readAll } from "@/lib/field-pos";
-import { useNavigate } from "@/lib/router";
-import { formatXAF, formatDate } from "@/lib/formatters";
+import { Link, useNavigate } from "@/lib/router";
+import { formatAccountingXAF as formatXAF, formatDate } from "@/lib/formatters";
 import { computeTrialBalance, trialBalanceFields } from '@/lib/statements';
 import { ledgerStatuses } from '@/server/domain/journal-validation';
-import { businessDate } from '@/lib/business-date';
+import {usePhoneLayout} from '@/hooks/usePhoneLayout';
+import {useAccountingReviewPeriod} from '@/hooks/useAccountingReviewPeriod';
+import {datedAccountingPath} from '@/lib/accounting-review-path';
 import PageHeader from "@/components/shared/PageHeader";
-import { Button } from "@/components/ui/button";
 import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
 
 export default function TrialBalance() {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const navigate = useNavigate();
+  const phone=usePhoneLayout();
   const [accounts, setAccounts] = useState([]);
   const [journalsById, setJournalsById] = useState({});
   const [allLines, setAllLines] = useState([]);
-  const [period, setPeriod] = useState(() => {
-    const to = businessDate();
-    return {from: to.slice(0,4) + '-01-01', to};
-  });
+  const {period,update}=useAccountingReviewPeriod();
+  const trialPath=datedAccountingPath('/accounting/trial-balance',period);
+  const ledgerPath=id=>datedAccountingPath('/accounting/ledger',period,{account:id,returnTo:trialPath});
   const {from: fromDate, to: toDate} = period;
   const [loading, setLoading] = useState(true);
   const [periodValid,setPeriodValid]=useState(true);
@@ -60,23 +61,28 @@ export default function TrialBalance() {
       <PageHeader
         title={ui("Trial Balance")}
         subtitle={ui("Posted transactions from {0} to {1}", formatDate(fromDate), formatDate(toDate))}
-        actions={
-          <div className="flex gap-2">
-            <ReportExport disabled={!periodValid || !!reportError} report={trialDocument(fromDate,toDate,rows,totals,trialBalanceFields)}/>
-            <Button variant="outline" onClick={() => navigate("/accounting")}>{ui("Back to Accounting")}</Button>
-          </div>
-        }
+        back={{onClick:()=>navigate(datedAccountingPath('/accounting',period)),label:ui('Accounting')}}
+        actions={<ReportExport disabled={!periodValid || !!reportError} report={trialDocument(fromDate,toDate,rows,totals,trialBalanceFields)}/>}
       />
 
       <div className="bg-white rounded-lg border border-slate-200 p-4 mb-6 flex flex-wrap gap-4 items-end">
-        <AccountingPeriodPicker from={fromDate} to={toDate} onChange={setPeriod} onValidityChange={setPeriodValid} idPrefix="trial-period" className="min-w-0 flex-1" />
+        <AccountingPeriodPicker from={fromDate} to={toDate} onChange={update} onValidityChange={setPeriodValid} idPrefix="trial-period" className="min-w-0 flex-1" />
         {!reportError && <div className={`px-3 py-2 rounded-md text-sm font-medium ${balanced ? "bg-green-50 text-green-700" : "bg-red-50 text-red-700"}`}>
           {balanced ? ui("✓ Total debits equal total credits") : ui("✗ Trial balance does not balance")}
         </div>}
       </div>
 
-      {reportError ? <p role="alert">{uiMessage(reportError)}</p> : <div className="bg-white rounded-lg border border-slate-200 overflow-x-auto">
-        <table className="w-full text-sm">
+      {reportError ? <p role="alert">{uiMessage(reportError)}</p> : <div className="min-w-0 rounded-lg border border-slate-200 bg-white">
+        {phone ? <div className="divide-y">
+          {!rows.length&&<p className="p-3 text-sm">{ui('No posted transactions in this period')}</p>}
+          {rows.map(row=><article key={row.id} className="p-3 text-sm">
+            <Link to={ledgerPath(row.id)} className="inline-flex min-h-11 items-center gap-2 break-words font-semibold text-primary underline">{row.account_number} · {row.name}</Link>
+            <dl className="grid grid-cols-2 gap-2">{[['Period Dr',row.periodDebit],['Period Cr',row.periodCredit]].map(([label,value])=><div key={label}><dt className="text-xs text-muted-foreground">{ui(label)}</dt><dd className="break-words">{formatXAF(value)}</dd></div>)}</dl>
+            <details className="mt-2"><summary className="cursor-pointer py-2 text-xs">{ui('Opening balance')} / {ui('Closing balance')}</summary><dl className="grid grid-cols-2 gap-2">{[['Opening Dr',row.openingDebit],['Opening Cr',row.openingCredit],['Closing Dr',row.closingDebit],['Closing Cr',row.closingCredit]].map(([label,value])=><div key={label}><dt className="text-xs text-muted-foreground">{ui(label)}</dt><dd className="break-words">{formatXAF(value)}</dd></div>)}</dl></details>
+          </article>)}
+          <div className="p-3 text-sm"><h2 className="mb-2 font-semibold">{ui('Totals')}</h2><dl className="grid grid-cols-2 gap-2">{[['Opening Dr',totals.openingDebit],['Opening Cr',totals.openingCredit],['Period Dr',totals.periodDebit],['Period Cr',totals.periodCredit],['Closing Dr',totals.closingDebit],['Closing Cr',totals.closingCredit]].map(([label,value])=><div key={label}><dt className="text-xs text-muted-foreground">{ui(label)}</dt><dd className="break-words font-semibold">{formatXAF(value)}</dd></div>)}</dl></div>
+        </div>
+        : <div className="overflow-x-auto"><table className="w-full text-sm">
           <thead>
             <tr className="bg-slate-50 border-b border-slate-200 text-left text-slate-500">
               <th className="px-3 py-3">{ui("Code")}</th>
@@ -94,10 +100,9 @@ export default function TrialBalance() {
               <tr><td colSpan={8} className="px-4 py-10 text-center text-slate-400">{ui("No posted transactions in this period")}</td></tr>
             )}
             {rows.map((r) => (
-              <tr key={r.id} className="border-b border-slate-100 hover:bg-slate-50 cursor-pointer"
-                onClick={() => navigate("/accounting/ledger")}>
+              <tr key={r.id} className="border-b border-slate-100 hover:bg-slate-50">
                 <td className="px-3 py-2 font-medium">{r.account_number}</td>
-                <td className="px-3 py-2">{r.name}</td>
+                <td className="px-3 py-2"><Link to={ledgerPath(r.id)} className="inline-flex min-h-11 items-center font-semibold text-primary underline">{r.name}</Link></td>
                 <td className="px-3 py-2 text-right">{r.openingDebit ? formatXAF(r.openingDebit) : ""}</td>
                 <td className="px-3 py-2 text-right">{r.openingCredit ? formatXAF(r.openingCredit) : ""}</td>
                 <td className="px-3 py-2 text-right">{r.periodDebit ? formatXAF(r.periodDebit) : ""}</td>
@@ -118,7 +123,7 @@ export default function TrialBalance() {
               <td className="px-3 py-3 text-right">{formatXAF(totals.closingCredit)}</td>
             </tr>
           </tfoot>
-        </table>
+        </table></div>}
       </div>}
     </div>
   );

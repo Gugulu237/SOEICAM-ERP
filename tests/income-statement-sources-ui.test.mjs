@@ -11,7 +11,7 @@ async function renderer() {
     '@/components/accounting/AccountingPeriodPicker': 'export default props=>{globalThis.__incomeSourcesUI.period=props;return null;};',
     '@/lib/localization': 'export const useLocaleRender=()=>{};',
     '@/lib/posting': 'export const round2=value=>Math.round(Number(value||0)*100)/100;',
-    '@/lib/router': "import React from 'react';export const Link=({to,children,...props})=>React.createElement('a',{...props,href:to},children);export const useNavigate=()=>()=>{};export const useSearchParams=()=>[new URLSearchParams(),()=>{}];",
+    '@/lib/router': "import React from 'react';export const Link=({to,children,...props})=>React.createElement('a',{...props,href:to},children);export const useNavigate=()=>()=>{};export const useSearchParams=()=>[new URLSearchParams(globalThis.__incomeSourcesUI.params),fn=>{const r=globalThis.__incomeSourcesUI;r.params=fn(new URLSearchParams(r.params)).toString();}];",
     '@/hooks/useCurrentUser': 'export const useCurrentUser=()=>globalThis.__incomeSourcesUI.user;',
     '@/api/erpClient': 'export const erp={entities:{Account:"Account",JournalEntry:"JournalEntry",JournalLine:"JournalLine",PostingRule:"PostingRule"}};export const invalidateERPReads=()=>{};',
     '@/lib/field-pos': 'export const readAll=async(entity,query)=>{globalThis.__incomeSourcesUI.reads.push({entity,query});return structuredClone(globalThis.__incomeSourcesUI.tables[entity]);};',
@@ -27,7 +27,7 @@ async function renderer() {
     '@/components/ui/label': "import React from 'react';export const Label=({children,...props})=>React.createElement('label',props,children);",
     '@/components/ui/tabs': "import React from 'react';const Wrapper=({children})=>React.createElement('div',null,children);export const Tabs=Wrapper,TabsContent=Wrapper,TabsList=Wrapper,TabsTrigger=Wrapper;",
   };
-  const result = await build({ stdin: { contents: "import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Income from './src/components/accounting/IncomeStatement.jsx';import Statements from './src/views/FinancialStatements.jsx';export const income=props=>renderToStaticMarkup(React.createElement(Income,props));export const page=()=>renderToStaticMarkup(React.createElement(Statements));export {computeActivity} from './src/lib/statements.js';", resolveDir: process.cwd(), loader: 'jsx' }, bundle: true, jsx: 'transform', platform: 'node', format: 'cjs', write: false, plugins: [{ name: 'income-source-ui', setup(builder) {
+  const result = await build({ stdin: { contents: "import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import Income from './src/components/accounting/IncomeStatement.jsx';import Statements from './src/views/FinancialStatements.jsx';export const income=props=>renderToStaticMarkup(React.createElement(Income,{canOpenJournal:true,...props}));export const page=()=>renderToStaticMarkup(React.createElement(Statements));export {computeActivity} from './src/lib/statements.js';", resolveDir: process.cwd(), loader: 'jsx' }, bundle: true, jsx: 'transform', platform: 'node', format: 'cjs', write: false, plugins: [{ name: 'income-source-ui', setup(builder) {
     builder.onResolve({ filter: /^react$/ }, args => args.importer.endsWith('FinancialStatements.jsx') ? { path: 'page', namespace: 'hooks' } : undefined);
     builder.onLoad({ filter: /.*/, namespace: 'hooks' }, () => ({ contents: `import React from ${JSON.stringify(require.resolve('react'))};export default React;export const useState=value=>globalThis.__incomeSourcesUI.state('page',value),useEffect=(callback,deps)=>globalThis.__incomeSourcesUI.effect('page',callback,deps),useMemo=callback=>callback();`, resolveDir: process.cwd() }));
     builder.onResolve({ filter: /useRecurringExpenseReview$/ }, () => ({ path: 'recurring', namespace: 'hooks-review' }));
@@ -63,7 +63,7 @@ test('P&L offers account/source/journal inspection with source references and co
     render.income({ ...input, journalsById: undefined, lines: undefined }); const baseline = structuredClone(runtime.export.report);
     const before = structuredClone(input), html = render.income(input);
     assert.match(html, /Review income statement entries/); assert.match(html, /Inventory adjustments \/ WarehouseAdjustment/); assert.match(html, /Sales \/ Invoice/); assert.match(html, /warehouse-count/); assert.match(html, /invoice-a/);
-    assert.match(html, /href="\/accounting\/journals\/sale"/); assert.match(html, /href="\/accounting\/journals\/setup"/);
+    assert.match(html, /href="\/accounting\/journals\/sale\?returnTo=/); assert.match(html, /href="\/accounting\/journals\/setup\?returnTo=/);
     assert.match(html, /href="\/accounting\?tab=journals#setup-stock-corrections"/); assert.match(html, /Correct setup inventory entries/);
     assert.match(html, /do not verify their accounting treatment/); assert.match(html, /print:hidden/);
     assert.deepEqual(runtime.export.report, baseline); assert.equal(amount(runtime.export.report, 'Cost of goods sold'), 400); assert.equal(amount(runtime.export.report, 'Other income'), 1200); assert.deepEqual(input, before);
@@ -91,8 +91,8 @@ test('the loaded statement page passes the same dated ledger to the drilldown an
     paint(); runtime.period.onChange({ from: input.fromDate, to: input.toDate }); await runtime.flush();
     let html = paint(); assert.match(html, /JV-REVERSAL/); assert.match(html, /Reversal journal/); assert.match(html, /Original journal with reversal/); assert.equal(amount(runtime.export.report, 'Cost of goods sold'), 0);
     assert.match(html, /Correct setup inventory entries/); assert.equal(runtime.reads.length, 4);
-    runtime.period.onChange({ from: '2026-11-06', to: input.toDate }); html = paint(); assert.match(html, /JV-REVERSAL/); assert.doesNotMatch(html, /href="\/accounting\/journals\/sale"/); assert.doesNotMatch(html, /JV-SETUP/); assert.equal(amount(runtime.export.report, 'Cost of goods sold'), -400); assert.equal(runtime.reads.length, 4);
-    runtime.user = { isAdmin: true, principalRole: 'commercial' }; html = paint(); assert.doesNotMatch(html, /Correct setup inventory entries/); assert.match(html, /href="\/accounting\/journals\/correction"/);
+    runtime.period.onChange({ from: '2026-11-06', to: input.toDate }); html = paint(); assert.match(html, /JV-REVERSAL/); assert.doesNotMatch(html, /href="\/accounting\/journals\/sale\?returnTo=/); assert.doesNotMatch(html, /JV-SETUP/); assert.equal(amount(runtime.export.report, 'Cost of goods sold'), -400); assert.equal(runtime.reads.length, 4);
+    runtime.user = { isAdmin: true, principalRole: 'commercial' }; html = paint(); assert.doesNotMatch(html, /Correct setup inventory entries/); assert.match(html, /href="\/accounting\/journals\/correction\?returnTo=/);
     const exported = await runtime.export.getReport(); assert.equal(amount(exported, 'Cost of goods sold'), -400); assert.deepEqual(exported.metadata.slice(0, 2), [['From', '2026-11-06'], ['To', input.toDate]]); assert.equal(exported.sections.some(section => section.title.includes('journal inspection')), false);
   } finally { runtime.dispose(); }
 });
