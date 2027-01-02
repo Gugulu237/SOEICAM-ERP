@@ -14,7 +14,7 @@ import { computeGeneralLedger } from '@/lib/statements';
 import { ledgerStatuses } from '@/server/domain/journal-validation';
 import {usePhoneLayout} from '@/hooks/usePhoneLayout';
 import {useAccountingReviewPeriod} from '@/hooks/useAccountingReviewPeriod';
-import {accountingReturnPath,datedAccountingPath,journalReviewPath,canReviewJournal} from '@/lib/accounting-review-path';
+import {accountingReportOrigin,accountingReturnPath,datedAccountingPath,journalReviewPath,canReviewJournal} from '@/lib/accounting-review-path';
 import PageHeader from "@/components/shared/PageHeader";
 import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
 import { Label } from "@/components/ui/label";
@@ -25,13 +25,14 @@ export default function GeneralLedger() {
 
   const navigate = useNavigate();
   const phone=usePhoneLayout();
-  const canOpenJournal=canReviewJournal(useCurrentUser());
+  const viewer=useCurrentUser(),canOpenJournal=canReviewJournal(viewer);
   const {params,period,update}=useAccountingReviewPeriod();
+  const origin=accountingReportOrigin(params,period,viewer.principalRole);
   const accountId=params.get('account')||'';
   const parent=accountingReturnPath(params.get('returnTo'),'');
-  const ledgerPath=datedAccountingPath('/accounting/ledger',period,{account:accountId,returnTo:parent});
-  const backPath=parent || datedAccountingPath('/accounting',period);
-  const backLabel=parent.startsWith('/accounting/trial-balance')?'Trial Balance':parent.startsWith('/accounting/statements')?'Financial Statements':'Accounting';
+  const ledgerPath=datedAccountingPath('/accounting/ledger',period,{account:accountId,returnTo:parent,review:origin.review});
+  const backPath=parent || origin.path;
+  const backLabel=parent.startsWith('/accounting/trial-balance')?'Trial Balance':parent.startsWith('/accounting/statements')?'Financial Statements':origin.label;
   const [accounts, setAccounts] = useState([]);
   const [journalsById, setJournalsById] = useState({});
   const [allLines, setAllLines] = useState([]);

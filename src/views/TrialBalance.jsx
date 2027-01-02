@@ -13,7 +13,8 @@ import { computeTrialBalance, trialBalanceFields } from '@/lib/statements';
 import { ledgerStatuses } from '@/server/domain/journal-validation';
 import {usePhoneLayout} from '@/hooks/usePhoneLayout';
 import {useAccountingReviewPeriod} from '@/hooks/useAccountingReviewPeriod';
-import {datedAccountingPath} from '@/lib/accounting-review-path';
+import {accountingReportOrigin,datedAccountingPath} from '@/lib/accounting-review-path';
+import {useCurrentUser} from '@/hooks/useCurrentUser';
 import PageHeader from "@/components/shared/PageHeader";
 import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
 
@@ -25,8 +26,9 @@ export default function TrialBalance() {
   const [accounts, setAccounts] = useState([]);
   const [journalsById, setJournalsById] = useState({});
   const [allLines, setAllLines] = useState([]);
-  const {period,update}=useAccountingReviewPeriod();
-  const trialPath=datedAccountingPath('/accounting/trial-balance',period);
+  const {params,period,update}=useAccountingReviewPeriod();
+  const origin=accountingReportOrigin(params,period,useCurrentUser().principalRole);
+  const trialPath=datedAccountingPath('/accounting/trial-balance',period,{review:origin.review});
   const ledgerPath=id=>datedAccountingPath('/accounting/ledger',period,{account:id,returnTo:trialPath});
   const {from: fromDate, to: toDate} = period;
   const [loading, setLoading] = useState(true);
@@ -61,7 +63,7 @@ export default function TrialBalance() {
       <PageHeader
         title={ui("Trial Balance")}
         subtitle={ui("Posted transactions from {0} to {1}", formatDate(fromDate), formatDate(toDate))}
-        back={{onClick:()=>navigate(datedAccountingPath('/accounting',period)),label:ui('Accounting')}}
+        back={{onClick:()=>navigate(origin.path),label:ui(origin.label)}}
         actions={<ReportExport disabled={!periodValid || !!reportError} report={trialDocument(fromDate,toDate,rows,totals,trialBalanceFields)}/>}
       />
 

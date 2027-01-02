@@ -15,6 +15,7 @@ export function accountingReturnPath(value, fallback='/accounting?tab=journals',
     const field=input.get(key);
     if(field) safe.set(key,field);
   }
+  if(input.get('review')==='audit') safe.set('review','audit');
   if(path==='/accounting/ledger' && depth===0 && input.has('returnTo')){
     const parent=accountingReturnPath(input.get('returnTo'),'',depth+1);
     if(parent) safe.set('returnTo',parent);
@@ -26,6 +27,15 @@ export function datedAccountingPath(path,{from,to},extraParams={}) {
   const query=new URLSearchParams();
   for (const [key,value] of Object.entries({...extraParams,from,to})) if(value) query.set(key,value);
   return path+(query.size?'?'+query:'');
+}
+
+export function accountingReportOrigin(params,period,principalRole) {
+  const audit=principalRole==='admin' && params.get('review')==='audit';
+  return {
+    review:audit?'audit':undefined,
+    path:datedAccountingPath(audit?'/accounting/audit-review':'/accounting',period),
+    label:audit?'Audit review':'Accounting',
+  };
 }
 
 export function journalReviewPath(id,returnTo) {

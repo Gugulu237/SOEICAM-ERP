@@ -266,10 +266,11 @@ export function canReceiveHandover(role) {
   return HANDOVER_RECEIVERS.includes(role);
 }
 // Field staff use dedicated workspaces; hiding navigation alone is insufficient.
-export function canOpenFieldPath(role, target, allowedModules, employee) {
+export function canOpenFieldPath(role, target, allowedModules, employee, principal=role) {
   const [path,query='']=String(target||'').split('?');
   role = normalizeRole(role);
   if (!role) return false;
+  if (path.replace(/\/+$/,'')==='/accounting/audit-review') return normalizeRole(principal)==='admin';
   if (role === 'admin') return true;
   if(['/purchases','/suppliers'].some(root=>path===root||path.startsWith(root+'/')))return (!allowedModules||allowedModules.includes('purchases'))&&canOpenPurchasePath(role,employee,target);
   if(path==='/approval-history')return true;

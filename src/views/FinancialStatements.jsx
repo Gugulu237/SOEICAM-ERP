@@ -15,7 +15,7 @@ import { formatDate } from "@/lib/formatters";
 import { computeActivity, validStatementRange } from "@/lib/statements";
 import { ledgerStatuses } from '@/server/domain/journal-validation';
 import {useAccountingReviewPeriod} from '@/hooks/useAccountingReviewPeriod';
-import {datedAccountingPath,canReviewJournal} from '@/lib/accounting-review-path';
+import {accountingReportOrigin,datedAccountingPath,canReviewJournal} from '@/lib/accounting-review-path';
 import PageHeader from "@/components/shared/PageHeader";
 import IncomeStatement from "@/components/accounting/IncomeStatement";
 import StatementAccountDrilldown from '@/components/accounting/StatementAccountDrilldown';
@@ -70,8 +70,8 @@ export default function FinancialStatements() {
   const [depreciation,setDepreciation]=useState(null),[version,setVersion]=useState(0);
   useEffect(()=>{const refresh=()=>setVersion(v=>v+1);window.addEventListener('focus',refresh);return()=>window.removeEventListener('focus',refresh);},[]);
   const [periodValid,setPeriodValid]=useState(true),comparisonChoice=params.get('comparison')||'none';
-  const currentPath=datedAccountingPath('/accounting/statements',period,{tab,comparison:params.get('comparison')});
-  const overviewPath=datedAccountingPath('/accounting',period);
+  const origin=accountingReportOrigin(params,period,principalRole);
+  const currentPath=datedAccountingPath('/accounting/statements',period,{tab,comparison:params.get('comparison'),review:origin.review});
   const comparisonPeriod=statementComparisonPeriod(period,comparisonChoice);
   const {from: fromDate, to: toDate} = period;
   const periodLabel = tab === 'balance' ? ui('Closing balance as at {0}', formatDate(toDate)) : `${formatDate(fromDate)} - ${formatDate(toDate)}`;
@@ -125,7 +125,7 @@ export default function FinancialStatements() {
 
   return (
     <div data-sleek-financial-reports>
-      {phone?<header className="mb-4 flex items-center gap-3"><Button size="icon" variant="outline" className="h-12 w-12 shrink-0 rounded-xl" aria-label={ui('Accounting')} onClick={()=>navigate(overviewPath)}><ArrowLeft size={20}/></Button><div className="min-w-0 flex-1"><h1 className="text-xl font-bold">{ui('Financial Statements')}</h1></div><Button size="icon" variant="outline" className="h-12 w-12 rounded-xl" aria-label={ui('Export report')} onClick={showExports}><Download size={20}/></Button></header>:<>      <PageHeader back={{onClick:() => navigate(overviewPath),label:ui(" Accounting")}}
+      {phone?<header className="mb-4 flex items-center gap-3"><Button size="icon" variant="outline" className="h-12 w-12 shrink-0 rounded-xl" aria-label={ui(origin.label)} onClick={()=>navigate(origin.path)}><ArrowLeft size={20}/></Button><div className="min-w-0 flex-1"><h1 className="text-xl font-bold">{ui('Financial Statements')}</h1></div><Button size="icon" variant="outline" className="h-12 w-12 rounded-xl" aria-label={ui('Export report')} onClick={showExports}><Download size={20}/></Button></header>:<>      <PageHeader back={{onClick:() => navigate(origin.path),label:ui(origin.label)}}
         title={ui("Financial Statements")}
         subtitle={tab === 'cashflow' ? ui("Cash receipts, payments and movement history") : periodLabel}
       /></>}

@@ -26,30 +26,28 @@ function DirectoryLink({label, to, disabled}) {
     :<Link to={to} className={style+' text-slate-900 hover:bg-slate-50 focus-visible:outline-primary'}>{content}</Link>;
 }
 
-export default function AccountingReviewDirectory({period,today,onPeriodChange,canOpen,canManage,canReturn,canAdjust,canChangeControls}) {
+export default function AccountingReviewDirectory({period,today,onPeriodChange,canOpen,canAdjust}) {
   const [valid,setValid]=useState(true);
+  const reportPath=(path,tab)=>datedAccountingPath(path,period,{tab,review:'audit'});
   const supporting=[
-    ['Chart of Accounts',datedAccountingPath('/accounting',period,{tab:'accounts'})],
-    ['Cash Flow & History','/accounting/cash-flow'],
-    ...(canManage ? [
-      ['Payments',datedAccountingPath('/accounting',period,{tab:'payments'})],
-      ['Receivables',datedAccountingPath('/accounting/receivables',period)],
-      ['Payables',datedAccountingPath('/accounting/payables',period)],
-      ['Treasury','/accounting/treasury'], ['Fixed Assets','/accounting/assets'],
-      ['Recurring expenses','/accounting/recurring-expenses'],
-      ['Inventory Audit & Adjustments','/accounting/inventory'],
-    ]:[]),
+    ['Chart of Accounts',reportPath('/accounting','accounts')],
+    ['Cash Flow & History',reportPath('/accounting/cash-flow')],
+    ['Payments',reportPath('/accounting','payments')],
+    ['Receivables',datedAccountingPath('/accounting/receivables',period)],
+    ['Payables',datedAccountingPath('/accounting/payables',period)],
+    ['Treasury','/accounting/treasury'], ['Fixed Assets','/accounting/assets'],
+    ['Recurring expenses','/accounting/recurring-expenses'],
+    ['Inventory Audit & Adjustments','/accounting/inventory'],
     ['Expenses','/expenses'],
-    ...(canReturn?[['Expired returns & dégustations','/accounting/recovery']]:[]),
+    ['Expired returns & dégustations','/accounting/recovery'],
     ...(canAdjust?[['Quantity adjustments','/accounting/inventory?view=adjustments']]:[]),
   ];
-  const controls=canChangeControls?[
-    ['Periods',datedAccountingPath('/accounting',period,{tab:'periods'})],
-    ['Posting Rules',datedAccountingPath('/accounting',period,{tab:'rules'})],
+  const controls=[
+    ['Periods',reportPath('/accounting','periods')],
+    ['Posting Rules',reportPath('/accounting','rules')],
     ['Opening balances','/accounting/opening-position'],
-  ]:[];
+  ];
   return <section className="min-w-0 space-y-3" aria-label={ui('Audit review')}>
-    <h2 className="text-base font-semibold text-slate-900">{ui('Audit review')}</h2>
     <FinancePeriodControls phone title={ui('Review period')} period={period} valid={valid}>
       <AccountingPeriodPicker {...period} maxDate={today} idPrefix="accounting-review-period" onValidityChange={setValid} onChange={onPeriodChange}/>
     </FinancePeriodControls>
@@ -58,8 +56,8 @@ export default function AccountingReviewDirectory({period,today,onPeriodChange,c
         const visible=links.filter(([,path])=>canOpen(path));
         if(!visible.length)return null;
         return <section key={label} className="min-w-0 overflow-hidden rounded-xl border bg-white">
-          <h3 className="flex items-center gap-2 border-b bg-slate-50 px-3 py-2 text-sm font-semibold"><Icon size={16} aria-hidden="true"/>{ui(label)}</h3>
-          <div className="divide-y">{visible.map(([name,path,tab])=><DirectoryLink key={name} label={name} to={datedAccountingPath(path,period,tab?{tab}:{})} disabled={!valid}/>)}</div>
+          <h2 className="flex items-center gap-2 border-b bg-slate-50 px-3 py-2 text-sm font-semibold"><Icon size={16} aria-hidden="true"/>{ui(label)}</h2>
+          <div className="divide-y">{visible.map(([name,path,tab])=><DirectoryLink key={name} label={name} to={reportPath(path,tab)} disabled={!valid}/>)}</div>
         </section>;
       })}
     </nav>
