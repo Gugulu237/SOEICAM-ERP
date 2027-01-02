@@ -8,19 +8,20 @@ import { cashierAction } from '../src/server/domain/cashier-workspace.js';
 import { guardMutation } from '../src/server/access.js';
 const require = createRequire(import.meta.url);
 async function ui() {
-  const output = await build({ stdin: { contents: `import React from 'react'; import {renderToStaticMarkup} from 'react-dom/server'; import Workspace,{CashActionDialog} from './src/components/cashier/CashierWorkspace.jsx'; import SavingsDialog from './src/components/cashier/SavingsDialog.jsx'; export const render=(props,form=false)=>renderToStaticMarkup(React.createElement(form==='savings'?SavingsDialog:form?CashActionDialog:Workspace,props));`, resolveDir: process.cwd(), loader: 'jsx' }, bundle: true, platform: 'node', format: 'cjs', write: false,
+  const output = await build({ stdin: { contents: `import React from 'react'; import {renderToStaticMarkup} from 'react-dom/server'; import Workspace,{CashActionDialog} from './src/components/cashier/CashierWorkspace.jsx'; import SavingsDialog from './src/components/cashier/SavingsDialog.jsx'; import CashierHome from './src/components/home/CashierHome.jsx'; import {setLanguage} from './src/lib/i18n.js'; export const render=(props,form=false,language='en')=>{setLanguage(language);return renderToStaticMarkup(React.createElement(form==='staff'?CashierHome:form==='savings'?SavingsDialog:form?CashActionDialog:Workspace,props));};`, resolveDir: process.cwd(), loader: 'jsx' }, bundle: true, platform: 'node', format: 'cjs', write: false,
     plugins: [{ name: 'cashier-ui', setup(b) {
-      b.onResolve({ filter: /^react$/ }, args => /(?:CashierWorkspace|CashHandoverPanel|CashDepositorPicker|CashierActivityHistory|SavingsDialog)\.jsx$/.test(args.importer) ? { path: args.importer.endsWith('SavingsDialog.jsx')?'savings':args.importer.endsWith('CashierActivityHistory.jsx')?'activity':args.importer.endsWith('CashHandoverPanel.jsx')?'panel':args.importer.endsWith('CashDepositorPicker.jsx')?'picker':'workspace', namespace: 'fixture' } : undefined);
+      b.onResolve({filter:/^react$/},args=>args.importer.endsWith('SavingsReceiptButton.jsx')?{path:'receipt',namespace:'fixture'}:undefined);
+      b.onResolve({ filter: /^react$/ }, args => /(?:CashierWorkspace|CashHandoverPanel|CashDepositorPicker|CashierActivityHistory|MobileCashierHome|MobileCashDeskHome|SavingsDialog)\.jsx$/.test(args.importer) ? { path: args.importer.endsWith('SavingsDialog.jsx')?'savings':args.importer.endsWith('CashierActivityHistory.jsx')?'activity':args.importer.endsWith('CashHandoverPanel.jsx')?'panel':args.importer.endsWith('CashDepositorPicker.jsx')?'picker':'workspace', namespace: 'fixture' } : undefined);
       b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({path}) => ({ contents: `import React from ${JSON.stringify(require.resolve('react'))};
-        const key=()=>['panel','picker','activity','savings'].includes(${JSON.stringify(path)})?${JSON.stringify(path)}:/(?:CashEntryDialog|ConfirmedReceiptDialog)/.test(new Error().stack)?'cashform':'workspace';
+        const key=()=>['panel','picker','activity','savings','receipt'].includes(${JSON.stringify(path)})?${JSON.stringify(path)}:/(?:CashEntryDialog|ConfirmedReceiptDialog)/.test(new Error().stack)?'cashform':'workspace';
         export default {...React,createElement:(tag,props,...children)=>{globalThis.__cashierUI.capture(tag,props,children);return React.createElement(tag,props,...children);}};
         export const useState=v=>globalThis.__cashierUI.state(key(),v); export const useEffect=(fn,deps)=>globalThis.__cashierUI.effect(key(),fn,deps); export const useRef=v=>globalThis.__cashierUI.ref(key(),v);`, resolveDir: process.cwd() }));
       b.onResolve({filter:/^@\/components\/accounting\/AccountingPeriodPicker$/},args=>args.importer.endsWith('CashierActivityHistory.jsx')?{path:'activity-period',namespace:'leaf'}:undefined);
       const mocks = {
-        '@/hooks/useCurrentUser':"export const useCurrentUser=()=>({user:{id:'cashier-login'},employee:{id:'cashier'},principalRole:'cashier'});",
+        '@/hooks/useCurrentUser':"export const useCurrentUser=()=>({user:{id:'cashier-login'},employee:{id:'cashier'},principalRole:'cashier',...globalThis.__cashierUI.authority});",
         'activity-period':"export default function Picker(props){globalThis.__cashierUI.historyPeriod=props;return null;}",
         '@/hooks/usePhoneLayout': `export const usePhoneLayout=()=>Boolean(globalThis.__cashierUI.phone);`,
-        '@/api/erpClient': `export const invalidateERPReads=()=>{};export const erp={functions:{invoke:(...args)=>globalThis.__cashierUI.invoke(...args)},integrations:{Core:{UploadPrivateFile:input=>globalThis.__cashierUI.upload(input)}}};`,
+        '@/api/erpClient': `export const invalidateERPReads=()=>{};export const erp={functions:{invoke:(...args)=>globalThis.__cashierUI.invoke(...args)},integrations:{Core:{UploadPrivateFile:input=>globalThis.__cashierUI.upload(input),CreateFileSignedUrl:input=>globalThis.__cashierUI.sign(input)}}};`,
         '@/lib/router': `import React from 'react'; export const Link=({children,to,...props})=>React.createElement('a',{href:to,...props},children); export const useNavigate=()=>path=>globalThis.__cashierUI.navigation.push(path);export const useSearchParams=()=>[new URLSearchParams(globalThis.__cashierUI.query || ''),value=>{const r=globalThis.__cashierUI;r.query=(typeof value==='function'?value(new URLSearchParams(r.query || '')):value).toString();}];`,
         '@/components/ui/use-toast': `export const useToast=()=>({toast:value=>globalThis.__cashierUI.notifications.push(value)});`,
         '@/components/ui/button': `import React from 'react';export function Button({children,...props}){globalThis.__cashierUI.capture('button',props,children);return React.createElement('button',props,children);}`,
@@ -69,7 +70,7 @@ test('daily cash can be requested by the cashier and received without an agent s
   } finally { r.cleanup(); delete globalThis.__cashierUI; }
 });
 
-test('Cashier has two main actions and opens a depositor menu without navigating or creating a sale',async()=>{
+test('Cashier has direct actions and opens a depositor menu without navigating or creating a sale',async()=>{
  const render=await ui(),r=runtime(),{client,entities}=await fixture();
  await entities.Invoice.create({invoice_number:'INV-01',customer_id:'customer-a',customer_name:'Customer A',payment_type:'credit',balance:1000,status:'posted',invoice_date:date});
  r.invoke=async(name,body)=>({data:await cashierAction(client,user,body)});globalThis.__cashierUI=r;
@@ -77,7 +78,8 @@ test('Cashier has two main actions and opens a depositor menu without navigating
  try{
   draw();await r.flush();const html=draw();assert.match(html,/Receive payments/);assert.doesNotMatch(html,/Daily Commercial cash|Customer ledger balances|HOV-01/);
   assert.ok(r.buttons.find(b=>b.label==='Receive cash'));assert.ok(r.buttons.find(b=>b.label==='Petty cash'));
-  assert.deepEqual(r.buttons.filter(b=>b['aria-label']?.startsWith('Open ')).map(b=>b['aria-label']),['Open Receive payments','Open Petty cash','Open Daily savings','Open Approved payments','Open Customer invoices','Open Cheques & signatures']);assert.match(html,/Cash received|Petty cash available/);assert.doesNotMatch(html,/Recent cash receipts|Petty cash budget/);
+  assert.ok(r.buttons.find(b=>b.label==='Record a transfer'));
+  assert.deepEqual(r.buttons.filter(b=>b['aria-label']?.startsWith('Open ')).map(b=>b['aria-label']),['Open Receive payments','Open Petty cash','Open Savings history','Open Cash account activity','Open Approved payments','Open Customer invoices','Open Cheques & signatures']);assert.match(html,/Cash received|Petty cash available/);assert.doesNotMatch(html,/Recent cash receipts|Petty cash budget/);
   r.buttons.find(b=>b.label==='Receive cash').onClick();assert.match(draw(),/Who is depositing the cash/);assert.match(draw(),/INV-01/);
   r.buttons.find(b=>b['aria-label']==='Receive cash from Agent A').onClick();draw();assert.equal(r.inputs.find(i=>i.type==='number').value,1000);
   assert.equal((await entities.TreasuryTransaction.list()).length,0);assert.deepEqual(r.navigation,[]);
@@ -121,6 +123,68 @@ test('the real transfer form retains a failed draft and request key, then saves 
   } finally {r.cleanup();delete globalThis.__cashierUI;}
 });
 
+test('both cashier phone homes open transfers directly and expose the posted proof for that transfer',async()=>{
+ const render=await ui();
+ for(const screen of [false,'staff']){
+   const r=runtime(),{client,entities}=await fixture(),proof='private/sample-transfer',calls=[];
+   client.validateTreasuryReceipt=async uri=>{assert.equal(uri,proof);return uri;};
+   r.phone=true;r.upload=async()=>({file_uri:proof});
+   r.invoke=async(name,body)=>{calls.push(body);return {data:await cashierAction(client,user,body)};};
+   globalThis.__cashierUI=r;
+   const draw=props=>{r.beforeRender();return render(props||{},screen);};
+   try{
+     draw();await r.flush();let html=draw();
+     assert.match(html,/Savings history/);
+     const transfer=r.buttons.find(b=>b.label==='Record a transfer');
+     assert.equal(transfer.disabled,false);transfer.onClick();
+     assert.match(draw(),/Transfer between accounts/);assert.ok(!r.query);
+     r.inputs.find(i=>i['aria-label']==='Amount (FCFA)').onChange({target:{value:'12750.50'}});
+     r.controls.find(i=>i.type==='file').onChange({target:{files:[{name:'deposit.pdf',type:'application/pdf',size:100}]}});
+     draw();await r.submit({preventDefault(){}});
+     html=draw();
+     assert.match(html,/Transfer posted/);assert.match(html,/12,750.5 FCFA/);
+     assert.match(html,/From account[\s\S]*?till/);assert.match(html,/Destination account[\s\S]*?bank/);
+     const [journal]=await entities.JournalEntry.list();
+     assert.ok(journal.journal_number&&html.includes(journal.journal_number));
+     assert.match(html,/View deposit receipt/);assert.equal(journal.savings_receipt_uri,proof);
+     const signed='https://receipts.example.test/sample-transfer';
+     r.sign=async request=>{assert.deepEqual(request,{file_uri:proof,expires_in:900});return {signed_url:signed};};
+     const oldWindow=globalThis.window;
+     let opened;
+     try{
+       globalThis.window={open:()=>({location:{replace:value=>{opened=value;}}})};
+       await r.buttons.find(b=>b.label==='View deposit receipt').onClick();
+       assert.equal(opened,signed);
+     }finally{if(oldWindow===undefined)delete globalThis.window;else globalThis.window=oldWindow;}
+     assert.doesNotMatch(html,/href="\/accounting\/journals\//);
+     r.authority={fullAccessModules:['accounting'],allowedModules:['cashier','accounting']};
+     assert.ok(draw().includes('href="/accounting/journals/'+journal.id+'"'));
+     r.buttons.find(b=>b.label==='Savings history').onClick();
+     assert.equal(r.query,'section=accounts');
+     draw();await r.flush();html=draw();
+     assert.ok(html.includes(journal.journal_number));assert.match(html,/View deposit receipt/);
+     assert.doesNotMatch(html,/Petty cash available/);
+     assert.equal(calls.filter(b=>b.action==='cashierSavings').length,1);
+     r.authority={fullAccessModules:['accounting'],allowedModules:['cashier']};
+     assert.doesNotMatch(draw(),/href="\/accounting\/journals\//);
+   }finally{r.cleanup();delete globalThis.__cashierUI;}
+ }
+});
+
+test('the treasury transfer shortcut waits for its accounts and the read-only preview cannot start a transfer',async()=>{
+ const render=await ui(),r=runtime(),{client}=await fixture();
+ r.query='section=accounts&compose=transfer';
+ r.invoke=async(name,body)=>({data:await cashierAction(client,user,body)});
+ globalThis.__cashierUI=r;
+ const draw=props=>{r.beforeRender();return render(props||{});};
+ try{
+   draw();await r.flush();draw();await r.flush();
+   assert.match(draw(),/Transfer between accounts/);assert.equal(r.query,'section=accounts');
+   r.buttons.find(b=>b.label==='Cancel').onClick();assert.doesNotMatch(draw(),/Transfer between accounts/);
+   r.phone=true;draw({preview:true,data:{date,isExample:true}});assert.equal(r.buttons.find(b=>b.label==='Record a transfer').disabled,true);
+ }finally{r.cleanup();delete globalThis.__cashierUI;}
+});
+
 test('savings uploads private proof once and retries the original transfer after reopening the cashier form',async()=>{
  const render=await ui(),calls=[],uploads=[],posted=[];
  const values=new Map(),storage=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
@@ -136,6 +200,8 @@ test('savings uploads private proof once and retries the original transfer after
  try{
    start();draw('savings','first-request-key');
    assert.deepEqual(r.selects.map(control=>control.value),['cash','bank']);
+   r.inputs.find(control=>control['aria-label']==='Receipt reference (optional)').onChange({target:{value:' BANK-072 '}});
+   r.inputs.find(control=>control['aria-label']==='Memo (optional)').onChange({target:{value:' After-market collections '}});
    r.inputs.find(control=>control.type==='number').onChange({target:{value:'16000'}});
    draw('savings','first-request-key');assert.equal(r.buttons.find(b=>b.label==='Record transfer').disabled,true);
    r.controls.find(control=>control.type==='file').onChange({target:{files:[{name:'deposit.pdf',type:'application/pdf',size:2500}]}});
@@ -143,6 +209,7 @@ test('savings uploads private proof once and retries the original transfer after
    assert.match(draw('savings','first-request-key'),/awaiting confirmation/);
    assert.equal(uploads[0].purpose,'treasury_receipt');
    assert.equal(calls[0].action,'cashierSavings');assert.equal(calls[0].receiptFileUri,'private/test-receipt');
+   assert.equal(calls[0].reference,'BANK-072');assert.equal(calls[0].description,'After-market collections');
    assert.equal(calls[0].accountId,'cash');assert.equal(calls[0].toAccountId,'bank');assert.equal(calls[0].amount,16000);
    r.cleanup();start();
    assert.match(draw('capital','new-key-after-reopen'),/Retry saved transaction/);
@@ -176,9 +243,10 @@ test('the cashier customer invoice receipt can post to a bank account without sh
     draw();await r.flush();const html=draw();assert.match(html,/Operating Bank/);assert.doesNotMatch(html,/Current recorded balance|approval/);
     assert.equal(r.selects[0].value,'till');r.selects[0].onChange({target:{value:'bank'}});
     r.inputs.find(i=>i['aria-label']==='Receipt / transaction reference').onChange({target:{value:'BANK-REF'}});
+    r.inputs.find(i=>i['aria-label']==='Receipt memo (optional)').onChange({target:{value:'November balance'}});
     draw();await r.submit({preventDefault(){}});
     assert.deepEqual(calls.map(c=>c.action),['depositOptions','confirm']);
-    assert.equal(calls[1].treasuryAccountId,'bank');assert.deepEqual(calls[1].allocations,[{invoice_id:'invoice',amount:500}]);
+    assert.equal(calls[1].notes,'November balance');assert.equal(calls[1].treasuryAccountId,'bank');assert.deepEqual(calls[1].allocations,[{invoice_id:'invoice',amount:500}]);
     assert.equal(outcomes[0].payment.status,'posted');
   } finally {r.cleanup();delete globalThis.__cashierUI;}
 });
@@ -316,4 +384,48 @@ test('cash-account history can open a prior month without changing the cash desk
   assert.equal(calls.filter(body=>body.action==='cashierWorkspace'&&!body.view).length,1);
   assert.deepEqual(calls.at(-1),{action:'cashierWorkspace',view:'activityHistory',register:'movements',from:'2025-10-01',to:'2025-10-31'});
  }finally{r.cleanup();delete globalThis.__cashierUI;}
+});
+
+test('cash activity shows the business memo and distinct references, searches the full period and respects journal access',async()=>{
+ const render=await ui(),r=runtime(),calls=[];
+ const rows=Array.from({length:52},(_,index)=>({id:'legacy-'+index,transaction_type:'receipt',amount:500,transaction_date:date,treasury_account_name:'Till'}));
+ rows.push({id:'payment',treasury_account_name:'Till',source:'supplier_payment',transaction_type:'expense',amount:4350.50,
+   transaction_date:date,party_name:'Béatrice Odza',memo:'Milk powder delivery',reference:'SUP-RECEIPT-771',
+   transaction_number:'TRX-0459',source_document_number:'PAY-268',related_document_numbers:['BILL-018'],journal_number:'JV-129',journal_id:'j-129'});
+ r.invoke=async(name,body)=>{calls.push(body);return {data:body.view?{rows,from:body.from,to:body.to}:{accounts:[],movements:[]}};};
+ globalThis.__cashierUI=r;
+ const draw=(language='en')=>{r.beforeRender();return render({},false,language);};
+ const search=value=>r.inputs.find(input=>input.type==='search').onChange({target:{value}});
+ try{
+   draw();await r.flush();draw();r.buttons.find(b=>b['aria-label']==='Open Cash account activity').onClick();
+   assert.equal(r.query,'section=activity');
+   draw();await r.flush();let html=draw();
+   assert.match(html,/No memo recorded/);assert.match(html,/Record ID · legacy-0/);assert.doesNotMatch(html,/SUP-RECEIPT-771/);
+   search('beatrice 771');html=draw();
+   assert.match(html,/<summary[^>]*>[\s\S]*?Supplier payment · Béatrice Odza[\s\S]*?−4,350.5 FCFA[\s\S]*?Milk powder delivery[\s\S]*?Reference · SUP-RECEIPT-771[\s\S]*?<\/summary>/);
+   for(const token of ['PAY-268','TRX-0459','BILL-018','JV-129'])assert.ok(html.includes(token));
+   assert.doesNotMatch(html,/href="\/accounting\/journals\//);
+   r.authority={fullAccessModules:['accounting'],allowedModules:['cashier','accounting']};
+   for(const value of ['milk powder','PAY-268','TRX-0459','BILL-018','JV-129']){
+     search(value);assert.ok(draw().includes('href="/accounting/journals/j-129"'));
+   }
+   html=draw('fr');assert.match(html,/Paiement fournisseur/);assert.match(html,/Référence · SUP-RECEIPT-771/);
+   assert.match(html,/Milk powder delivery/);assert.match(html,/Rechercher par libellé/);
+   search('no match');assert.match(draw(),/No matching cash transactions/);
+   assert.equal(calls.filter(body=>body.view==='activityHistory').length,1);
+ }finally{r.cleanup();delete globalThis.__cashierUI;}
+});
+
+test('cashiers can open cash account activity from each phone home',async()=>{
+ const render=await ui();
+ for(const [screen,label] of [['staff','Cash journal'],[false,'Cash account activity']]){
+   const r=runtime();r.phone=true;r.invoke=async(name,body)=>({data:body.view?{rows:[],from:body.from,to:body.to}:{accounts:[],movements:[]}});
+   globalThis.__cashierUI=r;
+   const draw=()=>{r.beforeRender();return render({},screen);};
+   try{
+     draw();await r.flush();draw();r.buttons.find(b=>b.label===label).onClick();
+     assert.equal(r.query,'section=activity');draw();await r.flush();const html=draw();
+     assert.match(html,/Search cash activity/);assert.doesNotMatch(html,/Transfers and capital deposits/);
+   }finally{r.cleanup();delete globalThis.__cashierUI;}
+ }
 });

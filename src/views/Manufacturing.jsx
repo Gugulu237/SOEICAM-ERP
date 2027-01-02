@@ -32,19 +32,33 @@ const QualityControl=dynamic(()=>import('@/views/QualityControl'),{loading:()=> 
 export default function Manufacturing(){
   useInterfaceLanguage();
   const phone=usePhoneLayout();
+  const sectionNav=React.useRef(null);
   const {role,allowedModules,loading,user,employee}=useCurrentUser(),[params,setParams]=useSearchParams();
   const canProduce=['admin','production_manager','warehouse_manager'].includes(role)&&(!allowedModules||allowedModules.includes('manufacturing'));
   const permittedQuality=qualitySections(role),canQuality=permittedQuality.length>0&&(!allowedModules||allowedModules.includes('quality'));
   const sections=[...(canProduce?[['assemblies','Assemblies'],['build','Build assemblies'],['assembly-history','Assembly history']]:[]),...(canQuality?[['batches','Batches & expiry']]:[])];
   const requested=manufacturingSection(params.get('section'));
   const section=canProduce&&requested==='history'?'history':sections.some(([key])=>key===requested)?requested:sections[0]?.[0];
+  useEffect(()=>{
+    const nav=sectionNav.current;
+    const current=phone&&nav?.querySelector('[aria-current="page"]');
+    if(!current)return;
+    const bounds=nav.getBoundingClientRect(), selected=current.getBoundingClientRect();
+    if(selected.left<bounds.left)nav.scrollLeft+=selected.left-bounds.left;
+    else if(selected.right>bounds.right)nav.scrollLeft+=selected.right-bounds.right;
+  },[phone,section,loading]);
   useEffect(()=>{if(!['recipes','orders'].includes(params.get('section')))return;const next=new URLSearchParams(params);next.set('section',manufacturingSection(params.get('section')));setParams(next,{replace:true});},[params,setParams]);
   if(loading)return <p role="status">{ui('Loading manufacturing...')}</p>;
   if(!section)return <p role="alert">{ui('Your role does not have access to manufacturing.')}</p>;
   const choose=(key,quality)=>{const next=new URLSearchParams(params);next.set('section',key);next.delete('assembly');next.delete('product');next.delete('batch');if(quality)next.set('quality',quality);else next.delete('quality');setParams(next);};
   const tools=canProduce||canQuality&&permittedQuality.some(item=>['release','inspections'].includes(item.key));
   return <div className="space-y-4">
-    <nav aria-label={ui('Manufacturing sections')} className={phone?'grid gap-2 '+(sections.length===1?'grid-cols-1':sections.length===2?'grid-cols-2':sections.length>3?'grid-cols-2':'grid-cols-3'):'flex flex-wrap gap-2 border-b pb-3'}>{sections.map(([key,label])=><Button key={key} className="h-auto min-h-12 min-w-0 whitespace-normal px-2 text-xs sm:px-4 sm:text-sm" variant={section===key?'default':'outline'} aria-current={section===key?'page':undefined} onClick={()=>choose(key,key==='batches'?(permittedQuality.some(item=>item.key==='traceability')?'traceability':'expiry'):undefined)}>{ui(label)}</Button>)}</nav>
+    <nav ref={sectionNav} aria-label={ui('Manufacturing sections')} className={phone?'flex gap-1 overflow-x-auto border-b':'flex flex-wrap gap-2 border-b pb-3'}>
+      {sections.map(([key,label])=><Button key={key}
+        className={phone?'h-auto min-h-11 shrink-0 rounded-none border-b-2 px-2.5 text-xs '+(section===key?'border-foreground font-bold text-foreground':'border-transparent text-muted-foreground'):'h-auto min-h-12 min-w-0 whitespace-normal px-4 text-sm'}
+        variant={phone?'ghost':section===key?'default':'outline'} aria-current={section===key?'page':undefined}
+        onClick={()=>choose(key,key==='batches'?(permittedQuality.some(item=>item.key==='traceability')?'traceability':'expiry'):undefined)}>{ui(label)}</Button>)}
+    </nav>
     {section==='assemblies'&&!params.get('assembly')&&<AssemblyHistory latest/>}
     <div className="relative">{tools&&<details className="absolute right-0 top-0 z-10"><summary className="flex min-h-11 cursor-pointer list-none items-center rounded-full border bg-white px-4 text-xs font-semibold text-primary">{ui('Tools')}</summary><nav aria-label={ui('Manufacturing tools')} className="absolute right-0 mt-2 grid w-60 gap-2 rounded-[22px] border bg-white p-3 shadow-lg">{canProduce&&<Button variant="outline" onClick={()=>choose('history')}>{ui('Production history')}</Button>}{canQuality&&permittedQuality.some(item=>['release','inspections'].includes(item.key))&&<Button variant="outline" onClick={()=>choose('batches',permittedQuality.find(item=>['release','inspections'].includes(item.key)).key)}>{ui('Quality controls')}</Button>}</nav></details>}
       {section==='assembly-history'?<div className="pt-12"><AssemblyHistory/></div>:section==='build'?<AssemblyBuildPanel mobile={phone} initialProductId={params.get('product')||''} responsible={employee?.full_name||user?.full_name}/>:section==='batches'?<QualityControl embedded tracking defaultSection="traceability"/>:section==='assemblies'?<MobileAssemblyCatalogue canPlan={['admin','production_manager'].includes(role)}/>:<div className="pt-14"><ManufacturingProduction/></div>}

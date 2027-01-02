@@ -83,6 +83,19 @@ export default function Approvals({ embedded = false, preview = false, onDecisio
   const visible = typeFilter === "all" ? items : items.filter(i => i._type === typeFilter);
   const canDecideAny = items.some(mayDecide);
 
+  const decisionActions=row=>(
+    <div className="flex flex-wrap justify-end gap-2" onClick={event=>event.stopPropagation()}>
+      {mayDecide(row)?<>
+        <Button size="sm" className="min-h-11" disabled={busyId===row.id} onClick={()=>handleApprove(row)}>
+          {busyId===row.id?<Loader2 aria-label={ui('Loading...')} size={14} className="animate-spin"/>:<><Check size={14} className="mr-1"/>{ui(" Approve")}</>}
+        </Button>
+        <Button size="sm" className="min-h-11" variant="outline" disabled={busyId===row.id} onClick={()=>setRejectTarget(row)}>
+          <X size={14} className="mr-1"/>{ui(" Reject")}
+        </Button>
+      </>:<span className="text-xs text-muted-foreground">{ui("Awaiting ")}{ui(APPROVAL_OWNER[row._type])}</span>}
+    </div>
+  );
+
   const cols = [
     { key: "_type", label: ui("Type"), render: v => <span className="font-medium text-slate-900">{APPROVAL_TYPE_LABELS[v] || v}</span> },
     { key: "_ref", label: ui("Reference") },
@@ -90,27 +103,25 @@ export default function Approvals({ embedded = false, preview = false, onDecisio
     { key: "_amount", label: ui("Amount"), className: "text-right", render: v => (v ? formatXAF(v) : "—") },
     { key: "created_date", label: ui("Raised"), render: v => formatDate(v) },
     { key: "status", label: ui("Status"), render: v => <StatusBadge status={v} /> },
-    {
-      key: "actions", label: "", sortable: false, className: "text-right",
-      render: (_, row) => (
-        <div className="flex justify-end gap-1" onClick={e => e.stopPropagation()}>
-          {mayDecide(row) ? (
-            <>
-              <Button size="sm" disabled={busyId === row.id} onClick={() => handleApprove(row)}>
-                {busyId === row.id
-                  ? <Loader2 size={14} className="animate-spin" />
-                  : <><Check size={14} className="mr-1" />{ui(" Approve")}</>}
-              </Button>
-              <Button size="sm" variant="outline" disabled={busyId === row.id} onClick={() => setRejectTarget(row)}>
-                <X size={14} className="mr-1" />{ui(" Reject")}</Button>
-            </>
-          ) : (
-            <span className="text-xs text-slate-400 whitespace-nowrap">{ui("Awaiting ")}{APPROVAL_OWNER[row._type]}</span>
-          )}
-        </div>
-      ),
-    },
+    {key:"actions", label:"", sortable:false, className:"text-right", render:(_,row)=>decisionActions(row)},
   ];
+
+  const mobileApproval=(row,open)=>{
+    const type=APPROVAL_TYPE_LABELS[row._type]||row._type;
+    return <article className="min-w-0 rounded-xl border bg-card p-3">
+      <button type="button" onClick={open} aria-label={ui('Open record {0}',row._ref||type)} className="flex min-h-11 w-full items-start justify-between gap-3 text-left">
+        <span className="min-w-0">{row._ref&&<span className="block text-xs text-muted-foreground">{type}</span>}
+          <strong className="block break-words text-base">{row._ref||type}</strong>
+        </span><StatusBadge status={row.status}/>
+      </button>
+      {row._summary&&<p className="mt-1 break-words text-sm">{row._summary}</p>}
+      <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        {row.created_date&&<span className="text-xs text-muted-foreground">{ui('Raised')} · {formatDate(row.created_date)}</span>}
+        {row._amount!=null&&<strong className="break-words text-base tabular-nums"><span className="sr-only">{ui('Amount')} </span>{formatXAF(row._amount)}</strong>}
+      </div>
+      <div className="mt-2 border-t pt-2">{decisionActions(row)}</div>
+    </article>;
+  };
 
   if (!embedded && actualGM) return <Navigate to="/?section=approvals" replace />;
   if (preview) return <section className="rounded-2xl border bg-white p-6"><h2 className="text-xl font-semibold">{ui("Approvals")}</h2><p className="mt-2 text-sm text-slate-500">{ui("Open the live General Manager dashboard to review and decide approval requests.")}</p></section>;
@@ -118,7 +129,7 @@ export default function Approvals({ embedded = false, preview = false, onDecisio
 
   return (
     <div>
-      <div className="mb-4 flex gap-2"><Button variant={tab==='pending'?'default':'outline'} onClick={()=>setTab('pending')}>{ui('Pending approvals')}</Button><Button variant={tab==='history'?'default':'outline'} onClick={()=>setTab('history')}>{ui('Approval history')}</Button></div>
+      <div className="mb-4 grid grid-cols-2 gap-2 sm:flex"><Button className="h-auto min-h-11 whitespace-normal" aria-pressed={tab==='pending'} variant={tab==='pending'?'default':'outline'} onClick={()=>setTab('pending')}>{ui('Pending approvals')}</Button><Button className="h-auto min-h-11 whitespace-normal" aria-pressed={tab==='history'} variant={tab==='history'?'default':'outline'} onClick={()=>setTab('history')}>{ui('Approval history')}</Button></div>
       {tab==='history'?<ApprovalHistory embedded/>:<><PageHeader
         title={ui("Pending Approvals")}
         subtitle={ui("{0} item{1} awaiting a decision", items.length, items.length === 1 ? "" : "s")}
@@ -148,6 +159,7 @@ export default function Approvals({ embedded = false, preview = false, onDecisio
 
       <DataTable
         columns={cols}
+        mobileRow={mobileApproval}
         data={visible}
         searchFields={["_ref", "_summary", "_type"]}
         emptyMessage={ui("No pending approvals 🎉")}

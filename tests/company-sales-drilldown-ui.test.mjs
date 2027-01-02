@@ -37,7 +37,8 @@ test('the customer management report shortcut opens grouped posted sales on mobi
   f.r.initialReport='customers';
   try{
    await f.ready();
-   assert.equal(f.r.buttons.find(button=>button.label==='By customer')['aria-pressed'],true);
+   if(phone)assert.equal(f.r.controls.find(control=>control['aria-label']==='Sales report').value,'customers');
+   else assert.equal(f.r.buttons.find(button=>button.label==='By customer')['aria-pressed'],true);
    assert.equal(f.r.tables.get('company-sales-group-customers').data.length,2);
   }finally{f.close();}
  }
@@ -62,7 +63,9 @@ test('selected period headline figures precede report navigation and all-date ba
    assert.match(f.draw(),/350 FCFA/);
    f.r.buttons.find(b=>b['aria-label']==='Back to report').onClick();
    f.draw();
-   f.r.buttons.find(b=>b.label==='By customer').onClick();f.draw();
+   if(phone)f.r.controls.find(control=>control['aria-label']==='Sales report').onChange({target:{value:'customers'}});
+   else f.r.buttons.find(b=>b.label==='By customer').onClick();
+   f.draw();
    assert.ok(f.r.tables.has('company-sales-group-customers'));
    assert.equal(f.r.calls.length,1,'swapping to customer grouping reuses the verified report');
   }finally{f.close();}

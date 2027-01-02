@@ -51,8 +51,20 @@ test('purchase orders default to newest date and can sort by supplier and numeri
     try{
       draw();await r.flush();ordered(draw(),['PO-NEW','PO-MIDDLE','PO-OLD']);
       if(phone){
+        const options = () => r.buttons.find(button => button['aria-controls'] && button.label === 'Sort');
+        assert.equal(options().type, 'button');
+        assert.equal(options()['aria-expanded'], false);
+        options().onClick();
+        draw();
+        assert.equal(options()['aria-expanded'], true);
         r.controls.find(c=>c['aria-label']==='Sort records').onChange({target:{value:'supplier_name'}});draw();
         r.buttons.find(b=>b['aria-label']==='Reverse sort order').onClick();
+        options().onClick();
+        draw();
+        assert.equal(options()['aria-expanded'], false);
+        options().onClick();
+        draw();
+        assert.equal(r.controls.find(c=>c['aria-label']==='Sort records').value, 'supplier_name');
       }else r.buttons.find(b=>b.label==='Supplier').onClick();
       ordered(draw(),['PO-NEW','PO-MIDDLE','PO-OLD']);
       if(phone)r.controls.find(c=>c['aria-label']==='Sort records').onChange({target:{value:'total'}});

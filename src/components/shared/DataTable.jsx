@@ -5,15 +5,17 @@ import { tableReport } from '@/lib/report-models';
 /* localized-interface */
 import { ui } from '@/lib/i18n';
 import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { usePageState } from '@/lib/navigation-context';
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Search, ChevronLeft, ChevronRight } from "lucide-react";
+import { Search, ChevronLeft, ChevronRight, SlidersHorizontal, ArrowUp, ArrowDown } from "lucide-react";
 
 export default function DataTable({ columns, data, searchFields = [], pageSize = 15, onRowClick, mobileRow, emptyMessage = ui("No records found"), stateKey, defaultSort, exportTitle, exportColumns, exportMetadata = [], exportNotes = [], exportDisabled = false, exportPeriod, workbookSections }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
   const phone = usePhoneLayout();
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const optionsId = React.useId();
 
   const [view, setView] = usePageState('table:' + (stateKey || columns.map(column => column.key).join('|')), { search: '', page: 0, sortCol: defaultSort?.column || null, sortDir: defaultSort?.direction || 'asc' });
   const { search, page, sortCol, sortDir } = view;
@@ -47,20 +49,42 @@ export default function DataTable({ columns, data, searchFields = [], pageSize =
 
   const primary = columns.find(col => ["business_name", "full_name", "recipe_name", "product_name", "customer_name", "employee_name", "supplier_name", "name", "title", "document_number", "invoice_number", "order_number", "account_name"].includes(col.key)) || columns.find(col => col.label && !["actions", "selected"].includes(col.key)) || columns[0];
   const cell = (col, row) => col.render ? col.render(row[col.key], row) : row[col.key];
+  const sortableColumns = columns.filter(column => column.sortable !== false && column.label);
+  const hasOptions = phone && (sortableColumns.length > 0 || Boolean(exportTitle));
+  const hasSearch = searchFields.length > 0;
+  const exportButton = exportTitle && <ReportExport disabled={exportDisabled} getReport={() => ({
+    ...tableReport(exportTitle, exportColumns || columns, filtered, [...exportMetadata, ["Search", search || "All records"], ["Sort", sortCol ? `${sortCol} (${sortDir})` : "Default"], ["Records", filtered.length]], exportNotes),
+    ...(exportPeriod && {period:exportPeriod}), ...(workbookSections && {workbookSections:workbookSections(filtered)}),
+  })} />;
   return (
     <div className="min-w-0">
-      {searchFields.length > 0 && (
-        <div className="mb-3 relative sm:mb-4 sm:max-w-sm">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-          <Input aria-label={ui("Search records")} placeholder={ui("Search...")} value={search} onChange={e => setSearch(e.target.value)} className="h-11 bg-white pl-9 sm:h-9" />
+      {(hasSearch || hasOptions || (!phone && exportTitle)) && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 sm:mb-3">
+          {hasSearch && <div className="relative min-w-0 flex-[1_1_6rem] sm:max-w-sm">
+            <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={16} />
+            <Input aria-label={ui("Search records")} placeholder={ui("Search...")} value={search} onChange={e => setSearch(e.target.value)} className="h-11 bg-card pl-9 sm:h-9" />
+          </div>}
+          {hasOptions && <Button type="button" variant="outline" size="sm" aria-expanded={optionsOpen} aria-controls={optionsId} onClick={() => setOptionsOpen(open => !open)}>
+            <SlidersHorizontal aria-hidden="true" size={16} />
+            {sortableColumns.length ? exportTitle ? ui('Sort / export') : ui('Sort') : ui('Export')}
+          </Button>}
+          {!phone && exportButton}
         </div>
       )}
-      {exportTitle && <div className="mb-3"><ReportExport disabled={exportDisabled} getReport={() => ({
-        ...tableReport(exportTitle, exportColumns || columns, filtered, [...exportMetadata, ["Search", search || "All records"], ["Sort", sortCol ? `${sortCol} (${sortDir})` : "Default"], ["Records", filtered.length]], exportNotes),
-        ...(exportPeriod && {period:exportPeriod}), ...(workbookSections && {workbookSections:workbookSections(filtered)}),
-      })} /></div>}
-      {phone ? <div data-phone-records className="space-y-3">
-        {columns.some(col => col.sortable !== false && col.label) && <div className="flex min-w-0 items-center gap-2"><select aria-label={ui('Sort records')} value={sortCol || ''} className="h-11 min-w-0 flex-1 rounded-lg border bg-white px-3 text-sm" onChange={event => setView(previous => ({ ...previous, sortCol: event.target.value || null, page: 0 }))}><option value="">{ui('Default order')}</option>{columns.filter(col => col.sortable !== false && col.label).map(col => <option key={col.key} value={col.key}>{col.label}</option>)}</select><Button variant="outline" disabled={!sortCol} aria-label={ui('Reverse sort order')} onClick={() => setView(previous => ({ ...previous, sortDir: previous.sortDir === 'asc' ? 'desc' : 'asc' }))}>{sortDir === 'asc' ? '↑' : '↓'}</Button></div>}
+      {hasOptions && <div id={optionsId} hidden={!optionsOpen} className="mb-3 space-y-2 rounded-lg border bg-muted p-2">
+        {sortableColumns.length > 0 && <div className="flex min-w-0 items-center gap-2">
+          <select aria-label={ui('Sort records')} value={sortCol || ''} className="h-11 min-w-0 flex-1 rounded-lg border border-input bg-card px-3 text-sm" onChange={event => setView(previous => ({ ...previous, sortCol: event.target.value || null, page: 0 }))}>
+            <option value="">{ui('Default order')}</option>
+            {sortableColumns.map(column => <option key={column.key} value={column.key}>{column.label}</option>)}
+          </select>
+          <Button type="button" variant="outline" size="icon" disabled={!sortCol} aria-label={ui('Reverse sort order')} aria-describedby={sortCol ? optionsId + '-order' : undefined} onClick={() => setView(previous => ({ ...previous, sortDir: previous.sortDir === 'asc' ? 'desc' : 'asc' }))}>
+            {sortDir === 'asc' ? <ArrowUp aria-hidden="true" /> : <ArrowDown aria-hidden="true" />}
+          </Button>
+          {sortCol && <span id={optionsId + '-order'} className="sr-only" role="status">{sortDir === 'asc' ? ui('Ascending order') : ui('Descending order')}</span>}
+        </div>}
+        {exportButton}
+      </div>}
+      {phone ? <div data-phone-records className="space-y-2">
         {!paged.length && <p className="rounded-xl border bg-white p-6 text-center text-sm text-slate-500">{search?ui("No matching records. Clear your search to see all records."):emptyMessage}{search&&<Button variant="outline" className="ml-2 mt-2" onClick={()=>setSearch('')}>{ui("Clear search")}</Button>}</p>}
         {paged.map((row, index) => mobileRow ? <React.Fragment key={row.id || index}>{mobileRow(row, onRowClick ? () => onRowClick(row) : undefined)}</React.Fragment> : <MobileRecord key={row.id || index} row={row} index={index} primary={primary} columns={columns} cell={cell} onRowClick={onRowClick}/>)}
       </div> : <div className="max-w-full overflow-x-auto rounded-lg border border-slate-200 bg-white">

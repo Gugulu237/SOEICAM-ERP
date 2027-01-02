@@ -29,6 +29,8 @@ import { RefreshCw,ArrowLeft,BarChart3 } from 'lucide-react';
 import SalesVolumeChart from './SalesVolumeChart';
 import SalesPeriodSummary from './SalesPeriodSummary';
 
+const salesReports=[['summary','Sales summary'],['daily','By day'],['customers','By customer'],['commercials','By salesperson'],['products','Products and demand']];
+
 export default function CompanySalesRegister({ readOnly = false, reportPage = false, initialPeriod, initialReport = 'summary', onMenu, onPromotions, onOpenReports }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
@@ -78,6 +80,9 @@ export default function CompanySalesRegister({ readOnly = false, reportPage = fa
   useEffect(()=>{setSelection(null);},[period.from,period.to]);
   const inspect=next=>{setSelection(next?.kind==='products'?null:next||null);if(next?.kind==='products')setReportKind('products');setAnalysisOpen(true);};
   if(compact)return <MobileSalesRegister onExplore={inspect} onOpenReports={onOpenReports} periodValid={validPeriod} onPeriodValidityChange={setValidPeriod} onMenu={onMenu} onPromotions={onPromotions} data={data} exchanges={exchanges} exchangeError={exchangeError} error={error} loading={loading} period={period} setPeriod={setPeriod} today={today} onReload={()=>setReload(n=>n+1)} viewOnly={viewOnly} isAdmin={isAdmin}/>;
+  const chooseReport=key=>{setSelection(null);setReportKind(key);};
+  const reportExport=!selection&&<ReportExport disabled={!data||loading||!!error||reportKind==='products'&&!data.product_report||!validPeriod}
+    getReport={()=>reportKind==='products'?productSalesDocument(data.product_report,period):salesAnalysisDocument(data,period,reportKind)}/>;
   return <section data-sales-register className="space-y-4">
     {!reportPage&&<div className="flex flex-wrap items-center gap-2">{mobileRegister&&<Button variant="outline" size="sm" aria-label={ui('Back to sales')} onClick={()=>{setAnalysisOpen(false);setSelection(null);}}><ArrowLeft size={16} className="mr-1"/>{ui('Back to sales')}</Button>}
         <h2 className="font-semibold">{ui('Company sales')}</h2>
@@ -98,13 +103,17 @@ export default function CompanySalesRegister({ readOnly = false, reportPage = fa
     {data?.unverified_vat_corrections>0&&<p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs">{ui('Original amounts are shown for {0} VAT corrections that need review.',data.unverified_vat_corrections)}</p>}
     {reportKind==='summary'&&!selection&&validPeriod&&<SalesPeriodSummary data={error?null:data} period={period} onSelect={setSelection}/>}
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <nav aria-label={ui('Sales report')} className="flex min-w-0 flex-wrap gap-1 rounded-xl bg-muted p-1">
-        {[['summary','Sales summary'],['daily','By day'],['customers','By customer'],['commercials','By salesperson'],['products','Products and demand']].map(([key,label])=>
-          <button key={key} type="button" aria-pressed={reportKind===key} onClick={()=>{setSelection(null);setReportKind(key);}}
-            className={'min-h-11 rounded-lg px-2.5 text-sm font-medium transition-colors '+(reportKind===key?'bg-card text-primary shadow-sm':'text-muted-foreground hover:text-primary')}>{ui(label)}</button>)}
-      </nav>
-      {!selection&&<ReportExport disabled={!data||loading||!!error||reportKind==='products'&&!data.product_report||!validPeriod}
-        getReport={()=>reportKind==='products'?productSalesDocument(data.product_report,period):salesAnalysisDocument(data,period,reportKind)}/>}
+      {phone?<select aria-label={ui('Sales report')} value={reportKind} onChange={event=>chooseReport(event.target.value)}
+        className="min-h-11 min-w-0 flex-1 rounded-lg border bg-card px-2 text-sm font-medium">
+        {salesReports.map(([key,label])=><option key={key} value={key}>{ui(label)}</option>)}
+      </select>:<nav aria-label={ui('Sales report')} className="flex min-w-0 flex-wrap gap-1 rounded-xl bg-muted p-1">
+        {salesReports.map(([key,label])=><button key={key} type="button" aria-pressed={reportKind===key} onClick={()=>chooseReport(key)}
+          className={'min-h-11 rounded-lg px-2.5 text-sm font-medium transition-colors '+(reportKind===key?'bg-card text-primary shadow-sm':'text-muted-foreground hover:text-primary')}>{ui(label)}</button>)}
+      </nav>}
+      {phone&&reportExport?<details className="rounded-lg border bg-card open:basis-full">
+        <summary className="flex min-h-11 cursor-pointer items-center px-3 text-sm font-medium">{ui('Export')}</summary>
+        <div className="border-t p-2 [&_button]:min-h-11">{reportExport}</div>
+      </details>:reportExport}
     </div>
     {reportKind==='summary'&&!selection&&data&&!error&&<>
       <section aria-label={ui('Customer balances')} className="rounded-xl border bg-card p-3 sm:px-4">

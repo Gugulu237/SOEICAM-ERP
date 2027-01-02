@@ -4,7 +4,7 @@ import ReportExport from '@/components/shared/ReportExport';
 import { ui } from '@/lib/i18n';
 import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
 import React, { useMemo } from "react";
-import { formatXAF } from "@/lib/formatters";
+import { formatAccountingXAF } from "@/lib/formatters";
 import { agingBucket } from "@/lib/ar-ap";
 import { businessDate } from '@/lib/business-date';
 
@@ -17,10 +17,9 @@ const BUCKETS = [
 ];
 
 // docs: [{ party_name, due_date, balance }] — open documents only
-export default function AgingTable({ docs, title="Aging report", metadata=[], notes=[], period, exportDisabled=false }) {
+export default function AgingTable({ docs, title="Aging report", metadata=[], notes=[], period, exportDisabled=false, asOf=businessDate() }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
-  const asOf=businessDate();
   const { rows, totals } = useMemo(() => {
     const byParty = new Map();
     const totals = { current: 0, d1_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0, total: 0 };
@@ -41,7 +40,7 @@ export default function AgingTable({ docs, title="Aging report", metadata=[], no
     rows:docs.map(d=>[d.party_name,d.reference,d.document_date,d.due_date,ui(BUCKETS.find(([key])=>key===agingBucket(d.due_date,asOf))[1]),Number(d.balance)])};
   return (
     <div className="bg-white rounded-lg border border-slate-200 overflow-x-auto">
-      <div className="p-4"><ReportExport disabled={exportDisabled} report={{title,period,workbookSections:[summary,openDocuments],metadata:[['As at',businessDate()],...metadata],notes,sections:[{title,columns:['Party',...BUCKETS.map(([,label])=>({label,type:'money'})),{label:'Total',type:'money'}],rows:rows.map(r=>[r.party,...BUCKETS.map(([key])=>r[key]),r.total]),totals:[['Totals',...BUCKETS.map(([key])=>totals[key]),totals.total]]}]}}/></div>
+      <div className="p-4"><ReportExport disabled={exportDisabled} report={{title,period,workbookSections:[summary,openDocuments],metadata:[[ui('Due dates checked as of'),asOf],...metadata],notes,sections:[{title,columns:['Party',...BUCKETS.map(([,label])=>({label,type:'money'})),{label:'Total',type:'money'}],rows:rows.map(r=>[r.party,...BUCKETS.map(([key])=>r[key]),r.total]),totals:[['Totals',...BUCKETS.map(([key])=>totals[key]),totals.total]]}]}}/></div>
       <table className="w-full text-sm">
         <thead>
           <tr className="bg-slate-50 border-b border-slate-200 text-left text-slate-500">
@@ -57,18 +56,18 @@ export default function AgingTable({ docs, title="Aging report", metadata=[], no
               <td className="px-4 py-3 font-medium">{r.party}</td>
               {BUCKETS.map(([k]) => (
                 <td key={k} className={`px-4 py-3 text-right ${k === "d90_plus" && r[k] > 0 ? "text-red-600 font-medium" : ""}`}>
-                  {r[k] ? formatXAF(r[k]) : ""}
+                  {r[k] ? formatAccountingXAF(r[k]) : ""}
                 </td>
               ))}
-              <td className="px-4 py-3 text-right font-bold">{formatXAF(r.total)}</td>
+              <td className="px-4 py-3 text-right font-bold">{formatAccountingXAF(r.total)}</td>
             </tr>
           ))}
         </tbody>
         <tfoot>
           <tr className="font-bold bg-slate-50">
             <td className="px-4 py-3">{ui("Totals")}</td>
-            {BUCKETS.map(([k]) => <td key={k} className="px-4 py-3 text-right">{formatXAF(totals[k])}</td>)}
-            <td className="px-4 py-3 text-right">{formatXAF(totals.total)}</td>
+            {BUCKETS.map(([k]) => <td key={k} className="px-4 py-3 text-right">{formatAccountingXAF(totals[k])}</td>)}
+            <td className="px-4 py-3 text-right">{formatAccountingXAF(totals.total)}</td>
           </tr>
         </tfoot>
       </table>

@@ -1,6 +1,6 @@
 import React from 'react';
 import CommercialEarnings from './CommercialEarnings';
-import { ShoppingBag, UserPlus, Users } from 'lucide-react';
+import { ShoppingBag, UserPlus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ui } from '@/lib/i18n';
 import { formatXAF,formatDate } from '@/lib/formatters';
@@ -12,8 +12,8 @@ export default function MobileCommercialHome({data,ready,preview,canRecordSale,c
   const summary=commercialSnapshot(data),customers=data?.customers||[],activity=[...(data?.sales||[])].sort((a,b)=>(b.transaction_date||b.created_date||'').localeCompare(a.transaction_date||a.created_date||'')).slice(0,5);
   return <div data-sleek-screen="accueil-commercial" className="space-y-5">
     <StaffDate date={data?.date}/>
-    <p className="flex items-center gap-2 rounded-lg border border-l-4 border-l-primary bg-secondary px-3 py-2 text-xs font-semibold text-primary"><Users size={16}/>{ui('Your sales and customers only')}</p>
-    <div className="space-y-2"><Button className="min-h-14 w-full gap-2" disabled={preview||!canRecordSale} onClick={()=>openSale()}><ShoppingBag size={20}/>{ui('Record sale')}</Button>{canCustomers&&<Button variant="outline" className="min-h-12 w-full gap-2" disabled={preview||!canRecordSale} onClick={()=>setTab('new-customer')}><UserPlus size={19}/>{ui('New customer')}</Button>}</div>
+    <div className="flex flex-wrap gap-2"><Button className="h-auto min-h-12 flex-1 gap-2 whitespace-normal px-3" disabled={preview||!canRecordSale} onClick={()=>openSale()}><ShoppingBag size={20}/>{ui('Record sale')}</Button>{canCustomers&&<Button variant="outline" className="h-auto min-h-12 flex-1 gap-2 whitespace-normal px-3" disabled={preview||!canRecordSale} onClick={()=>setTab('new-customer')}><UserPlus size={19}/>{ui('New customer')}</Button>}</div>
+    <p className="text-xs text-muted-foreground">{ui('Your sales and customers only')}</p>
     <StaffMetrics grouped ready={ready} metrics={[{label:'My sales today',prominent:true,value:formatXAF(summary.today)},{label:'Sales this month',prominent:true,value:formatXAF(summary.month)},{label:'Customers acquired this month',value:summary.registered}]}/>
     {ready && <CommercialEarnings data={data} onDetails={onCommission}/>}
     {canCustomers&&<StaffSection title="My acquired customers" action={<button className="min-h-12 text-xs font-semibold text-primary" onClick={()=>setTab('customers')}>{ui('View all')} · {customers.length}</button>}><div className="space-y-2">{customers.slice(0,3).map(customer=><StaffRow key={customer.id} title={customer.business_name||customer.customer_name||customer.name} detail={[customer.zone_name,customer.neighborhood,customer.town].filter(Boolean).join(' · ')} onClick={()=>setTab('customers')}/>)}{ready&&!customers.length&&<p className="text-sm text-muted-foreground">{ui('No customers registered yet.')}</p>}</div></StaffSection>}

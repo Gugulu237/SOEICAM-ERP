@@ -12,6 +12,7 @@ import {purchaseSettlementLimit,billSupplierPayable,supplierPrepaymentAccount} f
 import {cashDepositors} from '../../lib/cashier-receipts.js';
 import {isConfirmedPendingCustomerReceipt} from '../../lib/customer-receipt-status.js';
 import {isSavingsMovement,postCashMovement,recordSavings,savingsAccountTypes} from './cash-movements.js';
+import {cashActivityRows} from './cash-activity.js';
 
 // All mutations run in the API route's serializable transaction. Request keys
 // survive lost responses; balances, journals and source documents commit once.
@@ -63,8 +64,7 @@ async function budgetUse(svc, departmentId, date, amount) {
   return budget.id;
 }
 
-const movementFields='id transaction_number treasury_account_id treasury_account_name transaction_type amount transaction_date description reference source source_document_number journal_id';
-const savingsFields=movementFields+' counterparty_account_id counterparty_account_name receipt_url journal_number';
+const savingsFields='id transaction_number treasury_account_id treasury_account_name transaction_type amount transaction_date description reference source source_document_number journal_id counterparty_account_id counterparty_account_name receipt_url journal_number';
 const supplierPaymentFields='id payment_number party_name amount payment_date status payment_method treasury_account_id treasury_account_name po_id cheque_gm_signed_at cheque_pm_signed_at';
 const expenseFields='id request_number title amount status payee department_name department_id expense_account_id treasury_account_name receipt_url paid_date request_date';
 
@@ -79,7 +79,7 @@ async function activityHistory(stores,role,body){
       const visibleAccounts=accounts.filter(account=>canUseTreasury(role,account)).map(account=>account.id);
       const query={transaction_date:dates,...(role==='admin'?{}:{treasury_account_id:{$in:visibleAccounts}})};
       records=await readRecords(stores.TreasuryTransaction,query);
-      fields=movementFields;dateOfRecord=row=>row.transaction_date;
+      dateOfRecord=row=>row.transaction_date;
       break;
     }
     case 'payments':
@@ -94,7 +94,7 @@ async function activityHistory(stores,role,body){
   }
   const matching=visibleTreasuryDocuments(role,records,accounts).filter(row=>isInDateRange(dateOfRecord(row),period));
   matching.sort((a,b)=>dateOfRecord(b).localeCompare(dateOfRecord(a))||String(b.id).localeCompare(String(a.id)));
-  return {...period,rows:rows(matching,fields)};
+  return {...period,rows:body.register==='movements' ? await cashActivityRows(stores,matching,role,accounts) : rows(matching,fields)};
 }
 
 async function workspace(svc, date, role, purchasingAdmin, canRecordSavings) {
@@ -123,11 +123,15 @@ async function workspace(svc, date, role, purchasingAdmin, canRecordSavings) {
       (!p.treasury_account_id || accounts.some(a=>a.id===p.treasury_account_id&&['cash','petty_cash'].includes(a.account_type)))).map(p => ({ id: 'payment-' + p.id, customer_name: p.party_name, document_number: p.invoice_numbers || p.payment_number, amount: p.amount, received: p.status === 'posted' ? p.amount : 0, collector: p.collector_name || p.receipt_recorded_by_name || p.cashier_confirmed_name || 'Cash desk', status: p.status, date: p.payment_date })),
     ...movements.filter(tx=>tx.source==='cash_sale'&&accounts.some(a=>a.id===tx.treasury_account_id&&a.account_type==='cash')).map(tx=>({id:'sale-'+tx.id,customer_name:tx.customer_name,document_number:tx.source_document_number,amount:tx.amount,received:tx.amount,collector:tx.treasury_account_name,status:'posted',date:tx.transaction_date})),
   ];
+  const activityRole=purchasingAdmin?'admin':'cashier';
+  const activityAccounts=new Set(accounts.filter(a=>canUseTreasury(activityRole,a)).map(a=>a.id));
+  const visibleMovements=visibleTreasuryDocuments(activityRole,movements,accounts)
+    .filter(row=>activityRole==='admin'||activityAccounts.has(row.treasury_account_id));
   return { role, date, pettyCashLimit: PETTY_CASH_LIMIT,
     savingsAccounts:canRecordSavings?rows(accounts.filter(a=>a.is_active===true&&savingsAccountTypes.includes(a.account_type)&&(!a.currency||a.currency==='XAF')),'id name account_type'):[],
     savingsMovements:canRecordSavings?rows(movements.filter(isSavingsMovement),savingsFields):[],
     accounts: rows(accounts.filter(a=>a.is_active===true&&canUseTreasury(role,a)), 'id name account_type balance gl_account_id float_limit custodian'),
-    movements: rows(movements.filter(m=>role==='admin'||accounts.some(a=>a.id===m.treasury_account_id&&canUseTreasury(role,a))), movementFields),
+    movements: await cashActivityRows(svc.entities,visibleMovements,activityRole,accounts),
     handovers: rows(visibleTreasuryDocuments(role,handovers,accounts), 'id handover_number handover_date commercial_id commercial_name status expected_amount offered_amount received_amount variance variance_reason treasury_account_name acknowledgement_reference requested_by_cashier requested_at cashier_name agent_deposit_reported_at agent_deposit_reported_amount agent_deposit_cashier_name'),
     staffCollections: receipts.filter(p=>p.status==='awaiting_cashier'&&p.receipt_channel==='staff_collection').map(p=>pick(p,'id payment_number party_name amount collection_date collector_name collector_user_id invoice_numbers'.split(' '))),
     depositDays: dailyCashSettlements(collections.filter(c=>!linkedCollections.has(c.id)),handovers),
@@ -285,7 +289,13 @@ export async function cashierAction(base44, user, body) {
     }
     if (left !== 0) throw Error('The handover does not have enough unreceived collections; reconcile it before receiving cash');
     const clearing = await ledger(svc, (await getAccountByNumber(svc, '1050')).id);
-    const tx = await svc.entities.TreasuryTransaction.create({ transaction_number: number('ACK'), transaction_type: 'receipt', treasury_account_id: account.id, treasury_account_name: account.name, amount, transaction_date: date, description: `Commercial handover ${handover.handover_number} - ${handover.commercial_name}`, source: 'cash_handover', source_document_id: handover.id, source_document_number: handover.handover_number, cashier_request_key: key, created_by: user.id });
+    const acknowledgement = number('ACK');
+    const tx = await svc.entities.TreasuryTransaction.create({
+      transaction_number: acknowledgement, transaction_type: 'receipt', treasury_account_id: account.id, treasury_account_name: account.name,
+      amount, transaction_date: date, description: ['Commercial handover',handover.commercial_name,handover.collection_date||handover.handover_date].filter(Boolean).join(' - '),
+      reference: handover.handover_number || acknowledgement, source: 'cash_handover', source_document_id: handover.id,
+      source_document_number: handover.handover_number, cashier_request_key: key, created_by: user.id,
+    });
     const { journal } = await postJournal(svc, { entryDate: date, description: tx.description, sourceModule: 'cashier', sourceDocumentType: 'TreasuryTransaction', sourceDocumentId: tx.id, userId: user.id, lines: [line(account.ledger, amount, 0), line(clearing, 0, amount)] });
     await svc.entities.TreasuryTransaction.update(tx.id, { journal_id: journal.id });
     await svc.entities.TreasuryAccount.update(account.id, { balance: round2(Number(account.balance || 0) + amount) });
@@ -337,7 +347,8 @@ export async function cashierAction(base44, user, body) {
     if(po?.historical_settlement_id)throw Error('This purchase was paid before ERP start. No further payment can be released.');
     if (!po || !['approved', 'partially_received', 'received', 'billed'].includes(po.status) || po.cash_disbursed && !(document.bill_id && po.supplier_has_overdelivery) || po.supplier_id !== document.party_id) throw Error('This purchase order is already paid, not approved or does not match the supplier');
     if (!directPurchase&&(document.journal_id || (await readRecords(svc.entities.JournalEntry, { source_document_id: document.id, status: 'posted' })).length)) throw Error('This payment has an earlier ledger entry; reconcile it before releasing cash again');
-    amount = amountOf(document.amount); description = `${document.payment_number}: ${document.party_name}`;
+    amount = amountOf(document.amount);
+    description = [document.bill_id?'Supplier bill payment':'Purchase order advance',document.party_name,document.bill_number||po.po_number,document.notes].filter(Boolean).join(' - ');
     if(document.bill_id){const bill=await svc.entities.Bill.get(document.bill_id);if(!bill || bill.po_id!==po.id || bill.supplier_id!==document.party_id || !['open','partially_paid','overdue'].includes(bill.status) || amount>round2(bill.balance) || round2(Number(bill.total)-Number(bill.amount_paid || 0))!==round2(bill.balance))throw Error('The approved payment does not match the current bill balance; reconcile it before releasing cash');debit=await billSupplierPayable(svc.entities,bill,date);}
     const paid = await readRecords(svc.entities.Payment, { po_id: po.id, status: 'posted' });
     const settled = round2(paid.reduce((sum, p) => sum + Number(p.amount || 0), 0) + amount);
@@ -354,7 +365,7 @@ export async function cashierAction(base44, user, body) {
   if(directPurchase)document=await svc.entities.Payment.create(purchasePayment);
   debit ||= expenseAccount;
   const voucher = document?.request_number || document?.payment_number || number('PV');
-  const tx = await svc.entities.TreasuryTransaction.create({ transaction_number: number('TRX'), treasury_account_id: account.id, treasury_account_name: account.name, transaction_type: 'expense', amount, transaction_date: date, description, reference: String(body.reference || voucher).trim(), source: action === 'cashierPettyExpense' ? 'petty_cash' : action === 'cashierPayExpense' ? 'request' : 'supplier_payment', source_document_id: document?.id || '', source_document_number: voucher, category: document?.category || body.category || '', payee: document?.payee || String(body.payee || ''), department_id: department?.id || '', department_name: department?.name || '', expense_account_id: expenseAccount?.id || '', expense_account_number: expenseAccount?.account_number || '', expense_account_name: expenseAccount?.name || '', cashier_request_key: key, created_by: user.id });
+  const tx = await svc.entities.TreasuryTransaction.create({ transaction_number: number('TRX'), treasury_account_id: account.id, treasury_account_name: account.name, transaction_type: 'expense', amount, transaction_date: date, description, reference: String(body.reference || '').trim() || document?.reference || voucher, source: action === 'cashierPettyExpense' ? 'petty_cash' : action === 'cashierPayExpense' ? 'request' : 'supplier_payment', source_document_id: document?.id || '', source_document_number: voucher, category: document?.category || body.category || '', payee: document?.payee || document?.party_name || String(body.payee || ''), department_id: department?.id || '', department_name: department?.name || '', expense_account_id: expenseAccount?.id || '', expense_account_number: expenseAccount?.account_number || '', expense_account_name: expenseAccount?.name || '', cashier_request_key: key, created_by: user.id });
   const { journal } = await postJournal(svc, { entryDate: date, description, sourceModule: 'cashier', sourceDocumentType: 'TreasuryTransaction', sourceDocumentId: tx.id, userId: user.id, lines: [line(debit, amount, 0, po ? { party_type: 'supplier', party_id: document.party_id } : {}), line(account.ledger, 0, amount)] });
   await svc.entities.TreasuryTransaction.update(tx.id, { journal_id: journal.id });
   await svc.entities.TreasuryAccount.update(account.id, { balance: round2(Number(account.balance || 0) - amount) });

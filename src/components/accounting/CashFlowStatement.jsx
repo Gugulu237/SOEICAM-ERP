@@ -1,3 +1,5 @@
+import {usePhoneLayout} from '@/hooks/usePhoneLayout';
+import FinancePeriodControls from './FinancePeriodControls';
 import ReportExport from '@/components/shared/ReportExport';
 import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
 import { cashFlowDocument } from '@/lib/report-models';
@@ -28,6 +30,7 @@ const amount = value => <span className="whitespace-nowrap tabular-nums">{Number
 const operationGrid = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 md:grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,1fr))] md:gap-x-4';
 export default function CashFlowStatement({period,comparisonPeriod,periodValid=true}={}) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
+  const phone = usePhoneLayout();
 
   const initialRange = useMemo(() => { const to = businessDate(); return { from: to.slice(0, 4) + '-01-01', to }; }, []);
   const [localRange, setRange] = useState(initialRange), [report, setReport] = useState(null), [error, setError] = useState(''), [loading, setLoading] = useState(false);
@@ -84,27 +87,33 @@ export default function CashFlowStatement({period,comparisonPeriod,periodValid=t
       setDrilldown({title,error:cause.message});
     }
   };
-  return <div className="space-y-5">
-    <div data-statement-export className="space-y-3 rounded-lg border bg-white p-4 print:hidden">
-      {!period&&<div className="flex flex-wrap items-end gap-3"><AccountingPeriodPicker idPrefix="cashflow" from={range.from} to={range.to} onChange={dates=>{
+  const exports = <>
+    <Button type="button" variant="outline" disabled={exportDisabled} onClick={download}><Download size={15} aria-hidden="true"/>{ui("Export statement & history")}</Button>
+    <ReportExport disabled={exportDisabled} getReport={getReport} />
+  </>;
+  return <div className="min-w-0 space-y-4">
+    {!period&&<FinancePeriodControls phone={phone} valid={valid} period={range} className="flex flex-wrap items-end gap-3 print:hidden">
+      <AccountingPeriodPicker idPrefix="cashflow" from={range.from} to={range.to} onChange={dates=>{
         if(dates.from===range.from&&dates.to===range.to)return;
         setRange(dates);return run(dates);
       }} onValidityChange={setLocalValid}/>
-        <StatementExcelComparison choice={choice} onChange={setChoice} period={previous}/></div>}
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" disabled={loading||!valid} onClick={()=>run(range)}><RefreshCw size={15} className={`mr-2 ${loading ? 'animate-spin' : ''}`} />{loading ? ui("Running report...") : ui("Run cash flow")}</Button>
-        <Button type="button" variant="outline" disabled={exportDisabled} onClick={download}><Download size={15} className="mr-2" />{ui("Export statement & history")}</Button>
-        <ReportExport disabled={exportDisabled} getReport={getReport} />
-      </div>
+      <StatementExcelComparison choice={choice} onChange={setChoice} period={previous}/>
+    </FinancePeriodControls>}
+    <div className="flex flex-wrap items-start gap-2 print:hidden">
+      <Button type="button" variant="outline" disabled={loading||!valid} onClick={()=>run(range)}><RefreshCw size={15} className={loading?'animate-spin':''}/>{loading ? ui("Running report...") : ui("Run cash flow")}</Button>
+      {phone?<details data-statement-export className="group min-w-0 flex-1 rounded-lg border bg-white open:basis-full">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 text-sm font-medium [&::-webkit-details-marker]:hidden">{ui('Export report')}<ChevronDown size={16} aria-hidden="true" className="shrink-0 group-open:rotate-180"/></summary>
+        <div className="flex flex-wrap gap-2 border-t p-2">{exports}</div>
+      </details>:<div data-statement-export className="flex flex-wrap gap-2">{exports}</div>}
     </div>
     {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">{uiMessage(error)} <span>{ui("Correct the issue and choose Run cash flow to retry.")}</span></div>}
     {loading && <p role="status" className="text-sm text-slate-500">{ui("Reading the posted cash ledger and checking balances...")}</p>}
     {report && !loading && <>
       <div><h2 className="text-xl font-semibold text-slate-900">{ui("Cash-flow statement")}</h2><p className="text-sm text-slate-600">{formatDate(report.from)} – {formatDate(report.to)}{ui(" · Direct method · XAF")}</p><p className="mt-1 text-xs text-slate-500">{ui("Generated ")}{new Date(report.generated_at).toLocaleString()}</p></div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
-        {[[ui('Opening cash'),report.opening], [ui('Cash received'),report.inflow], [ui('Cash spent'),report.outflow], [ui('Net change in cash'),report.net], [ui('Closing cash'),report.closing]].map(([label,value],index,array) => <div key={label} className={'rounded-xl border p-3 sm:p-4 ' + (index===array.length-1?'border-emerald-200 bg-emerald-50 text-emerald-950':'bg-white')}>
+        {[[ui('Opening cash'),report.opening], [ui('Cash received'),report.inflow], [ui('Cash spent'),report.outflow], [ui('Net change in cash'),report.net], [ui('Closing cash'),report.closing]].map(([label,value],index,array) => <div key={label} className={'min-w-0 rounded-xl border p-3 sm:p-4 ' + (index===array.length-1?'bg-slate-50 text-slate-950':'bg-white')}>
           <p className="text-xs font-medium sm:text-sm">{label}</p>
-          <p className="mt-1 break-words text-lg font-semibold tabular-nums">{amount(value)}</p>
+          <p className="mt-1 break-words text-base font-semibold tabular-nums sm:text-lg [&>span]:whitespace-normal">{amount(value)}</p>
         </div>)}
       </div>
       <p className="text-xs text-muted-foreground">{ui('Receipts are dated when funds reach a cash, bank or mobile-money account. Unpaid invoices stay outside cash flow.')}</p>

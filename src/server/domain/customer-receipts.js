@@ -150,7 +150,13 @@ async function postReceipt(svc, payment, user, {topAdmin = false, direct = false
         row.transaction_date !== payment.payment_date || Number(row.amount) !== Number(payment.amount))) {
       throw Error('The recorded treasury receipt needs reconciliation before posting.');
     }
-    if (!tx.items.length) await svc.entities.TreasuryTransaction.create({ transaction_number: `RCP-${payment.id.slice(-10)}`, treasury_account_id: payment.treasury_account_id, treasury_account_name: payment.treasury_account_name, transaction_type: 'receipt', amount: payment.amount, transaction_date: payment.payment_date, source: 'customer_receipt', source_document_id: payment.id, source_document_number: payment.payment_number, description: `Customer receipt ${payment.invoice_numbers}`, reference: payment.cashier_receipt_reference || payment.reference || payment.payment_number, journal_id: journal.id, created_by: depositor });
+    if (!tx.items.length) await svc.entities.TreasuryTransaction.create({
+      transaction_number: `RCP-${payment.id.slice(-10)}`, treasury_account_id: payment.treasury_account_id, treasury_account_name: payment.treasury_account_name,
+      transaction_type: 'receipt', amount: payment.amount, transaction_date: payment.payment_date, customer_name: payment.party_name,
+      description: ['Customer receipt',payment.party_name,payment.invoice_numbers,payment.notes].filter(Boolean).join(' - '),
+      reference: payment.cashier_receipt_reference || payment.reference || payment.payment_number, source: 'customer_receipt',
+      source_document_id: payment.id, source_document_number: payment.payment_number, journal_id: journal.id, created_by: depositor,
+    });
     const currentTreasury = await svc.entities.TreasuryAccount.get(payment.treasury_account_id);
     if (round2(currentTreasury.balance) !== snapshot.treasury_balance) {
       if (round2(currentTreasury.balance) !== snapshot.treasury_balance_before) throw new Error('Treasury changed during receipt posting. Review the linked journal before reconciling the balance.');

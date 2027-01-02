@@ -26,7 +26,7 @@ export default function PettyCashExpenseDialog({ accounts, userId, userName, onC
   const [departments, setDepartments] = useState([]);
   const [form, setForm] = useState({
     treasury_id: accounts[0]?.id || "", expense_id: "", department_id: "", payee: "",
-    category: "other", amount: "", date: businessDate(), description: "", receipt: "",
+    category: "other", amount: "", date: businessDate(), description: "", reference: "", receipt: "",
   });
   const [saving, setSaving] = useState(false);
   const [requestKey] = useState(() => crypto.randomUUID());
@@ -59,7 +59,7 @@ export default function PettyCashExpenseDialog({ accounts, userId, userName, onC
       await recordPettyCashExpense({
         requestKey, account, expenseAccount, amount, date: form.date, description: form.description,
         payee: form.payee, category: form.category, department,
-        receiptFileUri: form.receipt, userId, userName,
+        reference: form.reference, receiptFileUri: form.receipt, userId, userName,
       });
       toast({ title: ui("Voucher posted"), description: ui("{0} paid from {1} — ledger and float updated", formatXAF(amount), account.name) });
       onDone();
@@ -126,6 +126,10 @@ export default function PettyCashExpenseDialog({ accounts, userId, userName, onC
             <Label>{ui("Description *")}</Label>
             <Input value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} placeholder={ui("e.g. Motorcycle fuel for field deliveries")} />
           </div>
+
+          <label className="block space-y-1 text-sm font-medium">{ui("Receipt reference (optional)")}
+            <Input maxLength={200} value={form.reference} onChange={e => setForm(f => ({ ...f, reference: e.target.value }))}/>
+          </label>
 
           <ReceiptField fileUri={form.receipt} onChange={uri => setForm(f => ({ ...f, receipt: uri }))} label={ui("Receipt (can be filed later)")} />
 

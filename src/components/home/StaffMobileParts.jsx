@@ -19,16 +19,21 @@ export function StaffWelcome({date,force=false}) {
 }
 export function StaffMetrics({metrics,ready=true,columns=2,grouped=false}) {
   const visible=metrics.filter(Boolean);
-  return <section data-staff-metrics className={'grid gap-3 '+(columns===3?'grid-cols-3':'grid-cols-2')+(grouped?' rounded-[22px] border bg-secondary p-4':'')}>
-    {visible.map((metric,index)=><div key={metric.label} className={grouped?'min-w-0'+(index>=columns?' border-t pt-3':''):'min-w-0 rounded-[22px] border p-3 '+(metric.highlight?'bg-secondary':'bg-white')}><p className="text-xs leading-4 text-muted-foreground">{ui(metric.label)}</p><p className={'mt-1 break-words font-heading font-bold leading-6 tabular-nums '+(metric.prominent?'text-xl ':'text-lg ')+(metric.positive?'text-primary':metric.warning?'text-amber-600':'text-foreground')}>{ready?metric.value:'-'}</p>{metric.note&&<p className="mt-1 text-[10px] leading-4 text-muted-foreground">{ui(metric.note)}</p>}</div>)}
+  if(!visible.length)return null;
+  return <section data-staff-metrics className={'grid grid-cols-2 '+(columns===3?'min-[390px]:grid-cols-3 ':'')+(grouped?'gap-x-3 gap-y-2 rounded-xl border bg-white p-3':'gap-2')}>
+    {visible.map(metric=><div key={metric.label} className={grouped?'min-w-0':'min-w-0 rounded-xl border bg-white px-3 py-2'}>
+      <p className="text-xs leading-4 text-muted-foreground">{ui(metric.label)}</p>
+      <p className={'mt-0.5 break-words text-lg font-bold leading-tight tabular-nums '+(ready&&metric.warning&&metric.value?'text-amber-800':'text-foreground')}>{ready?metric.value:'-'}</p>
+      {metric.note&&<p className="mt-1 text-xs leading-4 text-muted-foreground">{ui(metric.note)}</p>}
+    </div>)}
   </section>;
 }
 export function StaffSection({title,action,children}) {
-  return <section className="space-y-3"><div className="flex min-h-8 items-center justify-between gap-2"><h2 className="text-xs font-bold uppercase tracking-wider text-primary">{ui(title)}</h2>{action}</div>{children}</section>;
+  return <section className="space-y-2"><div className="flex flex-wrap items-center justify-between gap-x-2"><h2 className="text-base font-semibold text-foreground">{ui(title)}</h2>{action}</div>{children}</section>;
 }
 export function StaffModules({actions,preview=false,onSelect}) {
   const {canOpen}=useWorkspaceAccess(),navigate=useNavigate();
-  return <div className="grid grid-cols-3 gap-3">{actions.filter(action=>!action.path||canOpen(action.path)).map(({key,title,path,icon:Icon,disabled})=><button type="button" key={key||path||title} disabled={preview||disabled} onClick={()=>onSelect?onSelect(key):navigate(path)} className="flex min-h-24 min-w-0 flex-col items-center justify-center gap-2 rounded-[22px] border bg-white p-3 text-center text-xs font-semibold disabled:opacity-50"><span className="flex h-11 w-11 items-center justify-center rounded-xl bg-secondary text-primary"><Icon size={23} strokeWidth={1.6}/></span><span className="break-words">{ui(title)}</span></button>)}</div>;
+  return <div className="grid grid-cols-2 gap-2">{actions.filter(action=>!action.path||canOpen(action.path)).map(({key,title,path,icon:Icon,disabled})=><button type="button" key={key||path||title} disabled={preview||disabled} onClick={()=>onSelect?onSelect(key):navigate(path)} className="flex min-h-12 min-w-0 items-center gap-2 rounded-xl border bg-white px-2.5 py-2 text-left text-sm font-semibold focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50"><Icon size={18} aria-hidden="true" className="shrink-0 text-primary"/><span className="min-w-0 break-words">{ui(title)}</span></button>)}</div>;
 }
 export function StaffRow({title,detail,value,onClick,disabled=false,framed=true,children}) {
   const Tag=onClick?'button':'div';

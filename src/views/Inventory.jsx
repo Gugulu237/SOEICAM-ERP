@@ -193,13 +193,33 @@ if(!authLoading && workspace.section==='adjustments' && canAdjustStock){const qu
     ...(canManageWarehouses?[{key:'locations',label:'Storage locations',icon:Warehouse,open:()=>changeWorkspace({section:'locations'})}]:[]),
   ];
 
-  const availableFinished=filtered.reduce((sum,item)=>sum+(stock.availableQuantities?.get(item.id)||0),0);
+  const filteredIds=new Set(filtered.map(item=>item.id));
+  const stockMetrics=[
+    ...(workspace.filter==='finished'?[['Available units',filtered.reduce((sum,item)=>sum+(stock.availableQuantities?.get(item.id)||0),0)]]:[]),
+    ['References',filtered.length],
+    ['Alerts',lowStock.filter(row=>filteredIds.has(row.id)).length],
+  ];
   return <div data-sleek-screen="stock" data-inventory-workspace className="min-w-0 space-y-4">
     <header className="flex items-center justify-between gap-2">
       <div data-page-heading className="flex min-w-0 items-center gap-2">{workspace.section!=='home' && !(phone&&workspace.section==='items') && <PageBackButton onClick={backToMenu} label={ui('Inventory menu')}/>}<h1 className="min-w-0 break-words text-xl font-bold tracking-tight sm:text-2xl">{ui(phone&&workspace.section==='items'?'Stock':sectionTitle || 'Inventory')}</h1></div>
       <div className="flex shrink-0 items-center gap-2">
         {['home','items','stock','movements'].includes(workspace.section) && <InventoryAlertsMenu items={lowStock} loading={loading} open={alertsOpen} onOpenChange={setAlertsOpen} onOpenItem={canEdit?item=>{setAlertsOpen(false);editItem(item);}:undefined}/>}
         {canEdit && !phone && workspace.section==='items' && <Button aria-label={ui('New item')} className="h-11 gap-1.5 rounded-xl px-3" onClick={() => navigate('/items/new')}><Plus size={17}/><span className="hidden sm:inline">{ui('New item')}</span></Button>}
+        {workspace.section==='items'&&<DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-11 w-11 shrink-0 rounded-xl" aria-label={ui('More inventory tools')}><MoreHorizontal size={20}/></Button></DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-64 [&_[role=menuitem]]:min-h-11">
+          {phone&&hasModule('manufacturing')&&<DropdownMenuItem onSelect={()=>navigate('/manufacturing?section=assemblies')}><Package size={16} className="mr-2"/>{ui('Manufacturing')}</DropdownMenuItem>}
+          {phone&&canIssueStock&&<DropdownMenuItem onSelect={()=>{setIssueAgent('');setShowIssue(true);}}><Truck size={16} className="mr-2"/>{ui('Issue goods')}</DropdownMenuItem>}
+          {phone&&canEdit&&<DropdownMenuItem onSelect={()=>navigate('/items/new')}><Plus size={16} className="mr-2"/>{ui('New item')}</DropdownMenuItem>}
+          {phone&&<DropdownMenuItem onSelect={()=>changeWorkspace({section:'alerts'})}><Bell size={16} className="mr-2"/>{ui('Stock alerts')}</DropdownMenuItem>}
+          {phone&&canManageWarehouses&&<DropdownMenuItem onSelect={()=>changeWorkspace({section:'locations'})}><Warehouse size={16} className="mr-2"/>{ui('Storage locations')}</DropdownMenuItem>}
+          <DropdownMenuItem disabled={refreshing} onSelect={() => loadData()}><RefreshCw size={16} className="mr-2"/>{ui('Refresh')}</DropdownMenuItem>
+          {canEdit&&<DropdownMenuItem onSelect={()=>changeWorkspace({section:'items',filter:'all',deleted:showRemoved?'':'1'})}>{ui(showRemoved?'Back to catalogue':'Deleted items')}</DropdownMenuItem>}
+          <DropdownMenuItem onSelect={() => changeWorkspace({ section: 'stock' })}>{ui('Stock on Hand')}</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => changeWorkspace({ section: 'movements' })}>{ui('Movements')}</DropdownMenuItem>
+          {canMoveStock && <DropdownMenuItem disabled={loading} onSelect={() => setShowTransfer(true)}>{ui('Move stock')}</DropdownMenuItem>}
+          {canMoveStock && <DropdownMenuItem onSelect={() => setShowRecoveryReceipt(true)}>{ui('Recovered packaging')}</DropdownMenuItem>}
+        </DropdownMenuContent>
+      </DropdownMenu>}
       </div>
     </header>
     {workspace.section==='home' && !authLoading && <nav aria-label={ui('Inventory sections')} className="mx-auto grid max-w-5xl grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4">{menu.map(({key,label,icon:Icon,open})=><button key={key} type="button" aria-label={ui(label)} onClick={open} className="group flex min-h-28 min-w-0 flex-col items-center justify-center gap-3 rounded-xl border bg-white px-3 py-4 text-center transition-colors hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"><span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Icon size={28} strokeWidth={1.7} aria-hidden="true"/></span><span className="break-words text-sm font-semibold text-slate-900 sm:text-base">{ui(label)}</span></button>)}</nav>}
@@ -212,27 +232,12 @@ if(!authLoading && workspace.section==='adjustments' && canAdjustStock){const qu
     {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{uiMessage(error)}<button type="button" className="ml-3 underline" onClick={loadData}>{ui("Retry")}</button></div>}
     {workspace.section==='items' && <>
     <nav aria-label={ui("Item types")} className={phone?"-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 [scrollbar-width:none]":"grid grid-cols-2 gap-2 sm:flex sm:flex-wrap"}>
-      {ITEM_FILTERS.map(filter => <button type="button" key={filter.key} aria-pressed={workspace.filter === filter.key} onClick={() => changeWorkspace({ section: 'items', filter: filter.key, type: 'all' })} className={(phone?"flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold ":"flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-sm font-medium sm:justify-center ") + (workspace.filter === filter.key ? "border-primary bg-primary text-white" : "border-slate-200 bg-white text-slate-600 hover:border-slate-400")}>{filter.label}<span className="text-xs opacity-70">{loading ? "-" : counts[filter.key]}</span></button>)}
+      {ITEM_FILTERS.map(filter => <button type="button" key={filter.key} aria-pressed={workspace.filter === filter.key} onClick={() => changeWorkspace({ section: 'items', filter: filter.key, type: 'all' })} className={(phone?"flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold ":"flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-sm font-medium sm:justify-center ") + (workspace.filter === filter.key ? "border-primary bg-primary text-white" : "border-slate-200 bg-white text-slate-600 hover:border-slate-400")}>{filter.label}<span className="text-xs">{loading ? "-" : counts[filter.key]}</span></button>)}
     </nav>
-    {phone&&hasModule('manufacturing')&&<button type="button" onClick={()=>navigate('/manufacturing?section=assemblies')} className="flex min-h-16 w-full items-center gap-3 rounded-[22px] border bg-white p-4 text-left"><span className="rounded-lg bg-secondary p-2"><Package size={22} className="text-primary"/></span><span className="min-w-0 flex-1"><strong className="block text-sm">{ui('Manufacturing')}</strong><span className="block text-xs text-muted-foreground">{ui('Assemblies and production batches')}</span></span><span className="text-xs font-semibold text-primary">{ui('Open')}</span></button>}
-    {phone&&<section className="grid grid-cols-3 gap-2 rounded-[22px] border bg-white p-4">{[[workspace.filter==='finished'?'Available units':'Items',workspace.filter==='finished'?availableFinished:filtered.length],['References',filtered.length],['Alerts',lowStock.filter(row=>filtered.some(item=>item.id===row.id)).length]].map(([label,value])=><div key={label} className="min-w-0"><p className="text-[10px] text-muted-foreground">{ui(label)}</p><strong className="mt-1 block text-base tabular-nums">{loading?'—':formatNumber(value,3)}</strong></div>)}</section>}
-    <div className="flex items-center justify-between gap-2">
-      {phone?<div className="flex min-w-0 items-center gap-2">{showCatalogueReceiving?<Button variant="outline" className="min-h-11 gap-2 rounded-xl text-sm" onClick={()=>navigate('/purchases?section=receiving')}><PackageCheck size={17}/>{ui('Receive inventory')}</Button>:<span className="text-xs text-muted-foreground">{ui("{0} items",filtered.length)}</span>}</div>:<ViewToggle value={view} onChange={setView} options={[{ value: "visual", label: "Photos", icon: Grid2X2 }, { value: "table", label: "Table", icon: List }]} />}
-      <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-11 w-11 shrink-0 rounded-xl" aria-label={ui('More inventory tools')}><MoreHorizontal size={20}/></Button></DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-64 [&_[role=menuitem]]:min-h-11">
-          {phone&&canIssueStock&&<DropdownMenuItem onSelect={()=>{setIssueAgent('');setShowIssue(true);}}><Truck size={16} className="mr-2"/>{ui('Issue goods')}</DropdownMenuItem>}
-          {phone&&canEdit&&<DropdownMenuItem onSelect={()=>navigate('/items/new')}><Plus size={16} className="mr-2"/>{ui('New item')}</DropdownMenuItem>}
-          {phone&&<DropdownMenuItem onSelect={()=>changeWorkspace({section:'alerts'})}><Bell size={16} className="mr-2"/>{ui('Stock alerts')}</DropdownMenuItem>}
-          {phone&&canManageWarehouses&&<DropdownMenuItem onSelect={()=>changeWorkspace({section:'locations'})}><Warehouse size={16} className="mr-2"/>{ui('Storage locations')}</DropdownMenuItem>}
-          <DropdownMenuItem disabled={refreshing} onSelect={() => loadData()}><RefreshCw size={16} className="mr-2"/>{ui('Refresh')}</DropdownMenuItem>
-          {canEdit&&<DropdownMenuItem onSelect={()=>changeWorkspace({section:'items',filter:'all',deleted:showRemoved?'':'1'})}>{ui(showRemoved?'Back to catalogue':'Deleted items')}</DropdownMenuItem>}
-          <DropdownMenuItem onSelect={() => changeWorkspace({ section: 'stock' })}>{ui('Stock on Hand')}</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => changeWorkspace({ section: 'movements' })}>{ui('Movements')}</DropdownMenuItem>
-          {canMoveStock && <DropdownMenuItem disabled={loading} onSelect={() => setShowTransfer(true)}>{ui('Move stock')}</DropdownMenuItem>}
-          {canMoveStock && <DropdownMenuItem onSelect={() => setShowRecoveryReceipt(true)}>{ui('Recovered packaging')}</DropdownMenuItem>}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+    {phone&&<dl className="flex divide-x rounded-xl border bg-card py-2">{stockMetrics.map(([label,value])=>
+      <div key={label} className="min-w-0 flex-1 px-3"><dt className="text-xs text-muted-foreground">{ui(label)}</dt><dd className="mt-0.5 text-base font-semibold tabular-nums">{loading?'—':formatNumber(value,3)}</dd></div>)}</dl>}
+    {phone?(showCatalogueReceiving&&<Button variant="outline" className="min-h-11 gap-2 rounded-xl text-sm" onClick={()=>navigate('/purchases?section=receiving')}><PackageCheck size={17}/>{ui('Receive inventory')}</Button>):
+      <ViewToggle value={view} onChange={setView} options={[{ value: "visual", label: "Photos", icon: Grid2X2 }, { value: "table", label: "Table", icon: List }]} />}
     {loading ? <Pending/> : <GroupedItems key={workspace.filter + workspace.subtype} products={filtered} filter={workspace.filter} quantities={stock.quantities} balances={balances} onEdit={canEdit ? editItem : undefined} table={view === 'table'} renderActions={item=>!item.item_removed_at?quickEditor(item):null} renderDetails={item=>canEdit?null:<p className="text-xs font-medium text-slate-700">{ui(isAssemblyInventoryType(item.inventory_type)?'Available for sale: {0}':'Available for production use: {0}',formatNumber(item.is_active===false||!isAssemblyInventoryType(item.inventory_type)&&item.configuration_status==='draft'?0:stock.availableQuantities.get(item.id)||0,3))} {stockUnit(item)}</p>}/>}
     </>}
     {workspace.section==='alerts' && (loading?<Pending/>:<Suspense fallback={<Pending/>}><StockAlerts products={products} balances={balances} onEdit={canEdit?editItem:undefined}/></Suspense>)}

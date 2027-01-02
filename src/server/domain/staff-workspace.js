@@ -1,5 +1,6 @@
+import {dashboardInvoiceStatuses,dashboardSalesRows} from '../../lib/dashboard-sales.js';
 import {customerInvoiceDetailPath} from '../../lib/customer-mobile-summary.js';
-import {isOpeningRecord} from '../../lib/opening-records.js';
+import {customerReceivableFilter,openCustomerInvoiceStatuses} from '../../lib/customer-receipt-status.js';
 import {canUseTreasury,visibleTreasuryDocuments} from '../../lib/treasury-access.js';
 import { readRecords } from './commercial-workspace.js';
 import { canReadPurchase } from './purchase-workspace.js';
@@ -77,11 +78,10 @@ export async function supplyChainData(svc, date, allowedModules = null) {
 export async function managerData(svc, date) {
   const monthStart = date.slice(0, 8) + '01';
   const since = monthStart < plusDays(date, -6) ? monthStart : plusDays(date, -6);
-  const invoiceStatuses = ['posted', 'partially_paid', 'paid', 'overdue'];
   const [cash, production, invoices, receivables, dispatches, fieldSales, pos, requests, expenses, payments, payroll, acquisitions, outletReports, recordedFieldSales] = await Promise.all([
     cashierData(svc, date, 'admin'), productionData(svc, date),
-    readRecords(svc.entities.Invoice, { invoice_date: { $gte: since, $lte: date }, status: { $in: invoiceStatuses } }),
-    readRecords(svc.entities.Invoice, { status: { $in: invoiceStatuses }, balance: { $gt: 0 } }),
+    readRecords(svc.entities.Invoice, { invoice_date: { $gte: since, $lte: date }, status: { $in: dashboardInvoiceStatuses } }),
+    readRecords(svc.entities.Invoice, { ...customerReceivableFilter, status: { $in: openCustomerInvoiceStatuses }, balance: { $gt: 0 } }),
     readRecords(svc.entities.Dispatch, { status: { $in: ['approved', 'loaded', 'in_transit', 'returned'] } }),
     readRecords(svc.entities.FieldSale, { status: { $in: ['submitted', 'under_review', 'posting_failed'] } }),
     readRecords(svc.entities.PurchaseOrder, { status: 'pending_approval' }),
@@ -95,8 +95,8 @@ export async function managerData(svc, date) {
   ]);
   const queue = (key, title, count, path) => ({ key, title, count, path });
   return { ...cash, ...production,
-    invoices: view(invoices.filter(i=>!isOpeningRecord(i)), ['id', 'invoice_date', 'status', 'total']),
-    recordedFieldSales: view(recordedFieldSales.filter(sale => sale.status === 'approved_posted' && typeof sale.journal_id === 'string' && sale.journal_id.trim() && sale.transaction_date >= since && sale.transaction_date <= date), ['id', 'transaction_date', 'status', 'total', 'journal_id']),
+    invoices: view(dashboardSalesRows(invoices,'invoices',since,date), ['id', 'invoice_date', 'status', 'total']),
+    recordedFieldSales: view(dashboardSalesRows(recordedFieldSales,'field',since,date), ['id', 'transaction_date', 'status', 'total', 'journal_id']),
     receivables: receivables.map(invoice => ({...pick(invoice, ['id', 'invoice_number', 'customer_name', 'due_date', 'status', 'balance']),
       detail_path:customerInvoiceDetailPath(invoice.customer_id, invoice)})),
     dispatches: view(dispatches, ['id', 'dispatch_number', 'driver_name', 'vehicle_name', 'route_name', 'status']),

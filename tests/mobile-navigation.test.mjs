@@ -59,6 +59,21 @@ test('mobile Customers always targets the directory from the bottom tab and the 
   }
 });
 
+test('More identifies the active section when it is outside the phone tab bar', async () => {
+  const f = await drawer({role:'admin'}, 'more');
+  const more = () => f.state.buttons.find(button => button.className === 'sleek-bottom-item');
+  try {
+    f.state.location = {pathname:'/purchases',search:'',hash:''};
+    f.paint(); await f.state.flush(); f.paint();
+    assert.equal(more()['aria-current'], 'location');
+    assert.equal(more()['data-current-section'], true);
+    f.state.location = {pathname:'/sales',search:'',hash:''};
+    f.paint(); await f.state.flush(); f.paint();
+    assert.equal(more()['aria-current'], undefined);
+    assert.equal(f.state.links.find(link => link.to === '/sales?tab=all')['aria-current'], 'page');
+  } finally { f.cleanup(); }
+});
+
 test('drawer search matches group and child labels and selects the journal query on commit',async()=>{
   const f=await drawer(undefined,'more');
   try{

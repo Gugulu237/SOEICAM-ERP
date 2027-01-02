@@ -183,7 +183,9 @@ test('asset acquisition and disposal keep linked treasury and ledger balances to
     await env.ok(disposal);assert.equal((await env.ok(disposal)).reused,true);
     assert.equal((await env.entities.TreasuryAccount.get('t-operating')).balance,10000);
     assert.equal((await env.entities.Account.get('operating')).balance,10000);
-    assert.equal((await env.entities.TreasuryTransaction.list()).length,2);
+    const transactions=await env.entities.TreasuryTransaction.list();
+    assert.equal(transactions.length,2);assert.ok(transactions.every(t=>t.reference?.startsWith('JV-')&&t.source_document_number===a.asset_number));
+    assert.notEqual(transactions[0].reference,transactions[1].reference);
     assert.equal((await env.call({...disposal,proceeds:100})).status,400);
     assert.equal((await env.entities.FixedAsset.get(a.id)).status,'disposed');
   }finally{await env.close()}

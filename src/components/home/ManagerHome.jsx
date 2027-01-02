@@ -11,7 +11,9 @@ import { useSearchParams } from '@/lib/router';
 import { BriefcaseBusiness, CheckSquare, Users, Store, ArrowUpRight, BookOpen, Contact } from 'lucide-react';
 import { APP_MODULES } from '@/lib/appModules';
 import ManagementQuickReports from './ManagementQuickReports';
-import { formatXAF, formatDate } from '@/lib/formatters';
+import { useWorkspaceAccess } from './WorkspaceAccess';
+import { formatXAF, formatAccountingXAF, formatDate } from '@/lib/formatters';
+import {dashboardSalesPath} from '@/lib/dashboard-sales';
 import { managerSnapshot, cashierSnapshot, productionSnapshot } from '@/lib/staff-dashboard';
 import { WorkspaceHero, WorkspaceButton, WorkspaceMetrics, WorkspaceActions, WorkspacePanel, WorkspaceQueue, ProductRange } from './WorkspaceParts';
 
@@ -21,6 +23,7 @@ export default function ManagerHome({ data, loading, preview, onRefresh }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
   const phone = usePhoneLayout();
+  const {can}=useWorkspaceAccess();
   const [params, setParams] = useSearchParams();
   const section = ['approvals','quick-reports'].includes(params.get('section')) ? params.get('section') : 'overview';
   const selectSection = value => setParams(current => {
@@ -28,7 +31,10 @@ export default function ManagerHome({ data, loading, preview, onRefresh }) {
     else current.delete('section');
     return current;
   });
-  const source = data || {}, summary = managerSnapshot(source), cash = cashierSnapshot(source), production = productionSnapshot(source), ready = !!data && !loading;
+  const source = data || {}, summary = managerSnapshot(source), cash = cashierSnapshot(source), production = productionSnapshot(source), ready = !!data?.date && !loading;
+  const sourcePath=(tab,from)=>ready?dashboardSalesPath(tab,from,source.date):undefined;
+  const monthStart=source.monthStart||(source.date||'').slice(0,8)+'01';
+  const balanceDate=ready?ui('Current balances as of {0}',formatDate(source.date)):'';
   const maximum = Math.max(1, ...summary.trend.map(day => day.value));
   const queues = (source.approvalQueues || []).filter(q => q.count > 0);
   if (phone && section === 'overview') return <MobileManagerHome data={data} loading={loading} preview={preview}/>;
@@ -41,14 +47,14 @@ export default function ManagerHome({ data, loading, preview, onRefresh }) {
       <WorkspaceButton path="/sales/new" preview={preview}>{ui("Record sale")}<ArrowUpRight size={17} className="ml-3" /></WorkspaceButton><WorkspaceButton path="/reports" preview={preview} variant="outline">{ui("Open company reports")}</WorkspaceButton>
       <WorkspaceButton path="/manufacturing?section=assembly-history" preview={preview} variant="outline">{ui("Assembly history")}</WorkspaceButton>
     </WorkspaceHero>
-    <WorkspaceMetrics ready={ready} metrics={[
-      { label: 'Invoiced sales today', value: formatXAF(summary.today), note: 'Posted sales including tax; drafts excluded' },
-      { label: 'Invoiced sales this month', value: formatXAF(summary.month), note: 'Posted invoices including tax' },
-      { label: 'Field supplies today', value: formatXAF(summary.fieldSalesToday), note: 'Posted Commercial supplies including tax' },
-      { label: 'Field supplies this month', value: formatXAF(summary.fieldSalesMonth), note: 'Posted separately from invoice sales' },
-      { label: 'Company treasury', value: formatXAF(cash.balance), note: 'Active cash, bank and mobile accounts' },
-      { label: 'Outstanding invoice balances', value: formatXAF(summary.receivables), note: 'Open posted customer invoices' },
-    ].map(metric => ({...metric,label:ui(metric.label),note:ui(metric.note)}))} />
+    <WorkspaceMetrics ready={ready} preview={preview} metrics={[
+      { label: 'Invoiced sales today', value: formatAccountingXAF(summary.today), note: ui('Posted sales including tax; drafts excluded'), path:sourcePath('invoices',source.date) },
+      { label: 'Invoiced sales this month', value: formatAccountingXAF(summary.month), note: ui('Posted invoices including tax'), path:sourcePath('invoices',monthStart) },
+      { label: 'Field supplies today', value: formatAccountingXAF(summary.fieldSalesToday), note: ui('Posted Commercial supplies including tax'), path:can('commercial')&&sourcePath('field',source.date) },
+      { label: 'Field supplies this month', value: formatAccountingXAF(summary.fieldSalesMonth), note: ui('Posted separately from invoice sales'), path:can('commercial')&&sourcePath('field',monthStart) },
+      { label: 'Company treasury', value: formatAccountingXAF(cash.balance), note:ui('Current active account balances'), path:'/accounting/treasury?view=active-accounts' },
+      { label: 'Outstanding invoice balances', value: formatAccountingXAF(summary.receivables), note:balanceDate, path:'/accounting/receivables?balance=open&dueAsOf='+source.date },
+    ].map(metric => ({...metric,label:ui(metric.label)}))} />
     <WorkspaceActions preview={preview} actions={[
       { title: 'Customer directory', detail: 'Branches and account balances', path: '/customers?view=list', icon: Contact, color: 'bg-green-50 text-green-800' },
       { title: 'Journal Entries', detail: 'Find an entry or review its posting', path: '/accounting?tab=journals', icon: BookOpen, color: 'bg-sky-50 text-sky-800' },

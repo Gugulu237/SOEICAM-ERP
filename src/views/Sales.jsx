@@ -1,5 +1,6 @@
 import AccountingPeriodPicker from '@/components/accounting/AccountingPeriodPicker';
-import {isInDateRange} from '@/lib/accounting-period';
+import {businessDate} from '@/lib/business-date';
+import {accountingPeriodRange,isInDateRange} from '@/lib/accounting-period';
 import {usePhoneLayout} from '@/hooks/usePhoneLayout';
 import {useMenuBack} from '@/hooks/useMenuBack';
 import ReportExport from '@/components/shared/ReportExport';
@@ -27,6 +28,7 @@ import {canRecordAccountantStock} from '@/lib/accountant-stock-access';
 import PromotionExchangeHistory from '@/components/sales/PromotionExchangeHistory';
 import CompanySalesRegister from '@/components/sales/CompanySalesRegister';
 import { Plus,RefreshCw,ReceiptText,ClipboardList,FileText,Truck,Store,Gift,BarChart3 } from 'lucide-react';
+const DashboardSalesDocuments=dynamic(()=>import('@/components/sales/DashboardSalesDocuments'));
 const InvoiceWorkspace=dynamic(()=>import('@/components/sales/InvoiceWorkspace'));
 const FieldSalesPanel=dynamic(()=>import('@/components/sales/FieldSalesPanel'));
 const OutletReports=dynamic(()=>import('@/views/OutletReports'));
@@ -41,7 +43,9 @@ export default function Sales() {
 function SalesWorkspace({readOnly=false}) {
   const phone=usePhoneLayout();
   useInterfaceLanguage();
-  const {role,principalRole,employee,allowedModules}=useCurrentUser(),navigate=useNavigate(),[params,setParams]=useSearchParams(),backToMenu=useMenuBack('/sales');
+  const {role,principalRole,employee,allowedModules}=useCurrentUser(),navigate=useNavigate(),[params,setParams]=useSearchParams();
+  const documents=params.get('scope')==='posted' && ['invoices','field'].includes(params.get('tab'));
+  const backToMenu=useMenuBack(documents?'/':'/sales');
   const accountingEntryAllowed=canRecordAccountantStock(principalRole||role,employee,allowedModules);
   const canOpenReports = allowedModules?.includes('sales_reports') ?? ((principalRole || role) === 'admin');
   const openReports = period => navigate('/sales-reports' + (period ? '?' + new URLSearchParams({from:period.from,to:period.to}) : ''));
@@ -55,6 +59,14 @@ function SalesWorkspace({readOnly=false}) {
   ];
   const tab=choices.some(choice=>choice.key===params.get('tab')&&choice.key!=='new')?params.get('tab'):params.get('tab')==='home'?'home':phone?'all':'home';
   const selected=choices.find(choice=>choice.key===tab);
+  if (documents) {
+    const kind=params.get('tab'), has=module=>!Array.isArray(allowedModules)||allowedModules.includes(module);
+    if ((principalRole||role)!=='admin' || !has('sales') || (kind==='field'&&!has('commercial'))) return <p role="alert">{ui('Access denied')}</p>;
+    const period=accountingPeriodRange({mode:'custom',from:params.get('from'),to:params.get('to')},{maxDate:businessDate()});
+    return <div className="min-w-0 space-y-4"><PageHeader back={{onClick:backToMenu,label:ui('Back')}} title={ui(kind==='invoices'?'Invoiced sales':'Field supplies')}/>
+      {period?<DashboardSalesDocuments key={kind+'/'+period.from+'/'+period.to} kind={kind} {...period}/>:<p role="alert">{ui('Choose a valid date range.')}</p>}
+    </div>;
+  }
   const menuChoices=choices.filter(choice=>choice.key!=='field');
   if(canOpenReports)menuChoices.splice(readOnly?1:2,0,{key:'reports',label:ui('Sales reports'),Icon:BarChart3});
   return <div className="min-w-0 space-y-5">

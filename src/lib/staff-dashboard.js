@@ -1,5 +1,6 @@
 /* localized-metadata */
-import {isOpeningRecord} from './opening-records.js';
+import {dashboardSalesRows} from './dashboard-sales.js';
+import {isOpenCustomerInvoice} from './customer-receipt-status.js';
 import {ui} from './i18n.js';
 export const DASHBOARD_ROLES = [
   { value: 'commercial', get label(){return ui("Commercial Agent");} }, { value: 'driver', get label(){return ui("Driver");} },
@@ -33,15 +34,10 @@ export function productionSnapshot(data = {}) {
   };
 }
 export function managerSnapshot(data = {}) {
-  const invoices = (data.invoices || []).filter(i => !isOpeningRecord(i) && ['posted', 'partially_paid', 'paid', 'overdue'].includes(i.status) && i.invoice_date <= data.date);
+  const invoices = dashboardSalesRows(data.invoices || [], 'invoices', '', data.date);
   const monthStart = data.monthStart || (data.date || '').slice(0, 8) + '01';
-  const recordedFieldSales = (data.recordedFieldSales || []).filter(sale => {
-    const date = sale.transaction_date;
-    return sale.status === 'approved_posted' && typeof sale.journal_id === 'string' && sale.journal_id.trim()
-      && /^\d{4}-\d{2}-\d{2}$/.test(date || '') && Number.isFinite(Date.parse(date + 'T12:00:00Z'))
-      && new Date(date + 'T12:00:00Z').toISOString().slice(0, 10) === date && date <= data.date;
-  });
-  const receivables = (data.receivables || []).filter(i => ['posted', 'partially_paid', 'overdue'].includes(i.status) && Number(i.balance) > 0);
+  const recordedFieldSales = dashboardSalesRows(data.recordedFieldSales || [], 'field', '', data.date);
+  const receivables = (data.receivables || []).filter(isOpenCustomerInvoice);
   const overdue = receivables.filter(i => i.due_date && i.due_date < data.date);
   const trend = Array.from({ length: 7 }, (_, i) => {
     const day = new Date((data.date || '2000-01-01') + 'T12:00:00Z'); day.setUTCDate(day.getUTCDate() - 6 + i);

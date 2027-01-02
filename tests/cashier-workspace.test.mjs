@@ -81,7 +81,9 @@ test('only admins can directly post purchase advances and a retry moves no extra
   assert.equal((await entities.TreasuryAccount.get('till')).balance,100000);
   const prepayment=await entities.Account.create({account_number:'4090',name:'Supplier prepayments',account_type:'asset',normal_balance:'debit',is_active:true,is_posting:true,balance:0});
   await entities.PostingRule.create({rule_key:'supplier_prepayment',account_id:prepayment.id,is_active:true});
-  const {payment}=await cashierAction(client,admin,body);
+  const {payment,transaction}=await cashierAction(client,admin,body);
+  assert.match(transaction.description,/Purchase order advance/);assert.ok(transaction.description.includes(body.description));
+  assert.equal(transaction.reference,body.reference);assert.equal(transaction.source_document_number,payment.payment_number);
   assert.equal(payment.status,'posted');assert.equal(payment.approved_by,undefined);
   assert.equal((await cashierAction(client,admin,body)).reused,true);
   await assert.rejects(cashierAction(client,admin,{...body,amount:25000}),/reference was already used/);
@@ -109,6 +111,8 @@ test('partial handovers can be completed without posting the company sale or col
   assert.equal((await entities.TreasuryAccount.get('till')).balance, 100600);
   const rest = await cashierAction(client, user, { ...body, requestKey: 'balance-received', receivedAmount: 400 });
   assert.equal(rest.status, 'received');
+  const movements=await entities.TreasuryTransaction.list();
+  assert.ok(movements.every(m=>m.reference===m.source_document_number&&m.description.includes('Agent A')));
   assert.equal((await entities.TreasuryAccount.get('till')).balance, 101000);
   assert.equal((await entities.CashCollection.get('collection')).outstanding_amount, 0);
   assert.equal((await entities.JournalEntry.list()).length, 2);

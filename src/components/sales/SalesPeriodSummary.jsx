@@ -18,7 +18,7 @@ export default function SalesPeriodSummary({data,period,onSelect}) {
     <div className="grid grid-cols-2 gap-px bg-border lg:grid-cols-4">{figures.map(([label,value,kind])=>
       <button key={kind} type="button" aria-label={ui('View details: {0}',ui(label))} disabled={value==null}
         onClick={()=>onSelect({kind,title:ui(kind==='all'?'All posted sales and reversals':label)})}
-        className={'min-w-0 p-3 text-left transition-colors hover:bg-muted focus-visible:z-10 sm:p-4 '+(kind==='subtotal'?'bg-secondary':'bg-card')}>
+        className="min-w-0 bg-card p-3 text-left transition-colors hover:bg-muted focus-visible:z-10 sm:p-4">
         <span className="block break-words text-xs font-semibold text-muted-foreground">{ui(label)}</span>
         <strong className="mt-1 block break-words text-lg tabular-nums sm:text-xl">{value==null?'—':formatAccountingXAF(value)}</strong>
         {kind==='all'&&<span className="mt-1 block text-[11px] text-muted-foreground">{ui('Includes tax')}</span>}

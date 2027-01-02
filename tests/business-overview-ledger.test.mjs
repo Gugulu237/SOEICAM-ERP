@@ -105,3 +105,16 @@ test('overview rejects incomplete journals and mismatched headers, including ope
  await s.JournalEntry.update(header.id,{total_debit:10,total_credit:10});
  const valid=await f.report();assert.equal(valid.profit,0);
 });
+
+test('the GM daily posted-profit destination excludes collected VAT and other days',async()=>{
+ const f=await reportFixture(),s=f.entities;
+ const tax=await s.Account.create({name:'VAT collected',account_type:'liability'});
+ for(const [day,amount,vat] of [['2025-10-04',100,19.25],['2025-10-05',200,38.5]]){
+  const journal=await s.JournalEntry.create({status:'posted',entry_date:day,total_debit:amount+vat,total_credit:amount+vat});
+  await addLine(f,journal,'revenue',0,amount);
+  await s.JournalLine.create({journal_id:journal.id,account_id:tax.id,debit:0,credit:vat});
+  await s.JournalLine.create({journal_id:journal.id,account_id:'till-gl',debit:amount+vat,credit:0});
+ }
+ const report=await f.report({from:'2025-10-04',to:'2025-10-04'});
+ assert.equal(report.sales,100);assert.equal(report.profit,100);assert.equal(report.posted_journals,1);
+});

@@ -100,6 +100,7 @@ export default function AppSidebar() {
   };
 
   const mobileTabs = mobileNavigationItems(role,visibleItems);
+  const moreIsCurrent = !mobileOpen && !mobileTabs.some(item => isActive(item.path));
   const showJournalShortcut = permits('/accounting?tab=journals') && (canReadManagementAccounting(principalRole||role,employee||{}) || employee?.full_access_modules?.includes('accounting'));
   const groupedItems = groupNavigationItems(visibleItems.map(item => item.path==='/accounting' && showJournalShortcut
     ? {...item, children:[{label:ui('Journal Entries'),path:'/accounting?tab=journals',roles:item.roles}]} : item));
@@ -120,8 +121,8 @@ export default function AppSidebar() {
     }) : groupedItems;
     return (
     <div className={`flex h-full flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-all duration-200 ${mobile ? "w-full" : compact ? "w-16" : "w-60"}`}>
-      <div className={`flex min-h-20 items-center gap-2 border-b border-sidebar-border bg-sidebar ${compact ? 'justify-center px-2 py-4' : 'justify-between px-3 py-3'}`}>
-        {compact ? <Link to="/" replaceOverlay={mobile&&mobileOpen} onClick={onMenuLinkClick} aria-label={ui("SOEICAM home")} className="flex h-10 w-10 items-center justify-center rounded-lg"><img src="/brand/soeicam-logo.png" alt="SOEICAM" width="40" height="32" className="h-8 w-10 object-contain"/></Link> :
+      <div className={`flex shrink-0 items-center gap-2 border-b border-sidebar-border bg-sidebar ${mobile ? 'min-h-14 px-4 pr-16' : compact ? 'min-h-20 justify-center px-2 py-4' : 'min-h-20 justify-between px-3 py-3'}`}>
+        {mobile ? <SheetTitle>{ui('Navigation')}</SheetTitle> : compact ? <Link to="/" replaceOverlay={mobile&&mobileOpen} onClick={onMenuLinkClick} aria-label={ui("SOEICAM home")} className="flex h-10 w-10 items-center justify-center rounded-lg"><img src="/brand/soeicam-logo.png" alt="SOEICAM" width="40" height="32" className="h-8 w-10 object-contain"/></Link> :
           <Link to="/" replaceOverlay={mobile&&mobileOpen} onClick={onMenuLinkClick} aria-label={ui("SOEICAM home")} className="block min-w-0 rounded-xl p-1.5"><img src="/brand/soeicam-logo.png" alt={ui("SOEICAM")} className="block h-auto w-[162px]" /></Link>}
         <button aria-label={compact ? ui("Expand navigation") : ui("Collapse navigation")} onClick={toggleCollapsed} className="hidden min-h-11 min-w-11 items-center justify-center rounded-lg text-primary hover:bg-sidebar-accent xl:flex">
           {compact ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
@@ -133,7 +134,7 @@ export default function AppSidebar() {
           placeholder={ui('Find a section')} aria-label={ui('Find a section')} className="h-11 w-full rounded-lg border bg-background pl-9 pr-2 text-sm"/>
       </label>}
       {mobile&&pendingHref&&<p role="status" className="flex items-center gap-2 border-b px-4 py-2 text-sm text-green-800"><Loader2 size={16} className="animate-spin"/>{ui('Opening section...')}</p>}
-      <nav className="flex-1 space-y-0.5 overflow-y-auto py-3">
+      <nav aria-label={ui('Workspaces')} className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain py-2">
         {!menuItems.length&&<p role="status" className="px-4 py-2 text-sm text-muted-foreground">{ui('No matching sections.')}</p>}
         {menuItems.map((item,index) => (
           <React.Fragment key={item.path}>
@@ -165,7 +166,7 @@ export default function AppSidebar() {
         <InstallAppButton compact={compact}/>
         <Link to="/profile" aria-label={ui('My profile')} title={ui('My profile')} aria-current={isActive('/profile') ? 'page' : undefined} replaceOverlay={mobile&&mobileOpen} onClick={onMenuLinkClick} className={`mb-1 flex w-full items-center gap-3 rounded-lg px-2 py-2 text-sm text-slate-600 hover:bg-sidebar-accent hover:text-primary ${compact ? 'justify-center' : ''}`}><Settings size={18}/>{!compact && <span>{ui('My profile')}</span>}</Link>
         <button
-          onClick={() => logout()}
+          aria-label={ui("Sign Out")} onClick={() => logout()}
           className={`flex w-full items-center gap-3 rounded-lg px-2 py-2 text-sm text-slate-600 hover:bg-sidebar-accent hover:text-primary ${compact ? "justify-center" : ""}`}
         >
           <LogOut size={18} />
@@ -180,9 +181,9 @@ export default function AppSidebar() {
       <button type="button" aria-label={ui("Open navigation")} aria-haspopup="dialog" aria-expanded={mobileOpen} aria-controls="mobile-navigation" onClick={openMobileMenu} className="fixed left-2 top-2 z-40 hidden sm:flex h-10 w-10 items-center justify-center rounded-xl bg-sidebar-primary text-sidebar-primary-foreground shadow-sm xl:hidden"><Menu size={21}/></button>
       <nav aria-label={ui('Navigation')} className="sleek-bottom-nav sm:hidden">
         {mobileTabs.map(item => <Link key={item.path} to={mobilePath(item.path)} resume={item.path !== '/customers'} replaceOverlay={mobileOpen} onClick={onMenuLinkClick} aria-current={!mobileOpen && isActive(item.path) ? 'page' : undefined} className="sleek-bottom-item"><item.icon size={23} strokeWidth={1.7}/><span>{item.path===INVENTORY_PATH?ui('Stock'):item.path==='/commercial'?ui('Sales'):role==='cashier'&&item.path==='/team-workspaces'?ui('Payroll'):role==='hotesse'&&item.path==='/sales'?ui('Reports'):item.path==='/manufacturing'?ui('Production'):item.path==='/sales-reports'?ui('Reports'):item.label}</span></Link>)}
-        <button type="button" data-current-section={!mobileOpen&&!mobileTabs.some(item=>isActive(item.path))||undefined} aria-haspopup="dialog" aria-expanded={mobileOpen} aria-controls="mobile-navigation" onClick={openMobileMenu} className="sleek-bottom-item"><MoreHorizontal size={23}/><span>{ui('More')}</span></button>
+        <button type="button" data-current-section={moreIsCurrent || undefined} aria-current={moreIsCurrent ? 'location' : undefined} aria-haspopup="dialog" aria-expanded={mobileOpen} aria-controls="mobile-navigation" onClick={openMobileMenu} className="sleek-bottom-item"><MoreHorizontal size={23}/><span>{ui('More')}</span></button>
       </nav>
-      <Sheet open={mobileOpen} onOpenChange={open=>{setMobileOpen(open);if(!open)setPendingHref('');}}><SheetContent id="mobile-navigation" side="left" onCloseAutoFocus={event=>{if(mobileTrigger.current?.isConnected){event.preventDefault();mobileTrigger.current.focus({preventScroll:true});}}} className="w-[min(20rem,88vw)] border-0 p-0 [&>button]:h-10 [&>button]:w-10"><SheetTitle className="sr-only">{ui('Navigation')}</SheetTitle><SheetDescription className="sr-only">{ui('Choose a workspace')}</SheetDescription>{sidebar(true)}</SheetContent></Sheet>
+      <Sheet open={mobileOpen} onOpenChange={open=>{setMobileOpen(open);if(!open)setPendingHref('');}}><SheetContent id="mobile-navigation" side="left" onCloseAutoFocus={event=>{if(mobileTrigger.current?.isConnected){event.preventDefault();mobileTrigger.current.focus({preventScroll:true});}}} className="w-[min(20rem,88vw)] border-0 p-0 [&>button]:right-2 [&>button]:top-1.5 [&>button]:flex [&>button]:h-11 [&>button]:w-11 [&>button]:items-center [&>button]:justify-center"><SheetDescription className="sr-only">{ui('Choose a workspace')}</SheetDescription>{sidebar(true)}</SheetContent></Sheet>
       <div className="sticky top-0 hidden h-dvh xl:block">{sidebar()}</div>
     </>
   );

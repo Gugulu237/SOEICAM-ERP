@@ -18,7 +18,8 @@ const optionalText=(value,limit)=>{
 export async function postCashMovement(svc,{from,to,credit,source,amount,date,description,reference,key,user,actor,proof,intent}) {
   const stores=svc.entities,first=from||to;
   const transaction_number=movementNumber(from?'TRF':'CAP');
-  const common={amount,transaction_date:date,description,source,reference:reference||transaction_number,created_by:user.id};
+  const memo=description || (from?'Daily savings transfer':'Share capital deposit');
+  const common={amount,transaction_date:date,description:memo,source,source_document_number:transaction_number,reference:reference||transaction_number,created_by:user.id};
   const primary=await stores.TreasuryTransaction.create({...common,transaction_number,
     treasury_account_id:first.id,treasury_account_name:first.name,
     transaction_type:from?'transfer_out':'receipt',cashier_request_key:key,

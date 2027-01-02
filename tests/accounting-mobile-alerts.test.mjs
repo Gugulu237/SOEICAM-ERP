@@ -74,13 +74,13 @@ async function renderer(){
   '@/lib/router':"import React from 'react';export const Link=({to,children,...p})=>React.createElement('a',{href:to,...p},children);export const useNavigate=()=>path=>globalThis.__accountingAlertsUI.navigation.push(path);",
   '@/api/erpClient':"export const erp={functions:{invoke:async(_name,body)=>{const r=globalThis.__accountingAlertsUI;r.cashRequests.push(body);return {data:r.cash};}}};",
   '@/lib/recurring-expense-client':"export const recurringExpenseRequest=async(body,query={})=>{const r=globalThis.__accountingAlertsUI;r.recurringRequests.push({body,query});return query.summary==='alerts'?r.alerts:r.charges;};",
-  './WorkspaceAccess':"export const useWorkspaceAccess=()=>{const modules=globalThis.__accountingAlertsUI.modules;return {can:module=>modules.includes(module),canOpen:path=>modules.includes(path.startsWith('/accounting')?'accounting':path.startsWith('/sales')?'sales':path.startsWith('/cashier')?'cashier':'inventory')};};",
+  './WorkspaceAccess':"import {moduleForPath} from '@/server/domain/role-catalogue';export const useWorkspaceAccess=()=>{const modules=globalThis.__accountingAlertsUI.modules;return {can:module=>modules.includes(module),canOpen:path=>!moduleForPath(path)||modules.includes(moduleForPath(path))};};",
   './useMobileHomeInventory':"export const useMobileHomeInventory=enabled=>{globalThis.__accountingAlertsUI.inventoryEnabled=enabled;return {data:null,error:''};};",
   './StaffMobileParts':"import React from 'react';export const StaffDate=()=>null,StaffModules=()=>null,StaffSection=({children})=>React.createElement('section',null,children),StaffMetrics=({metrics})=>React.createElement('section',null,metrics.filter(Boolean).map(m=>React.createElement('p',{key:m.label},m.label+': '+m.value)));",
  };
  b.onResolve({filter:/(?:^|\/)loadMobileAccountingSummary(?:\.js)?$/},()=>({path:'finance',namespace:'mocks'}));
  b.onResolve({filter:/.*/},a=>Object.hasOwn(mocks,a.path)?{path:a.path,namespace:'mocks'}:undefined);
- b.onLoad({filter:/.*/,namespace:'mocks'},a=>({contents:a.path==='finance'?"export const loadMobileAccountingSummary=async options=>{const r=globalThis.__accountingAlertsUI;r.financeRequests.push(options);return {sales:1000,netProfit:600,payables:120,receivables:345};};":mocks[a.path],resolveDir:process.cwd()}));
+ b.onLoad({filter:/.*/,namespace:'mocks'},a=>({contents:a.path==='finance'?"export const loadMobileAccountingSummary=async options=>{const r=globalThis.__accountingAlertsUI;r.financeRequests.push(options);return {date:options.date,sales:1000,netProfit:600,payables:120,receivables:345};};":mocks[a.path],resolveDir:process.cwd()}));
  }}]});const mod={exports:{}};new Function('require','module','exports',out.outputFiles[0].text)(require,mod,mod.exports);compiled=mod.exports;return compiled;
 }
 function uiRuntime(){const r=hookRuntime();Object.assign(r,{financeRequests:[],cashRequests:[],recurringRequests:[],modules:['accounting','cashier','inventory','sales'],session:{role:'admin',principalRole:'admin',allowedModules:['accounting','cashier'],employee:null},cash:{date:'2026-11-10',rows:[{id:'cash:actual',name:'Actual cashier depositor',reference:'ACTUAL-123',amount:1700,kind:'handover'}]},alerts:{date:'2026-11-10',overdue_accrued_count:2,overdue_accrued_total:65,overdue_pending_count:1,overdue_pending_total:100},charges:{rows:[]}});return r;}
@@ -109,5 +109,25 @@ test('GM recurring alerts use actual overdue summaries; GM and Accountant previe
  html=draw('manager',true);await r.flush();assert.doesNotMatch(html,/Overdue recurring payables|Overdue recurring charges to recognize/);assert.equal(r.financeRequests.length,1);assert.equal(r.recurringRequests.length,1);assert.equal(r.cashRequests.length,0);
  draw('accountant',true);await r.flush();html=draw('accountant',true);assert.equal(r.financeRequests.length,1);assert.equal(r.inventoryEnabled,false);assert.doesNotMatch(html,/600|345/);
  r.modules=['sales'];draw('manager',false);await r.flush();assert.equal(r.financeRequests.length,1);assert.equal(r.recurringRequests.length,1);
+ }finally{r.cleanup();globalThis.window=previousWindow;delete globalThis.__accountingAlertsUI;}
+});
+
+test('GM totals open the matching day and respect reporting permissions on each render',async()=>{
+ const {render}=await renderer(),r=uiRuntime(),previousWindow=globalThis.window;
+ globalThis.__accountingAlertsUI=r;
+ globalThis.window={addEventListener(){},removeEventListener(){}};
+ const data={date:'2026-11-10',approvalQueues:[]};
+ const draw=preview=>{r.beforeRender();return render('manager',{data,loading:false,preview});};
+ try{
+   r.modules=['accounting','sales','sales_reports','reports'];
+   draw(false);await r.flush();
+   let html=draw(false);
+   assert.match(html,/href="\/sales-reports\?from=2026-11-10&amp;to=2026-11-10"/);
+   assert.match(html,/href="\/reports\?from=2026-11-10&amp;to=2026-11-10#posted-profit"/);
+   r.modules=['accounting','sales'];
+   html=draw(false);
+   assert.doesNotMatch(html,/href="\/(sales-reports|reports)\?/);
+   assert.match(html,/href="\/sales\/new"/);
+   assert.doesNotMatch(draw(true),/href="\/sales\/new"/);
  }finally{r.cleanup();globalThis.window=previousWindow;delete globalThis.__accountingAlertsUI;}
 });

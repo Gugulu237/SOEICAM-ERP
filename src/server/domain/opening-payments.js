@@ -22,7 +22,7 @@ export async function requestOpeningBillPayment(svc,user,bill,body,account,date,
  if(!Number.isFinite(amount)||amount<=0||Math.abs(Math.round(amount*100)-amount*100)>0.0001||amount>Number(bill.balance))throw Error('Enter a valid amount within the unpaid bill balance.');
  const pending=await readRecords(s.Payment,{bill_id:bill.id,status:{$in:['draft','pending_approval','approved','confirmed']}});
  if(pending.length)throw Error('This bill already has a payment awaiting processing.');
- const payment=await s.Payment.create({payment_number:'PAY-'+crypto.randomUUID().slice(0,10).toUpperCase(),payment_type:'supplier_payment',party_type:'supplier',party_id:bill.supplier_id,party_name:bill.supplier_name,bill_id:bill.id,bill_number:bill.bill_number,payment_date:date,amount,status:'pending_approval',payment_method:account.account_type==='bank'?'bank_transfer':account.account_type==='mobile_money'?'mobile_money':'cash',account_id:account.gl_account_id,treasury_account_id:account.id,treasury_account_name:account.name,reference:String(body.reference||'').trim(),prepared_by:user.id,prepared_at:new Date().toISOString(),cashier_request_key:key,opening_bill_payment:bill.accounting_source!=='recurring_expense',recurring_bill_payment:bill.accounting_source==='recurring_expense'});
+ const payment=await s.Payment.create({payment_number:'PAY-'+crypto.randomUUID().slice(0,10).toUpperCase(),payment_type:'supplier_payment',party_type:'supplier',party_id:bill.supplier_id,party_name:bill.supplier_name,bill_id:bill.id,bill_number:bill.bill_number,payment_date:date,amount,status:'pending_approval',payment_method:account.account_type==='bank'?'bank_transfer':account.account_type==='mobile_money'?'mobile_money':'cash',account_id:account.gl_account_id,treasury_account_id:account.id,treasury_account_name:account.name,reference:String(body.reference||'').trim(),notes:String(body.description||'').trim(),prepared_by:user.id,prepared_at:new Date().toISOString(),cashier_request_key:key,opening_bill_payment:bill.accounting_source!=='recurring_expense',recurring_bill_payment:bill.accounting_source==='recurring_expense'});
  await audit(svc,{action:'request_cash_disbursement',module:'cashier',entityType:'Payment',entityId:payment.id,userId:user.id,description:actor+' requested approval to pay recorded bill '+bill.bill_number});
  return {payment};
 }
@@ -34,7 +34,14 @@ export async function releaseOpeningBillPayment(svc,user,payment,body,account,da
  if(payment.journal_id||(await readRecords(s.JournalEntry,{source_document_id:payment.id,status:'posted'})).length)throw Error('This payment already has a ledger entry. Reconcile it before release.');
  const debit=await s.Account.get(bill.accounting_source==='recurring_expense'?bill.payable_account_id:bill.opening_account_id);
  if(!debit||debit.is_active===false||debit.is_posting===false||debit.account_type!=='liability'||debit.normal_balance!=='credit')throw Error('The original supplier payable account is not active.');
- const tx=await s.TreasuryTransaction.create({transaction_number:'TRX-'+crypto.randomUUID().slice(0,10).toUpperCase(),treasury_account_id:account.id,treasury_account_name:account.name,transaction_type:'expense',amount,transaction_date:date,description:'Payment of recorded bill '+bill.bill_number,reference:payment.reference,source:'supplier_payment',source_document_id:payment.id,cashier_request_key:key,created_by:user.id});
+ const billMemo=bill.accounting_source==='recurring_expense'?bill.notes:'';
+ const tx=await s.TreasuryTransaction.create({
+   transaction_number:'TRX-'+crypto.randomUUID().slice(0,10).toUpperCase(),treasury_account_id:account.id,treasury_account_name:account.name,
+   transaction_type:'expense',amount,transaction_date:date,payee:bill.supplier_name,
+   description:['Supplier bill payment',bill.supplier_name,bill.bill_number,billMemo,payment.notes].filter(Boolean).join(' - '),
+   reference:String(body.reference||'').trim()||payment.reference||payment.payment_number||bill.bill_number,
+   source_document_number:payment.payment_number,source:'supplier_payment',source_document_id:payment.id,cashier_request_key:key,created_by:user.id,
+ });
  const {journal}=await postJournal(svc,{entryDate:date,description:tx.description,sourceModule:'cashier',sourceDocumentType:'TreasuryTransaction',sourceDocumentId:tx.id,userId:user.id,lines:[{account_id:debit.id,account_number:debit.account_number,account_name:debit.name,debit:amount,credit:0,party_type:'supplier',party_id:bill.supplier_id},{account_id:account.ledger.id,account_number:account.ledger.account_number,account_name:account.ledger.name,debit:0,credit:amount}]});
  await s.TreasuryTransaction.update(tx.id,{journal_id:journal.id});await s.TreasuryAccount.update(account.id,{balance:Math.round((Number(account.balance)-amount)*100)/100});
  await s.Payment.update(payment.id,{status:'posted',journal_id:journal.id,disbursed_by:user.id,disbursed_at:new Date().toISOString()});

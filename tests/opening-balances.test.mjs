@@ -65,7 +65,8 @@ test('opening dates respect existing activity, previous migration dates and clos
  const f=await setup(),s=f.entities;
  await s.JournalEntry.create({entry_date:openingDate,status:'posted',source_module:'manual'});
  await assert.rejects(postOpeningBalances(s,context,{...f.body,date}),/first recorded transaction/);
- await s.AccountingPeriod.update('period',{status:'locked'}); // Opening date is in the previous month of this year.
+ // In January the opening date falls in the previous fiscal year.
+ await s.AccountingPeriod.update('period',{start_date:openingDate,end_date:openingDate,status:'locked'});
  await assert.rejects(postOpeningBalances(s,context,f.body),/closed|locked/);await s.AccountingPeriod.update('period',{status:'open'});
  await postOpeningBalances(s,context,f.body);
  const extra=await s.Account.create({name:'Another equity',normal_balance:'credit',is_active:true,is_posting:true});

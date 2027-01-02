@@ -10,6 +10,9 @@ export const customerReceivableFilter = {
   $or:[{payment_type:{$ne:'cash'}}, {field_sale_id:{$nin:['',null]}}, {opening_batch_id:{$nin:['',null]}}],
 };
 
+export const openCustomerInvoiceStatuses = ['posted','partially_paid','overdue'];
+export const isOpenCustomerInvoice = row => openCustomerInvoiceStatuses.includes(row.status) && Number(row.balance) > 0 && !isOrderCashInvoice(row);
+
 export function isConfirmedPendingCustomerReceipt(payment) {
   const allocations = payment.receipt_allocations;
   const snapshotInvoices = payment.receipt_posting_snapshot?.invoices;

@@ -47,16 +47,16 @@ export default function MobileStockList({ rows, quantities, expanded, onOpen, gr
   }
   return <div data-mobile-stock-list className="space-y-5">
     {Array.from(groups, ([label, items]) => <section key={label} className="space-y-2">
-      {label && <h2 className="px-1 text-xs font-bold uppercase tracking-wide text-primary">{label}</h2>}
+      {label && <h2 className="px-1 text-sm font-semibold text-foreground">{label}</h2>}
       <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
         {items.map(({item,variant}) => <article data-stock-row key={item.id}>
           <button type="button" aria-label={ui('Item details for {0}', item.name)} aria-haspopup="dialog" aria-describedby={item.inventory_type !== 'service' ? 'stock-quantity-' + item.id : undefined}
             aria-expanded={expanded === item.id} onClick={event => onOpen(item, event.currentTarget)}
-            className="flex min-h-[68px] w-full min-w-0 items-center gap-2 px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary">
+            className="flex min-h-[56px] w-full min-w-0 items-center gap-2 px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary">
             <ProductThumb product={item} name={item.name} size={44}/>
             <span className="min-w-0 flex-1 break-words text-sm font-semibold leading-5">{inventoryDisplayName(item,{includeSize:false})}{showSizes&&!groupRows&&variant.size&&<span className="block text-xs font-normal text-muted-foreground">{variant.size}</span>}</span>
             {item.inventory_type !== 'service' && <span id={'stock-quantity-' + item.id} className="max-w-[42%] text-right">
-              <strong className="block break-words text-base leading-5 tabular-nums text-primary"><OnHandAmount item={item} quantities={quantities} phone/></strong>
+              <strong className="block break-words text-base leading-5 tabular-nums text-foreground"><OnHandAmount item={item} quantities={quantities} phone/></strong>
               <span className="mt-0.5 block text-[11px] leading-4 text-muted-foreground">{ui('On hand')}</span>
             </span>}
             <ChevronRight size={14} className="shrink-0 text-muted-foreground" aria-hidden="true"/>

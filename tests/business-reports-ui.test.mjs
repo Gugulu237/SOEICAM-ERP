@@ -15,7 +15,7 @@ async function bundle(){
    '@/lib/asset-depreciation-client':"export const syncAssetDepreciation=async()=>({through:'2025-10',pending_count:0,pending_total:0,issues:[]});",
    '@/components/assets/DepreciationStatus':'export default ()=>null;',
    '@/lib/field-ops':"export const invokeFieldOps=payload=>globalThis.__reportFlow.invoke(payload);export const errorMessage=e=>e.message;",
-   '@/lib/router':"import React from 'react';export const Link=({to,children,...props})=>React.createElement('a',{href:to,...props},children);",
+   '@/lib/router':"import React from 'react';export const useSearchParams=()=>{const r=globalThis.__reportFlow;return [new URLSearchParams(r.search),(update)=>{r.search=update(new URLSearchParams(r.search)).toString();}];};export const Link=({to,children,...props})=>React.createElement('a',{href:to,...props},children);",
    '@/components/ui/button':"import React from 'react';export const Button=({children,...props})=>{globalThis.__reportFlow.capture('button',props,children);return React.createElement('button',props,children);};",
    '@/components/ui/input':"import React from 'react';export const Input=props=>{globalThis.__reportFlow.capture('input',props,[]);return React.createElement('input',props);};",
   };
@@ -34,7 +34,7 @@ test('Reports presents the company position without images and applies dates thr
  const render=await bundle(),r=runtime();globalThis.__reportFlow=r;const paint=()=>{r.beforeRender();return render();};
  try{
   assert.match(paint(),/Loading reports/);await r.flush();const html=paint();
-  for(const label of ['Sales revenue','Operating expenses','Net profit','Unpaid invoices','Needs attention','Factory running costs'])assert.ok(html.includes(label));
+  for(const label of ['Sales revenue','Operating expenses','Posted net profit','Unpaid invoices','Needs attention','Factory running costs'])assert.ok(html.includes(label));
   assert.match(html,/href="\/sales\?tab=outlets"/);assert.doesNotMatch(html,/<img|ProductPhoto|ProductCatalogue/);
   assert.equal(r.calls[0].action,'businessOverview');assert.equal(r.calls[0].to,businessDate());
   assert.match(html,/Last month/);assert.equal(r.picker.maxDate,businessDate());
@@ -42,7 +42,12 @@ test('Reports presents the company position without images and applies dates thr
   paint();await r.flush();paint();
   assert.deepEqual(r.calls.at(-1),{action:'businessOverview',from:date,to:date});assert.equal(r.calls.length,2);
   assert.ok(paint().includes('/sales-reports?from=2024-02-29&amp;to=2024-02-29'));
+  for(const [register,balance] of [['receivables','open'],['receivables','overdue'],['payables','open']]){
+   assert.ok(paint().includes(`href="/accounting/${register}?balance=${balance}&amp;dueAsOf=${businessDate()}"`));
+  }
   r.buttons.find(b=>b.variant==='outline').onClick();paint();await r.flush();paint();assert.equal(r.calls.length,3);
+  r.session={...r.session,allowedModules:['reports']};
+  const restricted=paint();assert.match(restricted,/Unpaid invoices/);assert.doesNotMatch(restricted,/href="\/accounting\/(?:receivables|payables)\?/);
  }finally{r.cleanup();delete globalThis.__reportFlow;}
 });
 test('Reports keeps errors recoverable and never requests company figures for a cashier',async()=>{
@@ -50,6 +55,23 @@ test('Reports keeps errors recoverable and never requests company figures for a 
  try{
   r.session={role:'cashier',loading:false};assert.match(paint(),/restricted to administrators/);await r.flush();assert.equal(r.calls.length,0);
   r.session={role:'admin',loading:false};r.fail=true;paint();await r.flush();assert.match(paint(),/role="alert"[^>]*>Report temporarily unavailable/);
-  r.fail=false;r.buttons.find(b=>b.variant==='outline').onClick();paint();await r.flush();assert.match(paint(),/Net profit/);
+  r.fail=false;r.buttons.find(b=>b.variant==='outline').onClick();paint();await r.flush();assert.match(paint(),/Posted net profit/);
+ }finally{r.cleanup();delete globalThis.__reportFlow;}
+});
+
+test('the GM posted-profit link shows the requested ledger day and synchronizes date changes with its URL',async()=>{
+ const render=await bundle(),r=runtime(),today=businessDate();
+ r.search=new URLSearchParams({from:today,to:today}).toString();
+ globalThis.__reportFlow=r;const paint=()=>{r.beforeRender();return render();};
+ try{
+  paint();await r.flush();const html=paint();
+  assert.deepEqual(r.calls[0],{action:'businessOverview',from:today,to:today});
+  assert.match(html,/id="posted-profit"[^>]*><p[^>]*>Posted net profit today<\/p>/);
+  assert.match(html,/Posted net profit today<\/p><p[^>]*>55,000 FCFA/);
+  const otherDay='2024-02-29';
+  r.picker.onChange({from:otherDay,to:otherDay});paint();await r.flush();
+  assert.equal(r.search,'from=2024-02-29&to=2024-02-29');assert.match(paint(),/Posted net profit<\/p>/);
+  r.search='from=invalid&to='+today;paint();await r.flush();
+  assert.deepEqual(r.calls.at(-1),{action:'businessOverview',from:today.slice(0,8)+'01',to:today});
  }finally{r.cleanup();delete globalThis.__reportFlow;}
 });

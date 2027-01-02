@@ -51,7 +51,7 @@ test('customer invoice payments post to the selected account once and preserve l
   const space=await customerActivityAction(f.client,collector,{action:'customerCollectionWorkspace',customerId:'customer-a'});
   assert.equal(space.defaultCashAccountId,'till');
   assert.deepEqual(space.cashAccounts.find(a=>a.id==='bank'),{id:'bank',name:'bank',account_type:'bank'});
-  const body={...f.body,treasuryAccountId:'bank',collectorId:'someone-else',collector_name:'forged'};
+  const body={...f.body,treasuryAccountId:'bank',collectorId:'someone-else',collector_name:'forged',notes:'Second delivery instalment'};
   const result=await customerActivityAction(f.client,collector,body);
   assert.equal(result.payment.status,'posted');
   assert.equal(result.payment.treasury_account_name,'bank');
@@ -72,6 +72,8 @@ test('customer invoice payments post to the selected account once and preserve l
   assert.deepEqual((await s.PaymentAllocation.list()).map(a=>[a.document_id,a.amount]),[[f.invoice.id,400]]);
   const [movement]=await s.TreasuryTransaction.list(),journals=await s.JournalEntry.list(),lines=await s.JournalLine.list();
   assert.equal(movement.source,'customer_receipt');
+  assert.equal(movement.source_document_number,payment.payment_number);
+  for(const detail of [payment.party_name,f.invoice.invoice_number,body.notes])assert.ok(movement.description.includes(detail));
   assert.equal(movement.journal_id,journals[0].id);
   assert.equal(journals[0].source_module,'payments');
   assert.deepEqual(lines.map(l=>[l.account_id,l.debit,l.credit]),[['bank-gl',400,0],[f.ar.id,0,400]]);

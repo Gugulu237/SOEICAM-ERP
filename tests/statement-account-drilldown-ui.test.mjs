@@ -62,12 +62,24 @@ test('Balance Sheet account and cumulative earnings details show opening history
  }finally{r.cleanup();globalThis.window=previousWindow;delete globalThis.__statementAccountUI;}
 });
 
+test('incomplete, inverted and future statement links fall back to the current year through the business date',async()=>{
+ const render=await renderer(),previousWindow=globalThis.window;
+ globalThis.window={addEventListener(){},removeEventListener(){}};
+ try{
+  for(const query of ['from=2026-10-01','from=2026-10-02&to=2026-10-01','from=2026-10-01&to=2026-11-01']){
+   const r=runtime();globalThis.__statementAccountUI=r;r.params='tab=balance&'+query;
+   try{paint(r,render);assert.equal(r.period.from,'2026-01-01');assert.equal(r.period.to,'2026-10-31');}
+   finally{r.cleanup();}
+  }
+ }finally{globalThis.window=previousWindow;delete globalThis.__statementAccountUI;}
+});
+
 test('a single-day balance sheet exports the historical end date and retains all earlier cash activity',async()=>{
  const render=await renderer(),r=runtime(),previousWindow=globalThis.window;
- globalThis.__statementAccountUI=r;globalThis.window={addEventListener(){},removeEventListener(){}};r.params='tab=balance';
+ globalThis.__statementAccountUI=r;globalThis.window={addEventListener(){},removeEventListener(){}};r.params='tab=balance&from=2026-10-04&to=2026-10-04';
  try{
   paint(r,render);await r.flush();paint(r,render);
-  selectDates(r,'2026-10-04','2026-10-04');paint(r,render);
+  assert.equal(r.period.from,'2026-10-04');assert.equal(r.period.to,'2026-10-04');
   const report=r.exports.get('Balance sheet');
   assert.deepEqual(report.metadata[0],['As at','2026-10-04']);
   accountButton(r,'Cash').onClick();paint(r,render);

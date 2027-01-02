@@ -35,7 +35,7 @@ button, input, select, textarea { font: inherit; }
 }
 @media (max-width: 359px) {
   [data-erp-content] { padding-inline: .75rem; }
-  [data-topbar-row] { padding-inline: .75rem; }
+  [data-topbar-row] { padding-inline: 12px; }
   .sleek-brand-logo { width: 96px; }
 }
 [data-erp-tabs] { position: relative; overscroll-behavior-x: contain; scrollbar-width: thin; }
@@ -47,7 +47,7 @@ button, input, select, textarea { font: inherit; }
 .sleek-bottom-item { position: relative; }
 .sleek-bottom-item[aria-current="page"]::before,
 .sleek-bottom-item[data-current-section="true"]::before {
-  content: ''; position: absolute; top: 0; width: 2rem; height: 3px;
+  content: ''; position: absolute; top: 0; width: min(2rem,60%); height: 3px;
   border-radius: 0 0 999px 999px; background: hsl(var(--brand-ink));
 }
 @media (prefers-reduced-motion: no-preference) {

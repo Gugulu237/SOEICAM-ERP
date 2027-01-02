@@ -116,7 +116,9 @@ test('cashier requests for accrued recurring bills retain GM approval and retry-
   await assert.rejects(cashierAction(f.client,cashier,release),/approved/);
   await assert.rejects(purchasePaymentDecision(f.client,cashier,{action:'approvePurchasePayment',paymentId:payment.id}),/restricted/);
   await purchasePaymentDecision(f.client,gm,{action:'approvePurchasePayment',paymentId:payment.id});
-  await cashierAction(f.client,cashier,release);const after=structuredClone(f.rows);
+  const {transaction}=await cashierAction(f.client,cashier,release);const after=structuredClone(f.rows);
+  assert.equal(transaction.reference,'RENT-01');assert.equal(transaction.source_document_number,payment.payment_number);
+  assert.ok(transaction.description.includes(bill.notes));assert.ok(transaction.description.includes(bill.supplier_name));
   await cashierAction(f.client,cashier,{...release,requestKey:crypto.randomUUID()});assert.deepEqual(f.rows,after);
   assert.equal((await s.Bill.get(bill.id)).balance,11000);assert.equal(await expenseTotal(s),20000);
 });

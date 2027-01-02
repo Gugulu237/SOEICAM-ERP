@@ -51,7 +51,7 @@ export function navigationLabel(href) {
   const sectionLabels={
     accounting:{journals:'Journal Entries',accounts:'Chart of Accounts',periods:'Periods',rules:'Posting Rules',payments:'Payments'},
     sales:{all:'All sales',orders:'Sales orders',invoices:'Invoices',field:'Field sales',outlets:'Outlet reports'},
-    cashier:{handovers:'Receive payments',expenses:'Petty cash',accounts:'Daily savings',payments:'Approved payments',invoices:'Customer invoices',cheques:'Cheques & signatures'},
+    cashier:{handovers:'Receive payments',expenses:'Petty cash',accounts:'Savings history',payments:'Approved payments',invoices:'Customer invoices',cheques:'Cheques & signatures'},
     purchases:{orders:'Purchase orders',suppliers:'Suppliers',bills:'Bills',payments:'Payments',receiving:'Receiving'},
     customers:{list:'View customers',zones:'Delivery zones',map:'Map'},
     distribution:{stock:'Field stock',deliveries:'Deliveries',fleet:'Fleet',dispatches:'Dispatches',requests:'Issue records',routes:'Routes',vehicles:'Vehicles',exchanges:'Expired exchanges'}

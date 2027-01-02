@@ -1,9 +1,20 @@
 import {roundMoney} from './field-pos.js';
+import {isOpenCustomerInvoice} from './customer-receipt-status.js';
+import {isUnpaidSupplierBill} from './purchase-workspace.js';
 
 // Invoice, bill and payment dates are stored as local accounting dates.
 export function inDocumentPeriod(date, {from = '', to = ''} = {}) {
   if (!from && !to) return true;
   return Boolean(date) && (!from || date >= from) && (!to || date <= to);
+}
+
+export function documentBalanceRegister(records, type, period, dueAsOf) {
+  const customer = type === 'customer';
+  const documents = records.filter(row => inDocumentPeriod(customer ? row.invoice_date : row.bill_date, period));
+  const open = documents.filter(customer ? isOpenCustomerInvoice : isUnpaidSupplierBill);
+  const overdue = open.filter(row => row.due_date && row.due_date < dueAsOf);
+  const total = rows => roundMoney(rows.reduce((sum,row)=>sum + Number(row.balance),0));
+  return {all:documents,open,overdue,outstandingAmount:total(open),overdueAmount:total(overdue)};
 }
 
 export function partyStatementPeriod(transactions, period = {}) {

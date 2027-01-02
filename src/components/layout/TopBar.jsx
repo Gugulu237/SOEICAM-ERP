@@ -22,20 +22,31 @@ export default function TopBar() {
 
   const { user, role, principalRole, roleLabel } = useCurrentUser();
   const workspaceRole = ['commercial','driver','hotesse'].includes(principalRole) ? principalRole : role;
+  const workspaceLabels = {
+    commercial: ui("My commercial workspace"),
+    driver: ui("My delivery workspace"),
+    cashier: ui("Cashier workspace"),
+    production_manager: ui("Operations / Production workspace"),
+    hotesse: ui("My customer visits"),
+  };
   const clerk = usesClerk();
 
   return (
     <header data-erp-topbar className="sticky top-0 z-30 border-b border-border bg-white">
       <div data-topbar-row className="flex min-h-14 min-w-0 items-center gap-1 py-2 pl-14 pr-3 sm:gap-3 sm:pr-5 xl:px-8">
         <Link to="/" aria-label={ui("SOEICAM home")} className="sleek-brand sm:hidden"><img src="/brand/soeicam-logo.png" alt="SOEICAM" width="120" height="40" className="sleek-brand-logo" /></Link>
-        <div className="hidden sm:block min-w-0 flex-1 max-w-md">
-          {!role ? <span className="text-sm text-slate-500">{ui("Loading workspace...")}</span> : ['commercial', 'driver', 'cashier', 'production_manager', 'hotesse'].includes(workspaceRole) ? <span className="block truncate text-sm font-semibold text-slate-800">{({ commercial: ui("My commercial workspace"), driver: ui("My delivery workspace"), cashier: ui("Cashier workspace"), production_manager: ui("Operations / Production workspace"), hotesse: ui("My customer visits") })[workspaceRole]}</span> : <CommandSearch />}
-        </div>
+        {role && !workspaceLabels[workspaceRole] ? (
+          <div className="min-w-0 shrink-0 sm:max-w-md sm:flex-1"><CommandSearch /></div>
+        ) : (
+          <div className="hidden min-w-0 max-w-md flex-1 sm:block">
+            {role ? <span className="block truncate text-sm font-semibold text-slate-800">{workspaceLabels[workspaceRole]}</span> : <span className="text-sm text-slate-500">{ui("Loading workspace...")}</span>}
+          </div>
+        )}
         <LanguageSelector />
         <ProductionNotifications />
         <div className="hidden sm:block"><QuickActions /></div>
         <div className="hidden sm:block"><NavigationHistory /></div>
-        {!clerk && <Link to="/profile" aria-label={ui('My profile')} title={ui('My profile')} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-green-100 text-slate-600 hover:bg-green-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-green-700"><UserRound size={18}/></Link>}
+        {!clerk && <Link to="/profile" aria-label={ui('My profile')} title={ui('My profile')} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border text-muted-foreground hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"><UserRound size={18}/></Link>}
         <div data-account-menu className={`${clerk ? 'flex' : 'hidden sm:flex'} shrink-0 items-center gap-2 sm:border-l sm:border-green-100 sm:pl-2`}>
           {clerk ? <UserButton /> : null}
           <div className="hidden max-w-36 leading-tight lg:block">

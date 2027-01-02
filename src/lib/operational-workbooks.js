@@ -1,4 +1,6 @@
 import {ui} from './i18n.js';
+import {isOpenCustomerInvoice} from './customer-receipt-status.js';
+import {isUnpaidSupplierBill} from './purchase-workspace.js';
 import {businessDate} from './business-date.js';
 
 const money = label => ({label:ui(label),type:'money'});
@@ -14,7 +16,7 @@ const sum = values => values.reduce((total,value)=>total+Math.round((amount(valu
 
 export function documentRegisterSections(records, type, asOf=businessDate()) {
   const customer = type === 'customer';
-  const open = records.filter(r=>!['draft','cancelled'].includes(r.status) && amount(r.balance)>0);
+  const open = records.filter(customer ? isOpenCustomerInvoice : isUnpaidSupplierBill);
   const pastDue = open.filter(r=>r.due_date && r.due_date < asOf);
   return [
     {title:ui('Summary'),filter:false,columns:[ui('Measure'),ui('Documents'),money('Current balance')],

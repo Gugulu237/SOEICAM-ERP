@@ -24,8 +24,8 @@ export function floatHealth(account) {
 
 // Pay a small expense from the float. The ledger, the till and the expense
 // register all move together.
-export async function recordPettyCashExpense({ account, expenseAccount, amount, date, description, payee = '', category = 'other', department, receiptFileUri = '', requestKey = crypto.randomUUID() }) {
-  const { data } = await erp.functions.invoke('fieldOps', { action: 'cashierPettyExpense', requestKey, accountId: account?.id, expenseAccountId: expenseAccount?.id, amount, date, description, payee, category, departmentId: department?.id, receiptFileUri });
+export async function recordPettyCashExpense({ account, expenseAccount, amount, date, description, reference = '', payee = '', category = 'other', department, receiptFileUri = '', requestKey = crypto.randomUUID() }) {
+  const { data } = await erp.functions.invoke('fieldOps', { action: 'cashierPettyExpense', requestKey, accountId: account?.id, expenseAccountId: expenseAccount?.id, amount, date, description, reference, payee, category, departmentId: department?.id, receiptFileUri });
   return data.transaction;
 }
 

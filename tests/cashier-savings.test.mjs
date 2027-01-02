@@ -25,6 +25,8 @@ test('a cashier deposits cash into a bank, then receives new capital directly in
   const saving=await post(transfer()),injection=await post(capital());
   assert.notEqual(saving.transaction.journal_id,injection.transaction.journal_id);
   assert.equal(saving.transaction.receipt_url,depositReceipt);
+  assert.equal(saving.transaction.description,'Daily savings transfer');
+  assert.equal(injection.transaction.description,'Share capital deposit');
   assert.equal(injection.transaction.receipt_url,capitalReceipt);
   assert.equal((await s.TreasuryAccount.get('bank')).balance,175000);
   assert.equal((await s.Account.get('bank-gl')).balance,175000);
@@ -41,7 +43,9 @@ test('a cashier deposits cash into a bank, then receives new capital directly in
   assert.deepEqual(journalLines(saving.transaction.journal_id),[['bank-gl',25000,0],['till-gl',0,25000]].sort());
   assert.deepEqual(journalLines(injection.transaction.journal_id),[['bank-gl',50000,0],[equity.id,0,50000]].sort());
   const tx=await s.TreasuryTransaction.list();
-  assert.equal(tx.filter(t=>t.journal_id===saving.transaction.journal_id).length,2);
+  const transferLines=tx.filter(t=>t.journal_id===saving.transaction.journal_id);
+  assert.equal(transferLines.length,2);
+  assert.ok(transferLines.every(t=>t.reference===saving.transaction.transaction_number&&t.source_document_number===t.reference));
   assert.equal(tx.filter(t=>t.journal_id===injection.transaction.journal_id).length,1);
   const report=buildCashFlow({accounts:await s.Account.list(),treasury:await s.TreasuryAccount.list(),journals,cashLines:lines,periodLines:lines,from:date,to:date});
   assert.equal(report.internal_transfers,25000);

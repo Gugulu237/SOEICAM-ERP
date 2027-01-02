@@ -111,7 +111,7 @@ test('the mobile dashboard primary action loads the same dated reporting endpoin
       deliveries:[{date:'2026-12-20',document_number:'SO-AKWA',lines:[{product_id:'cup',quantity:48,unit:'ea'}]}]};
     return {report:{status:'submitted'}};
   };
-  s.draw();s.button('Record today’s sales').onClick();s.draw();await s.flush();
+  s.draw();s.button('Record today’s sales at Groupe / Retail East / Main counter').onClick();s.draw();await s.flush();
   const markup=s.draw();
   assert.deepEqual(s.requests[0],{action:'prepareOutletVisit',locationId:'east',visitDate:'2026-12-20'});
   assert.match(markup,/SO-AKWA/);assert.match(markup,/Delivered to branch/);assert.match(markup,/Reported sold at branch/);assert.match(markup,/48 ea/);
@@ -123,6 +123,37 @@ test('the mobile dashboard primary action loads the same dated reporting endpoin
   assert.deepEqual([sent.action,sent.locationId,sent.visitDate,sent.snapshotKey],['submitOutletVisit','east','2026-12-20','confirmed-delivery']);
   assert.deepEqual(sent.lines.map(line=>[line.product_id,line.sold_quantity,line.quantity,line.observed_price]),[['cup','30','18',500]]);
   assert.match(s.draw(),/Daily report submitted for confirmation/);
+});
+
+test('mobile requires a branch choice and resumes the selected returned report even when closing stock is already recorded',async t=>{
+  const second={id:'south',customer_name:'MAHIMA',name:'Jouvence',daily_report_submitted:true};
+  const closed={id:'closed',customer_name:'MAHIMA',name:'Coron',daily_report_submitted:true};
+  const own={...report,location_id:second.id};
+  const s=setup(t,'mobile',{data:{date:report.visit_date,employee:{id:'host'},locations:[point,second,closed],reports:[own],
+    outletProducts:{east:[product],south:[product],closed:[product]}}});
+  s.invoke=async body=>{s.requests.push(body);return {location:second,visitDate:report.visit_date,products:[product],snapshotKey:'saved',report:own};};
+  const home=s.draw();
+  assert.match(home,/Choose a branch to report sales/);
+  await s.flush();assert.equal(s.requests.length,0);
+  assert.ok(s.buttons.some(button=>button['aria-label']==='Record today’s sales at Groupe / Retail East / Main counter'));
+  assert.ok(!s.buttons.some(button=>button['aria-label']?.includes('Coron')));
+  s.buttons.find(button=>button['aria-label']==='Revise report at MAHIMA / Jouvence').onClick();
+  s.draw();await s.flush();const form=s.draw();
+  assert.deepEqual(s.requests,[{action:'prepareOutletVisit',locationId:'south',visitDate:own.visit_date,reportId:own.id}]);
+  assert.match(form,/Count the shelf again/);
+  assert.match(form,/<form[^>]*>[\s\S]*?<strong[^>]*>MAHIMA \/ Jouvence<\/strong>/);
+  s.controls.find(c=>c.tag==='select'&&c.value==='south').onChange(event('east'));
+  s.draw();await s.flush();assert.equal(s.requests.length,1);
+});
+
+test('mobile has a quiet completed state and excludes historical branches from the report action',async t=>{
+  const completed={...report,status:'reviewed'};
+  const pastBranch={...report,id:'old',location_id:'archived',location_name:'Archived counter',status:'draft'};
+  const s=setup(t,'mobile',{data:{date:report.visit_date,employee:{id:'host'},locations:[{...point,daily_report_submitted:true}],
+    reports:[completed,pastBranch],outletProducts:{east:[product]}}});
+  const home=s.draw();await s.flush();
+  assert.match(home,/No daily reports to complete today/);assert.doesNotMatch(home,/Choose a branch to report sales|Record today’s sales at|Archived counter/);
+  assert.deepEqual(s.requests,[]);
 });
 
 test('an archived point reopens only the reporter’s original record and keeps unknown historical delivery quantities explicit',async t=>{

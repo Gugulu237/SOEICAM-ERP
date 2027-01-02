@@ -1,4 +1,5 @@
 import {businessDate} from '../../lib/business-date.js';
+import {customerReceivableFilter,openCustomerInvoiceStatuses} from '../../lib/customer-receipt-status.js';
 import {readRecords} from './commercial-workspace.js';
 import {requireStaff,round2} from './field-ops.js';
 import {journalCents,journalDate,ledgerStatuses} from './journal-validation.js';
@@ -15,8 +16,8 @@ export async function businessOverview(client,user,body={}) {
  const [accounts,ledger,treasury,unpaid,overdue,bills,stock,production,expenses,handovers]=await Promise.all([
  readRecords(s.Account),readRecords(s.JournalEntry,{status:{$in:ledgerStatuses}}),
  s.TreasuryAccount.aggregate({query:{is_active:true},groupBy:'account_type',sum:'balance'}),
- totals(s.Invoice,{status:{$in:['posted','partially_paid','overdue']},balance:{$gt:0}},'balance'),
- totals(s.Invoice,{status:{$in:['posted','partially_paid','overdue']},balance:{$gt:0},due_date:{$lt:today}},'balance'),
+ totals(s.Invoice,{...customerReceivableFilter,status:{$in:openCustomerInvoiceStatuses},balance:{$gt:0}},'balance'),
+ totals(s.Invoice,{...customerReceivableFilter,status:{$in:openCustomerInvoiceStatuses},balance:{$gt:0},due_date:{$lt:today}},'balance'),
  totals(s.Bill,{status:{$in:['open','partially_paid','overdue']},balance:{$gt:0}},'balance'),
  totals(s.StockBalance,{},'total_value'),
  totals(s.ProductionOrder,{status:{$in:['approved','materials_reserved','materials_issued','in_production','awaiting_qc']}},null),

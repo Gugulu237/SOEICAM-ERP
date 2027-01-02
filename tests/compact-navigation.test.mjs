@@ -11,7 +11,7 @@ const output=await build({stdin:{contents:`import React from 'react';import {ren
   '@/lib/router':"import React from 'react';export const useNavigate=()=>value=>globalThis.__compactNav.navigation.push(value);export const Link=({to,children,...props})=>React.createElement('a',{href:to,...props},children);",
   '@/lib/auth-provider':"export const usesClerk=()=>false;",
   '@clerk/nextjs':"export const UserButton=()=>null;",
-  '@/components/layout/CommandSearch':"export default ()=>null;",
+  '@/components/layout/CommandSearch':"import React from 'react';export default ()=>React.createElement('button',{'data-command-search':''});",
   '@/components/layout/QuickActions':"export default ()=>null;",
   '@/components/employees/StaffRoleSwitcher':"export default ()=>null;",
   './LanguageSelector':"export default ()=>null;",
@@ -43,6 +43,22 @@ test('landing pages do not gain a redundant Back button and busy form return con
   const html=f.render('page',{title:'Record a sale',back:{label:'Back',onClick:()=>assert.fail('Busy form should not navigate'),disabled:true}});
   assert.match(html,/<button[^>]*disabled=""[^>]*data-page-back/);assert.equal(f.state.buttons[0].disabled,true);
  }finally{f.cleanup();}
+});
+
+test('global search is available only in eligible workspaces, including when a field employee previews another role', () => {
+ const f=setup();
+ try {
+  for (const role of ['admin','warehouse_manager','procurement']) {
+   f.state.user={role};
+   assert.match(f.render('layout',{title:'Workspace'}), /data-command-search/);
+  }
+  for (const role of ['commercial','driver','hotesse','cashier','production_manager',null]) {
+   f.state.user={role};
+   assert.doesNotMatch(f.render('layout',{title:'Workspace'}), /data-command-search/);
+  }
+  f.state.user={role:'admin',principalRole:'driver'};
+  assert.doesNotMatch(f.render('layout',{title:'Workspace'}), /data-command-search/);
+ } finally { f.cleanup(); }
 });
 
 test('the compact history menu preserves Back and Forward and identifies the current page',()=>{

@@ -25,6 +25,8 @@ import { useToast } from "@/components/ui/use-toast";
 import SaleReversalDialog from '@/components/sales/SaleReversalDialog';
 import {ReversedSaleGuidance} from '@/components/sales/SaleCorrectionChooser';
 import {useNavigate} from '@/lib/router';
+import {useMenuBack} from '@/hooks/useMenuBack';
+import {dashboardSalesPath} from '@/lib/dashboard-sales';
 import { Loader2 } from "lucide-react";
 import { readAll } from '@/lib/field-pos';
 
@@ -42,6 +44,8 @@ export default function FieldSaleReview() {
   const { id } = useParams();
   const [params] = useSearchParams();
   const commercialId = params.get('commercial') || '';
+  const fromDashboard = Boolean(id && params.get('scope')==='posted');
+  const backToDocuments = useMenuBack(fromDashboard ? dashboardSalesPath('field',params.get('from'),params.get('to')) : '/field-review');
   const { toast } = useToast();
   const navigate=useNavigate(),[reversing,setReversing]=useState(false);
   const [filter, setFilter] = useState("queue");
@@ -108,7 +112,7 @@ export default function FieldSaleReview() {
     return (
       <div className="p-4 sm:p-6 max-w-4xl mx-auto">
         <PageHeader
-          back={{onClick:()=>setSelected(null),label:ui(' Back to the queue')}}
+          back={fromDashboard ? {onClick:backToDocuments,label:ui('Back')} : {onClick:()=>setSelected(null),label:ui(' Back to the queue')}}
           title={`${selected.sale_number} — ${selected.customer_name}`}
           subtitle={`${selected.commercial_name} · ${formatDate(selected.transaction_date)} · ${PAYMENT_LABEL[selected.payment_type]}`}
           actions={<StatusPill map={SALE_STATUS} value={selected.status} />}

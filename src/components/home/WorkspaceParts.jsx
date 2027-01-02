@@ -2,7 +2,7 @@
 /* localized-interface */
 import { useLocaleRender as useInterfaceLanguage } from '@/lib/localization';
 import React from 'react';
-import { useNavigate } from '@/lib/router';
+import { Link, useNavigate } from '@/lib/router';
 import { ArrowUpRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import ProductThumb from '@/components/shared/ProductThumb';
@@ -28,10 +28,16 @@ export function WorkspaceButton({ path, preview, children, ...props }) {
   if (!canOpen(path)) return null;
   return <Button className="h-11" disabled={preview} onClick={() => { if (!preview) navigate(path); }} {...props}>{children}</Button>;
 }
-export function WorkspaceMetrics({ metrics, ready }) {
+export function WorkspaceMetrics({ metrics, ready, preview=false }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
 
-  return <div data-workspace-metrics className="grid grid-cols-2 gap-3 xl:grid-cols-4">{metrics.map(({ label, value, note }) => <div key={label} className="rounded-2xl border bg-white p-4 sm:p-5"><p className="text-xs text-slate-500">{label}</p><p className="my-2 break-words text-xl font-bold tracking-tight tabular-nums text-foreground sm:text-2xl">{ready ? value : '—'}</p><p className="hidden text-[11px] leading-5 text-slate-500 sm:block">{note}</p></div>)}</div>;
+  const {canOpen}=useWorkspaceAccess();
+  return <div data-workspace-metrics className="grid grid-cols-2 gap-3 xl:grid-cols-4">{metrics.map(({label,value,note,path})=>{
+    const linked=ready && !preview && path && canOpen(path);
+    const content=<><div className="flex items-start justify-between gap-2"><p className="text-xs text-slate-600">{label}</p>{linked&&<ArrowUpRight size={16} aria-hidden="true" className="shrink-0 text-primary"/>}</div><p className="my-2 break-words text-xl font-bold tracking-tight tabular-nums text-foreground sm:text-2xl">{ready?value:'-'}</p><p className="hidden text-xs leading-5 text-slate-600 sm:block">{note}</p></>;
+    const style="min-w-0 rounded-2xl border bg-white p-4 sm:p-5";
+    return linked?<Link key={label} to={path} className={style+" hover:border-primary focus-visible:ring-2 focus-visible:ring-primary"}>{content}</Link>:<div key={label} className={style}>{content}</div>;
+  })}</div>;
 }
 export function WorkspaceActions({ actions, preview }) {
   const interfaceLanguage = useInterfaceLanguage(); void interfaceLanguage;
